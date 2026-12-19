@@ -249,7 +249,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>A股 ETF 尾盘低频量化 · V1-V5与1万元模拟盘看板</title>
+  <title>A股 ETF 尾盘低频量化 · 10万元五策略实盘追踪看板</title>
   <style>
     :root {
       --bg: #0b111e;
@@ -345,7 +345,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
 <div class="container">
   <div class="header">
     <div>
-      <div class="title">A股 ETF 尾盘低频量化 · V1–V5竞技与1万元模拟盘看板</div>
+      <div class="title">A股 ETF 尾盘低频量化 · 10万元五策略实盘追踪看板</div>
       <div class="subtitle" id="sub-meta">加载中...</div>
     </div>
     <div id="regime-badge"></div>

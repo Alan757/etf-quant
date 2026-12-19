@@ -25,6 +25,14 @@ from etf_quant.config import (
 
 BJT = timezone(timedelta(hours=8))
 
+
+def _expected_latest_hist_date(now_dt: datetime | None = None) -> str:
+    """Most recent Mon-Fri date strictly before today BJT (immune to git checkout mtime reset)."""
+    d = (now_dt or datetime.now(BJT)).date() - timedelta(days=1)
+    while d.weekday() >= 5:
+        d -= timedelta(days=1)
+    return d.strftime("%Y-%m-%d")
+
 CHUNK_RANGES: list[tuple[str, str]] = [
     ("2017-01-01", "2018-12-31"),
     ("2018-12-01", "2020-12-31"),
@@ -136,37 +144,45 @@ def fetch_fund_nav_history(symbol: str, use_cache: bool = True) -> pd.DataFrame:
     """Fetch complete daily official NAV (DWJZ + equity_ret) from Eastmoney pingzhongdata."""
     ensure_dirs()
     cache_path = DATA_CACHE_DIR / f"nav_{symbol}.csv"
+    cached_df: pd.DataFrame | None = None
+    expected_dt = _expected_latest_hist_date()
     if use_cache and cache_path.exists():
-        df = pd.read_csv(cache_path)
-        if "eq_ret" in df.columns:
-            mtime = datetime.fromtimestamp(cache_path.stat().st_mtime, BJT)
-            if (datetime.now(BJT) - mtime) < timedelta(hours=24):
-                return df
+        tmp = pd.read_csv(cache_path)
+        if not tmp.empty and "eq_ret" in tmp.columns:
+            cached_df = tmp
+            if str(cached_df["date"].iloc[-1])[:10] >= expected_dt:
+                return cached_df
 
-    url = f"https://fund.eastmoney.com/pingzhongdata/{symbol}.js"
-    txt = _request_with_retry(
-        url,
-        headers={"Referer": "https://fundf10.eastmoney.com/"},
-        timeout=15,
-    ).text
-    match = re.search(r"Data_netWorthTrend\s*=\s*(\[.*?\]);", txt)
-    if not match:
-        raise ValueError(f"Could not find Data_netWorthTrend for {symbol}")
-    arr = json.loads(match.group(1))
-    rows = []
-    for item in arr:
-        dt = datetime.fromtimestamp(item["x"] / 1000.0, BJT).strftime("%Y-%m-%d")
-        if dt >= DATA_START_DATE:
-            rows.append(
-                {
-                    "date": dt,
-                    "dwjz": float(item["y"]),
-                    "eq_ret": float(item.get("equityReturn") or 0.0) / 100.0,
-                }
-            )
-    df = pd.DataFrame(rows).drop_duplicates(subset=["date"]).sort_values("date").reset_index(drop=True)
-    df.to_csv(cache_path, index=False)
-    return df
+    try:
+        url = f"https://fund.eastmoney.com/pingzhongdata/{symbol}.js"
+        txt = _request_with_retry(
+            url,
+            headers={"Referer": "https://fundf10.eastmoney.com/"},
+            timeout=15,
+        ).text
+        match = re.search(r"Data_netWorthTrend\s*=\s*(\[.*?\]);", txt)
+        if not match:
+            raise ValueError(f"Could not find Data_netWorthTrend for {symbol}")
+        arr = json.loads(match.group(1))
+        rows = []
+        for item in arr:
+            dt = datetime.fromtimestamp(item["x"] / 1000.0, BJT).strftime("%Y-%m-%d")
+            if dt >= DATA_START_DATE:
+                rows.append(
+                    {
+                        "date": dt,
+                        "dwjz": float(item["y"]),
+                        "eq_ret": float(item.get("equityReturn") or 0.0) / 100.0,
+                    }
+                )
+        df = pd.DataFrame(rows).drop_duplicates(subset=["date"]).sort_values("date").reset_index(drop=True)
+        df.to_csv(cache_path, index=False)
+        return df
+    except Exception as exc:
+        if cached_df is not None:
+            print(f"Warning: NAV refresh failed for {symbol}, falling back to cached CSV: {exc}")
+            return cached_df
+        raise
 
 
 def _fetch_sina_plus_eastmoney_history(code: str, symbol: str | None = None) -> pd.DataFrame:
@@ -228,64 +244,69 @@ def fetch_etf_history(code: str, use_cache: bool = True, refresh_tail: bool = Fa
     """Fetch complete daily unadjusted + backward-adjusted (hfq) history for one ETF."""
     ensure_dirs()
     cache_path = DATA_CACHE_DIR / f"{code}.csv"
-    today_bjt = datetime.now(BJT).strftime("%Y-%m-%d")
+    expected_dt = _expected_latest_hist_date()
+    cached_df: pd.DataFrame | None = None
 
     if use_cache and cache_path.exists() and not refresh_tail:
-        df = pd.read_csv(cache_path)
-        if not df.empty:
-            if str(df["date"].iloc[-1]) >= today_bjt:
-                return df
-            mtime = datetime.fromtimestamp(cache_path.stat().st_mtime, BJT)
-            if (datetime.now(BJT) - mtime) < timedelta(hours=24):
-                return df
+        tmp = pd.read_csv(cache_path)
+        if not tmp.empty:
+            cached_df = tmp
+            if str(cached_df["date"].iloc[-1])[:10] >= expected_dt:
+                return cached_df
 
     df: pd.DataFrame | None = None
     try:
-        unadj_chunks = []
-        hfq_chunks = []
-        for s_date, e_date in CHUNK_RANGES:
-            unadj_chunks.append(_fetch_tencent_kline_chunk(code, s_date, e_date, ""))
-            hfq_chunks.append(_fetch_tencent_kline_chunk(code, s_date, e_date, "hfq"))
-            time.sleep(0.06)
+        try:
+            unadj_chunks = []
+            hfq_chunks = []
+            for s_date, e_date in CHUNK_RANGES:
+                unadj_chunks.append(_fetch_tencent_kline_chunk(code, s_date, e_date, ""))
+                hfq_chunks.append(_fetch_tencent_kline_chunk(code, s_date, e_date, "hfq"))
+                time.sleep(0.06)
 
-        df_raw = _stitch_chunks(unadj_chunks, adj="")
-        df_hfq = _stitch_chunks(hfq_chunks, adj="hfq")
-        df = pd.merge(
-            df_raw.rename(
-                columns={
-                    "open": "raw_open",
-                    "close": "raw_close",
-                    "high": "raw_high",
-                    "low": "raw_low",
-                    "volume": "volume",
-                }
-            ),
-            df_hfq[["date", "open", "close", "high", "low"]],
-            on="date",
-            how="inner",
-        )
-    except Exception:
-        df = _fetch_sina_plus_eastmoney_history(code)
-
-    df = df[df["date"] >= DATA_START_DATE].sort_values("date").reset_index(drop=True)
-
-    rets = df["close"].pct_change().dropna()
-    if not rets.empty:
-        bad = rets[(rets > 0.40) | (rets < -0.30)]
-        if not bad.empty:
-            # Fallback to Sina+Eastmoney if Tencent chunk stitching showed an anomaly
+            df_raw = _stitch_chunks(unadj_chunks, adj="")
+            df_hfq = _stitch_chunks(hfq_chunks, adj="hfq")
+            df = pd.merge(
+                df_raw.rename(
+                    columns={
+                        "open": "raw_open",
+                        "close": "raw_close",
+                        "high": "raw_high",
+                        "low": "raw_low",
+                        "volume": "volume",
+                    }
+                ),
+                df_hfq[["date", "open", "close", "high", "low"]],
+                on="date",
+                how="inner",
+            )
+        except Exception:
             df = _fetch_sina_plus_eastmoney_history(code)
-            df = df[df["date"] >= DATA_START_DATE].sort_values("date").reset_index(drop=True)
-            rets2 = df["close"].pct_change().dropna()
-            bad2 = rets2[(rets2 > 0.40) | (rets2 < -0.30)]
-            if not bad2.empty:
-                raise ValueError(
-                    f"Sanity check failed for {code}: suspicious daily returns at {df.loc[bad2.index, 'date'].tolist()}"
-                )
 
-    df["turnover"] = df["raw_close"] * df["volume"] * 100.0
-    df.to_csv(cache_path, index=False)
-    return df
+        df = df[df["date"] >= DATA_START_DATE].sort_values("date").reset_index(drop=True)
+
+        rets = df["close"].pct_change().dropna()
+        if not rets.empty:
+            bad = rets[(rets > 0.40) | (rets < -0.30)]
+            if not bad.empty:
+                # Fallback to Sina+Eastmoney if Tencent chunk stitching showed an anomaly
+                df = _fetch_sina_plus_eastmoney_history(code)
+                df = df[df["date"] >= DATA_START_DATE].sort_values("date").reset_index(drop=True)
+                rets2 = df["close"].pct_change().dropna()
+                bad2 = rets2[(rets2 > 0.40) | (rets2 < -0.30)]
+                if not bad2.empty:
+                    raise ValueError(
+                        f"Sanity check failed for {code}: suspicious daily returns at {df.loc[bad2.index, 'date'].tolist()}"
+                    )
+
+        df["turnover"] = df["raw_close"] * df["volume"] * 100.0
+        df.to_csv(cache_path, index=False)
+        return df
+    except Exception as exc:
+        if cached_df is not None:
+            print(f"Warning: refresh failed for {code}, falling back to cached CSV: {exc}")
+            return cached_df
+        raise
 
 
 def fetch_single_etf_history(
@@ -511,18 +532,26 @@ def fetch_nasdaq_index_history(
     """Fetch Nasdaq Composite Index (us.IXIC) daily history from Tencent fqkline API."""
     ensure_dirs()
     cache_path = DATA_CACHE_DIR / "us_IXIC.csv"
-    if use_cache and cache_path.exists():
-        mtime = datetime.fromtimestamp(cache_path.stat().st_mtime, BJT)
-        if (datetime.now(BJT) - mtime) < timedelta(hours=24):
-            df = pd.read_csv(cache_path)
-            if not df.empty and str(df["date"].iloc[0]) <= "2014-01-10":
-                return df[df["date"] >= start_date].reset_index(drop=True)
+    expected_dt = _expected_latest_hist_date()
+    cached_df: pd.DataFrame | None = None
+    if cache_path.exists():
+        tmp = pd.read_csv(cache_path)
+        if not tmp.empty and str(tmp["date"].iloc[0]) <= "2014-01-10":
+            cached_df = tmp
+            if use_cache and str(cached_df["date"].iloc[-1])[:10] >= expected_dt:
+                return cached_df[cached_df["date"] >= start_date].reset_index(drop=True)
 
-    chunks = [_fetch_tencent_kline_chunk("us.IXIC", s, e, "") for s, e in NASDAQ_CHUNK_RANGES]
-    merged = _stitch_chunks(chunks, "")
-    merged = merged[merged["date"] >= start_date].reset_index(drop=True)
-    merged.to_csv(cache_path, index=False)
-    return merged
+    try:
+        chunks = [_fetch_tencent_kline_chunk("us.IXIC", s, e, "") for s, e in NASDAQ_CHUNK_RANGES]
+        merged = _stitch_chunks(chunks, "")
+        merged = merged[merged["date"] >= start_date].reset_index(drop=True)
+        merged.to_csv(cache_path, index=False)
+        return merged
+    except Exception as exc:
+        if cached_df is not None:
+            print(f"Warning: refresh failed for us.IXIC, falling back to cached CSV: {exc}")
+            return cached_df[cached_df["date"] >= start_date].reset_index(drop=True)
+        raise
 
 
 def align_benchmark_nav(

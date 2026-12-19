@@ -179,10 +179,7 @@ def _compute_live_s15_signal(
     csi_cfg: dict[str, Any],
 ) -> tuple[float, str, float, float, str]:
     """Compute strictly causal live S15 weight + diagnostics (PE-TTM, crowd_pct, note)."""
-    try:
-        df = load_csi_dividend_dataset(use_cache=True).copy()
-    except Exception:
-        df = load_csi_dividend_dataset(use_cache=True).copy()
+    df = load_csi_dividend_dataset(use_cache=True).copy()
 
     # Append a causal live tail row if today's trading date is newer than CSI index cache
     last_csi_date = str(df.index[-1])[:10]
@@ -634,8 +631,8 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
                 json.dumps({"date": trade_date, "peers": peers}, ensure_ascii=False, indent=2),
                 encoding="utf-8",
             )
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"Warning: Nasdaq peer quotes fetch failed: {exc}")
 
     state["last_run_date"] = trade_date
     state["updated_at_bjt"] = time_str

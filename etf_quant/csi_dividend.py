@@ -45,12 +45,18 @@ def _fetch_csi_index(code: str, use_cache: bool = True) -> pd.DataFrame:
     """Fetch official daily index performance from China Securities Index Co."""
     ensure_dirs()
     cache_path = DATA_CACHE_DIR / f"csi_{code}.csv"
-    if use_cache and cache_path.exists():
-        df = pd.read_csv(cache_path)
-        if not df.empty:
-            mtime = datetime.fromtimestamp(cache_path.stat().st_mtime, BJT)
-            if (datetime.now(BJT) - mtime) < timedelta(hours=24):
-                return df
+    d_exp = datetime.now(BJT).date() - timedelta(days=1)
+    while d_exp.weekday() >= 5:
+        d_exp -= timedelta(days=1)
+    expected_dt = d_exp.strftime("%Y-%m-%d")
+
+    cached_df: pd.DataFrame | None = None
+    if cache_path.exists():
+        tmp = pd.read_csv(cache_path)
+        if not tmp.empty:
+            cached_df = tmp
+            if use_cache and str(cached_df["date"].iloc[-1])[:10] >= expected_dt:
+                return cached_df
 
     end_str = datetime.now(BJT).strftime("%Y%m%d")
     url = (
@@ -73,6 +79,9 @@ def _fetch_csi_index(code: str, use_cache: bool = True) -> pd.DataFrame:
             last_err = exc
             time.sleep(1.5 * (attempt + 1))
     if payload is None or not payload.get("data"):
+        if cached_df is not None:
+            print(f"Warning: CSI index {code} refresh failed, falling back to cached CSV: {last_err}")
+            return cached_df
         raise RuntimeError(f"Failed to fetch CSI index {code}") from last_err
 
     rows = []
