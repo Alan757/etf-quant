@@ -2,8 +2,8 @@ name: Daily 100k 3-Strategy ETF Paper Trading
 
 on:
   schedule:
-    # Off-peak primary run: UTC 06:07 Mon-Fri = 14:07 BJT (buffers 38 min before 14:45)
-    - cron: "07 6 * * 1-5"
+    # Off-peak zero-wait primary run: UTC 06:43 Mon-Fri = 14:43 BJT (~1 min runtime)
+    - cron: "43 6 * * 1-5"
     # Off-peak backup run: UTC 07:37 Mon-Fri = 15:37 BJT (idempotent; only executes if primary was dropped)
     - cron: "37 7 * * 1-5"
   workflow_dispatch:
@@ -27,7 +27,7 @@ concurrency:
 jobs:
   run-paper-trade:
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 10
 
     steps:
       - name: Checkout repository
@@ -42,7 +42,7 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Run 14:45 BJT 3-strategy live paper trade & SMTP alert
+      - name: Run 14:43 BJT 3-strategy live paper trade & SMTP alert
         env:
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
           SMTP_PORT: ${{ secrets.SMTP_PORT }}
@@ -58,7 +58,7 @@ jobs:
           elif [ "${{ github.event.inputs.force }}" = "true" ]; then
             python scripts/run_daily_paper.py --force
           else
-            python scripts/run_daily_paper.py --wait-until 14:45
+            python scripts/run_daily_paper.py
           fi
 
       - name: Commit updated ledger, cache, and dashboard
