@@ -1,21 +1,51 @@
-"""Daily 14:45 BJT 100,000 RMB multi-strategy paper-trading runner & dashboard updater."""
+"""Daily 14:45 BJT 100,000 RMB 3-strategy live paper trader with holiday guard & SMTP alerts."""
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import time
+import traceback
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+import pandas as pd
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from etf_quant.dashboard import generate_dashboard
-from etf_quant.paper_trader import run_daily_paper_trade, send_push_notification
+from etf_quant.data_fetcher import fetch_realtime_quotes
+from etf_quant.paper_trader import (
+    BENCH_SPECS,
+    MULTI_DECISIONS_PATH,
+    MULTI_EQUITY_PATH,
+    MULTI_STATE_PATH,
+    MULTI_TRADES_PATH,
+    STRATEGY_SPECS,
+    build_notification_email,
+    run_daily_paper_trade,
+    send_error_alert,
+    send_smtp_email,
+    send_trade_notification,
+)
 
 BJT = timezone(timedelta(hours=8))
+
+
+def _is_today_trading_day() -> tuple[bool, str]:
+    """Fast check before waiting: non-trading days/holidays return quote_date != today_bjt."""
+    today_bjt = datetime.now(BJT).strftime("%Y-%m-%d")
+    try:
+        q = fetch_realtime_quotes(["sh510300"])
+        qd = str(q.get("sh510300", {}).get("quote_date", ""))
+        return (qd == today_bjt), qd
+    except Exception as exc:
+        # Don't bail early on transient early probe failure; main run will handle retries/fallback
+        print(f"Warning: Holiday pre-check probe failed ({exc}); proceeding to wait loop.")
+        return True, today_bjt
 
 
 def _wait_until_bjt(target_hhmm: str) -> None:
@@ -38,62 +68,142 @@ def _wait_until_bjt(target_hhmm: str) -> None:
         time.sleep(min(15.0, rem))
 
 
+def _build_replay_result_for_test() -> dict:
+    """Reconstruct latest persisted trading day into a notification payload (read-only)."""
+    state = json.loads(MULTI_STATE_PATH.read_text(encoding="utf-8"))
+    dec_df = pd.read_csv(MULTI_DECISIONS_PATH).fillna("")
+    tr_df = pd.read_csv(MULTI_TRADES_PATH).fillna("") if MULTI_TRADES_PATH.exists() else pd.DataFrame()
+    eq_df = pd.read_csv(MULTI_EQUITY_PATH).fillna(0)
+    last_date = str(dec_df["date"].iloc[-1])
+    d_sub = dec_df[dec_df["date"] == last_date]
+    t_sub = tr_df[tr_df["date"] == last_date] if not tr_df.empty else pd.DataFrame()
+    eq_last = eq_df.iloc[-1].to_dict()
+
+    smap = {}
+    all_trades = []
+    for sid, sname in STRATEGY_SPECS:
+        row_df = d_sub[d_sub["strategy"] == sid]
+        if row_df.empty:
+            continue
+        r = row_df.iloc[-1].to_dict()
+        ts = t_sub[t_sub["strategy"] == sid].to_dict(orient="records") if not t_sub.empty else []
+        all_trades.extend(ts)
+        smap[sid] = {
+            "id": sid,
+            "name": sname,
+            "equity": float(r["equity"]),
+            "cum_ret": float(r["cum_ret"]),
+            "daily_ret": float(r.get("daily_ret", 0.0) or 0.0),
+            "dd": float(eq_last.get(f"{sid}_dd", 0.0) or 0.0),
+            "regime": str(r["regime"]),
+            "before_holding": str(r.get("before_holding", "100% 现金")),
+            "before_detail": str(r.get("before_holding", "100% 现金")),
+            "target_holding": str(r["target_holding"]),
+            "actual_holding": str(r["actual_holding"]),
+            "actual_detail": str(r["actual_holding"]),
+            "trades": ts,
+            "trades_count": len(ts),
+            "skipped_limits": [s.strip() for s in str(r.get("skipped_limits", "")).split(";") if s.strip()],
+            "reason": str(r["reason"]),
+        }
+
+    bmap = {}
+    for bkey, _, _ in BENCH_SPECS + [("bench_ixic", "", "")]:
+        bmap[bkey] = {
+            "equity": float(eq_last.get(bkey, 100000.0)),
+            "cum_ret": float(eq_last.get(f"{bkey}_cum_ret", 0.0)),
+            "daily_ret": float(eq_last.get(f"{bkey}_daily_ret", 0.0)),
+            "dd": float(eq_last.get(f"{bkey}_dd", 0.0)),
+        }
+
+    return {
+        "status": "EXECUTED",
+        "trade_date": last_date,
+        "time_bjt": state.get("updated_at_bjt", datetime.now(BJT).strftime("%Y-%m-%d %H:%M:%S")),
+        "is_delayed": False,
+        "quote_source": state.get("last_quote_source", "tencent"),
+        "executed_trades": all_trades,
+        "summary_by_strat": smap,
+        "bench_summary": bmap,
+        "prem_513100": float(d_sub["prem_513100"].iloc[0]),
+        "prem_513500": float(d_sub["prem_513500"].iloc[0]),
+        "prem_spread": float(d_sub["prem_spread"].iloc[0]),
+    }
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run daily 100,000 RMB multi-strategy tail-session ETF paper trading.")
-    parser.add_argument(
-        "--wait-until",
-        type=str,
-        default="",
-        help="Optional Beijing time HH:MM (e.g. 14:45) to wait for before fetching live quotes.",
-    )
-    parser.add_argument(
-        "--force",
-        action="store_true",
-        help="Force execution even if today's date != quote date (for testing/backfill).",
-    )
-    parser.add_argument(
-        "--reset",
-        action="store_true",
-        help="Reset multi-strategy paper trading ledgers to 100,000 RMB each before running today's trade.",
-    )
+    parser = argparse.ArgumentParser(description="Run daily 100,000 RMB 3-strategy tail-session ETF paper trading.")
+    parser.add_argument("--wait-until", type=str, default="", help="Beijing time HH:MM (e.g. 14:45) to wait for.")
+    parser.add_argument("--force", action="store_true", help="Force execution even if today != quote date.")
+    parser.add_argument("--reset", action="store_true", help="Reset ledgers to 100,000 RMB/strategy before running.")
+    parser.add_argument("--test-email", action="store_true", help="Build test email from latest ledger without modifying records.")
+    parser.add_argument("--simulate-delayed", action="store_true", help="With --test-email, preview the post-15:00 delayed banner.")
+    parser.add_argument("--preview-html", type=str, default="", help="Optional path to save rendered email HTML preview.")
     args = parser.parse_args()
 
-    if args.wait_until:
-        _wait_until_bjt(args.wait_until)
-
-    res = run_daily_paper_trade(force=args.force, reset=args.reset)
-    status = res["status"]
-    print(f"[{status}] {res.get('message', '')}")
-
-    if status == "EXECUTED":
-        print(
-            f"Date={res['trade_date']} | Prem513100={res['prem_513100']:.2f}% | "
-            f"Prem513500={res['prem_513500']:.2f}% (spread={res['prem_spread']:+.2f}%) | "
-            f"TotalTrades={len(res['executed_trades'])}"
+    if args.test_email:
+        replay = _build_replay_result_for_test()
+        subject, text_b, html_b = build_notification_email(
+            replay,
+            is_delayed=args.simulate_delayed,
+            is_heartbeat=True,
         )
-        for sid, sinfo in res["summary_by_strat"].items():
+        print(f"TEST SUBJECT: {subject}")
+        if args.preview_html:
+            p = Path(args.preview_html)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(html_b, encoding="utf-8")
+            print(f"Saved email HTML preview: {p} ({p.stat().st_size} bytes)")
+        sent = send_smtp_email(subject, text_b, html_b)
+        print(f"SMTP sent: {sent}")
+        return
+
+    try:
+        if args.wait_until and not args.force:
+            is_td, qd = _is_today_trading_day()
+            if not is_td:
+                today_bjt = datetime.now(BJT).strftime("%Y-%m-%d")
+                print(f"[SKIPPED_NON_TRADING_DAY] 法定节假日/非交易日快速退出 (北京日期={today_bjt}, 最新行情={qd})")
+                return
+            _wait_until_bjt(args.wait_until)
+
+        res = run_daily_paper_trade(force=args.force, reset=args.reset)
+        status = res["status"]
+        print(f"[{status}] {res.get('message', '')}")
+
+        if status == "EXECUTED":
             print(
-                f"  [{sid:12s}] {sinfo['name']}: Equity={sinfo['equity']:10.2f} "
-                f"({sinfo['cum_ret']*100:+6.2f}%) | Cash={sinfo['cash']:9.2f} | "
-                f"Hold={sinfo['actual_holding']} | Trades={sinfo['trades_count']}"
+                f"Date={res['trade_date']} | Source={res.get('quote_source')} | Delayed={res.get('is_delayed')} | "
+                f"Prem513100={res['prem_513100']:.2f}% | Prem513500={res['prem_513500']:.2f}% "
+                f"(spread={res['prem_spread']:+.2f}%) | TotalTrades={len(res['executed_trades'])}"
             )
-        if res["executed_trades"]:
-            print("  Trades:")
+            for sid, sinfo in res["summary_by_strat"].items():
+                print(
+                    f"  [{sid:12s}] {sinfo['name']}: Equity={sinfo['equity']:10.2f} "
+                    f"({sinfo['cum_ret']*100:+6.2f}%) | Before={sinfo['before_holding']} -> After={sinfo['actual_holding']} | Trades={sinfo['trades_count']}"
+                )
             for t in res["executed_trades"]:
                 print(
                     f"    -> [{t['strategy']}] {t['action']} {t['name']}({t['code']}) "
                     f"{t['shares']}股 @ {t['exec_price']:.4f} (金额={t['amount']:.2f}, 佣金={t['commission']:.2f}, 已实现={t['realized_pnl']:+.2f})"
                 )
-        eq = res["equity_row"]
-        print(
-            "  Benchmarks (100k base): "
-            f"513100={eq['bench_513100']:.2f} | 513500={eq['bench_513500']:.2f} | "
-            f"510300={eq['bench_510300']:.2f} | 515180={eq['bench_515180']:.2f} | IXIC={eq['bench_ixic']:.2f}"
-        )
+            eq = res["equity_row"]
+            print(
+                "  Benchmarks (100k base): "
+                f"513100={eq['bench_513100']:.2f} | IXIC={eq['bench_ixic']:.2f} | "
+                f"510300={eq['bench_510300']:.2f} | 515180={eq['bench_515180']:.2f} | 513500={eq['bench_513500']:.2f}"
+            )
 
-    dash_path = generate_dashboard()
-    print(f"Dashboard updated: {dash_path}")
-    send_push_notification(res)
+        dash_path = generate_dashboard()
+        print(f"Dashboard updated: {dash_path}")
+
+        notify_res = send_trade_notification(res)
+        print(f"Notification status: {notify_res}")
+    except Exception:
+        tb = traceback.format_exc()
+        print(tb, file=sys.stderr)
+        send_error_alert(tb, context="scripts/run_daily_paper.py")
+        raise
 
 
 if __name__ == "__main__":

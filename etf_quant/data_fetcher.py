@@ -339,25 +339,27 @@ def fetch_single_etf_history(
     return df
 
 
-def fetch_realtime_quotes(codes: Iterable[str] | None = None) -> dict[str, dict]:
-    """Fetch batch real-time quotes from Tencent qt.gtimg.cn."""
-    target_codes = list(codes) if codes is not None else [e.code for e in ETF_UNIVERSE]
-    url = "https://qt.gtimg.cn/q=" + ",".join(target_codes)
-    resp = _request_with_retry(url, encoding="gbk", timeout=10, retries=3)
-
+def _fetch_realtime_quotes_sina(target_codes: list[str]) -> dict[str, dict]:
+    """Fallback batch real-time quote fetcher via Sina hq.sinajs.cn."""
+    url = "https://hq.sinajs.cn/list=" + ",".join(target_codes)
+    resp = _request_with_retry(
+        url,
+        headers={"Referer": "https://finance.sina.com.cn"},
+        encoding="gbk",
+        timeout=10,
+        retries=3,
+    )
     quotes: dict[str, dict] = {}
     for line in resp.text.strip().splitlines():
-        if "~" not in line or '=""' in line:
-            continue
-        m = re.match(r"v_([a-z]{2}\d{6})=\"(.*)\";?", line.strip())
-        if not m:
+        m = re.match(r"var\s+hq_str_([a-z]{2}\d{6})=\"(.*)\";?", line.strip())
+        if not m or not m.group(2):
             continue
         full_code = m.group(1)
-        p = m.group(2).split("~")
-        if len(p) < 49:
+        p = m.group(2).split(",")
+        if len(p) < 32:
             continue
 
-        def _f(idx: int, default: float = 0.0) -> float:
+        def _sf(idx: int, default: float = 0.0) -> float:
             if idx >= len(p):
                 return default
             val = p[idx].strip()
@@ -368,32 +370,39 @@ def fetch_realtime_quotes(codes: Iterable[str] | None = None) -> dict[str, dict]
             except ValueError:
                 return default
 
-        price = _f(3)
-        prev_close = _f(4)
-        open_p = _f(5)
-        high_p = _f(33)
-        low_p = _f(34)
-        bid1 = _f(9) or price
-        ask1 = _f(19) or price
-        vol_lots = _f(6)
-        amt_wan = _f(37)
-        up_lim = _f(47)
-        dn_lim = _f(48)
-        total_shares = _f(76) if len(p) > 76 else 0.0
-        prem_pct = _f(77, default=np.nan) if len(p) > 77 else np.nan
-        iopv = _f(78) if len(p) > 78 else 0.0
-        last_nav = _f(81) if len(p) > 81 else 0.0
-        ts_raw = p[30].strip() if len(p) > 30 else ""
-        quote_date = f"{ts_raw[:4]}-{ts_raw[4:6]}-{ts_raw[6:8]}" if len(ts_raw) >= 8 else ""
-
-        if np.isnan(prem_pct):
-            ref_nav = iopv if iopv > 0 else last_nav
-            prem_pct = ((price / ref_nav) - 1.0) * 100.0 if (ref_nav > 0 and price > 0) else 0.0
+        price = _sf(3)
+        prev_close = _sf(2)
+        open_p = _sf(1)
+        high_p = _sf(4)
+        low_p = _sf(5)
+        bid1 = _sf(6) or price
+        ask1 = _sf(7) or price
+        vol_shares = _sf(8)
+        amt_rmb = _sf(9)
+        q_date = p[30].strip() if len(p) > 30 else ""
+        q_time = p[31].strip() if len(p) > 31 else ""
+        ts_raw = (q_date.replace("-", "") + q_time.replace(":", "")) if q_date else ""
+        # Estimate up/down limits conservatively (ETF standard 10%)
+        up_lim = round(prev_close * 1.10, 3) if prev_close > 0 else 0.0
+        dn_lim = round(prev_close * 0.90, 3) if prev_close > 0 else 0.0
+        # Derive approximate premium from latest cached fund NAV when available
+        last_nav = 0.0
+        prem_pct = 0.0
+        nav_cache = DATA_CACHE_DIR / f"nav_{full_code[2:]}.csv"
+        if nav_cache.exists() and price > 0:
+            try:
+                ndf = pd.read_csv(nav_cache)
+                if not ndf.empty and "dwjz" in ndf.columns:
+                    last_nav = float(ndf["dwjz"].iloc[-1])
+                    if last_nav > 0:
+                        prem_pct = ((price / last_nav) - 1.0) * 100.0
+            except Exception:
+                pass
 
         quotes[full_code] = {
             "code": full_code,
-            "symbol": p[2].strip(),
-            "name": p[1].strip(),
+            "symbol": full_code[2:],
+            "name": p[0].strip(),
             "price": price,
             "prev_close": prev_close,
             "open": open_p,
@@ -401,18 +410,129 @@ def fetch_realtime_quotes(codes: Iterable[str] | None = None) -> dict[str, dict]
             "low": low_p,
             "bid1": bid1,
             "ask1": ask1,
-            "volume_lots": vol_lots,
-            "turnover_wan": amt_wan,
-            "turnover_rmb": amt_wan * 10000.0,
+            "volume_lots": vol_shares / 100.0,
+            "turnover_wan": amt_rmb / 10000.0,
+            "turnover_rmb": amt_rmb,
             "up_limit": up_lim,
             "down_limit": dn_lim,
-            "total_shares": total_shares,
-            "premium_pct": float(prem_pct),
-            "iopv": iopv,
+            "total_shares": 0.0,
+            "premium_pct": round(float(prem_pct), 2),
+            "iopv": 0.0,
             "last_nav": last_nav,
             "quote_ts": ts_raw,
-            "quote_date": quote_date,
+            "quote_date": q_date,
+            "source": "sina",
         }
+    return quotes
+
+
+def validate_live_quotes(
+    quotes: dict[str, dict],
+    required_codes: Iterable[str] | None = None,
+) -> None:
+    """Sanity-check live quotes before trading; raises ValueError on missing/dirty ticks."""
+    req = list(required_codes) if required_codes is not None else [
+        "sh510300", "sh513100", "sh513500", "sh518880", "sh511360", "sh515180"
+    ]
+    for code in req:
+        q = quotes.get(code)
+        if not q:
+            raise ValueError(f"Missing required live quote: {code}")
+        px = float(q.get("price", 0.0))
+        if px <= 0:
+            raise ValueError(f"Invalid non-positive price for {code}: {px}")
+        qd = str(q.get("quote_date", ""))
+        if not re.match(r"^\d{4}-\d{2}-\d{2}$", qd):
+            raise ValueError(f"Invalid quote_date for {code}: {qd!r}")
+        prev = float(q.get("prev_close", 0.0))
+        if prev > 0:
+            ret = abs(px / prev - 1.0)
+            if ret > 0.15:
+                raise ValueError(f"Suspicious daily move for {code}: price={px}, prev={prev} ({ret*100:.1f}%)")
+
+
+def fetch_realtime_quotes(codes: Iterable[str] | None = None) -> dict[str, dict]:
+    """Fetch batch real-time quotes from Tencent qt.gtimg.cn with Sina fallback."""
+    target_codes = list(codes) if codes is not None else [e.code for e in ETF_UNIVERSE]
+    quotes: dict[str, dict] = {}
+    try:
+        url = "https://qt.gtimg.cn/q=" + ",".join(target_codes)
+        resp = _request_with_retry(url, encoding="gbk", timeout=10, retries=3)
+        for line in resp.text.strip().splitlines():
+            if "~" not in line or '=""' in line:
+                continue
+            m = re.match(r"v_([a-z]{2}\d{6})=\"(.*)\";?", line.strip())
+            if not m:
+                continue
+            full_code = m.group(1)
+            p = m.group(2).split("~")
+            if len(p) < 49:
+                continue
+
+            def _f(idx: int, default: float = 0.0) -> float:
+                if idx >= len(p):
+                    return default
+                val = p[idx].strip()
+                if not val or val == "-":
+                    return default
+                try:
+                    return float(val)
+                except ValueError:
+                    return default
+
+            price = _f(3)
+            prev_close = _f(4)
+            open_p = _f(5)
+            high_p = _f(33)
+            low_p = _f(34)
+            bid1 = _f(9) or price
+            ask1 = _f(19) or price
+            vol_lots = _f(6)
+            amt_wan = _f(37)
+            up_lim = _f(47)
+            dn_lim = _f(48)
+            total_shares = _f(76) if len(p) > 76 else 0.0
+            prem_pct = _f(77, default=np.nan) if len(p) > 77 else np.nan
+            iopv = _f(78) if len(p) > 78 else 0.0
+            last_nav = _f(81) if len(p) > 81 else 0.0
+            ts_raw = p[30].strip() if len(p) > 30 else ""
+            quote_date = f"{ts_raw[:4]}-{ts_raw[4:6]}-{ts_raw[6:8]}" if len(ts_raw) >= 8 else ""
+
+            if np.isnan(prem_pct):
+                ref_nav = iopv if iopv > 0 else last_nav
+                prem_pct = ((price / ref_nav) - 1.0) * 100.0 if (ref_nav > 0 and price > 0) else 0.0
+
+            quotes[full_code] = {
+                "code": full_code,
+                "symbol": p[2].strip(),
+                "name": p[1].strip(),
+                "price": price,
+                "prev_close": prev_close,
+                "open": open_p,
+                "high": high_p,
+                "low": low_p,
+                "bid1": bid1,
+                "ask1": ask1,
+                "volume_lots": vol_lots,
+                "turnover_wan": amt_wan,
+                "turnover_rmb": amt_wan * 10000.0,
+                "up_limit": up_lim,
+                "down_limit": dn_lim,
+                "total_shares": total_shares,
+                "premium_pct": float(prem_pct),
+                "iopv": iopv,
+                "last_nav": last_nav,
+                "quote_ts": ts_raw,
+                "quote_date": quote_date,
+                "source": "tencent",
+            }
+    except Exception as exc:
+        print(f"Warning: Tencent realtime quotes failed, falling back to Sina: {exc}")
+        quotes = {}
+
+    if not quotes:
+        print("Info: Fetching realtime quotes via Sina fallback...")
+        quotes = _fetch_realtime_quotes_sina(target_codes)
     return quotes
 
 

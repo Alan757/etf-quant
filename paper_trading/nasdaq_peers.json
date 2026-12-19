@@ -22,7 +22,8 @@
       "iopv": 2.1028,
       "last_nav": 2.1022,
       "quote_ts": "20261218161452",
-      "quote_date": "2026-12-18"
+      "quote_date": "2026-12-18",
+      "source": "tencent"
     },
     {
       "code": "sz159632",
@@ -45,7 +46,8 @@
       "iopv": 2.0798,
       "last_nav": 2.0796,
       "quote_ts": "20261218161430",
-      "quote_date": "2026-12-18"
+      "quote_date": "2026-12-18",
+      "source": "tencent"
     },
     {
       "code": "sz159941",
@@ -68,7 +70,8 @@
       "iopv": 1.3672,
       "last_nav": 1.3679,
       "quote_ts": "20261218161430",
-      "quote_date": "2026-12-18"
+      "quote_date": "2026-12-18",
+      "source": "tencent"
     },
     {
       "code": "sh513300",
@@ -91,7 +94,8 @@
       "iopv": 2.2886,
       "last_nav": 2.2885,
       "quote_ts": "20261218161444",
-      "quote_date": "2026-12-18"
+      "quote_date": "2026-12-18",
+      "source": "tencent"
     },
     {
       "code": "sh513100",
@@ -114,7 +118,8 @@
       "iopv": 1.8316,
       "last_nav": 1.8307,
       "quote_ts": "20261218161449",
-      "quote_date": "2026-12-18"
+      "quote_date": "2026-12-18",
+      "source": "tencent"
     }
   ]
 }

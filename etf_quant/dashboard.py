@@ -249,7 +249,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>A股 ETF 尾盘低频量化 · 10万元五策略实盘追踪看板</title>
+  <title>A股 ETF 尾盘低频量化 · 10万元三策略实盘追踪看板</title>
   <style>
     :root {
       --bg: #0b111e;
@@ -345,14 +345,14 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
 <div class="container">
   <div class="header">
     <div>
-      <div class="title">A股 ETF 尾盘低频量化 · 10万元五策略实盘追踪看板</div>
+      <div class="title">A股 ETF 尾盘低频量化 · 10万元三策略实盘追踪看板</div>
       <div class="subtitle" id="sub-meta">加载中...</div>
     </div>
     <div id="regime-badge"></div>
   </div>
 
   <div class="tabs">
-    <button class="tab-btn active" onclick="switchTab('paper', this)">📈 10万元多策略实盘追踪</button>
+    <button class="tab-btn active" onclick="switchTab('paper', this)">📈 10万元三策略实盘追踪</button>
     <button class="tab-btn" onclick="switchTab('backtest', this)">🧪 V1–V7 多因子回测与纳指对比</button>
     <button class="tab-btn" onclick="switchTab('dividend', this)">💎 中证红利全收益 (H00922) 16大策略 vs 双基准</button>
     <button class="tab-btn" onclick="switchTab('allweather', this)">🌐 全天候双频: 周频 vs 日频</button>
@@ -365,7 +365,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
 
     <div class="card">
       <div class="card-head">
-        <div class="card-title">多策略实盘收益曲线（初始各 100,000 元 vs 纳指ETF / 标普 / 沪深300 / 红利 / IXIC）</div>
+        <div class="card-title">三大核心策略实盘收益曲线（初始各 100,000 元 vs 纳指ETF / 标普 / 沪深300 / 红利 / IXIC）</div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <div class="legend" id="multi-legend"></div>
           <button class="small-btn active" id="mp-btn-bench" onclick="toggleMpBench()">显示/隐藏基准</button>
@@ -383,12 +383,10 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
         <div>
           <label style="font-size:0.8rem;color:var(--muted);margin-right:6px;">筛选策略:</label>
           <select id="mp-hold-filter" onchange="renderMpHoldings()" style="background:var(--card-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:0.82rem;">
-            <option value="all">全部 5 个策略</option>
+            <option value="all">全部 3 个策略</option>
             <option value="m1_daily">日频冠军 M1</option>
             <option value="m4_weekly">周频冠军 M4</option>
             <option value="s15_dividend">红利冠军 S15</option>
-            <option value="blend_m4_s15">稳健组合 60%M4+40%S15</option>
-            <option value="v6_511360">弹性对照 V6_511360</option>
           </select>
         </div>
       </div>
@@ -404,8 +402,6 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
             <option value="m1_daily">日频冠军 M1</option>
             <option value="m4_weekly">周频冠军 M4</option>
             <option value="s15_dividend">红利冠军 S15</option>
-            <option value="blend_m4_s15">稳健组合 60%M4+40%S15</option>
-            <option value="v6_511360">弹性对照 V6_511360</option>
           </select>
         </div>
       </div>
@@ -421,8 +417,6 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
             <option value="m1_daily">日频冠军 M1</option>
             <option value="m4_weekly">周频冠军 M4</option>
             <option value="s15_dividend">红利冠军 S15</option>
-            <option value="blend_m4_s15">稳健组合 60%M4+40%S15</option>
-            <option value="v6_511360">弹性对照 V6_511360</option>
           </select>
         </div>
       </div>
@@ -667,7 +661,7 @@ function renderHeaderAndKpis() {
   const mp = DATA.multi_paper;
   if (!mp || !mp.strategies) return;
   document.getElementById("sub-meta").textContent =
-    `10万元五策略实盘模拟 | 启动: ${mp.start_date || "待启动"} | 最新日期: ${mp.last_run_date || "待运行"} | 看板更新: ${DATA.updated_at_bjt} BJT`;
+    `10万元三策略实盘模拟 (M1 / M4 / S15) | 启动: ${mp.start_date || "待启动"} | 最新日期: ${mp.last_run_date || "待运行"} | 看板更新: ${DATA.updated_at_bjt} BJT`;
   document.getElementById("regime-badge").innerHTML = `<span class="badge badge-base">GitHub 每日14:45自动记账 · 100,000元/策略</span>`;
 
   const kpis = mp.strategies.map(s => {
@@ -760,7 +754,8 @@ function drawSvgChart(svgEl, tipEl, wrapEl, cfg) {
       html += `<circle cx="${xAt(0)}" cy="${yAt(s.values[0])}" r="5" fill="${s.color}" />`;
     } else {
       const pts = s.values.map((v, i) => `${xAt(i).toFixed(1)},${yAt(v).toFixed(1)}`).join(" ");
-      html += `<polyline fill="none" stroke="${s.color}" stroke-width="${s.width || 2}" points="${pts}" />`;
+      const dashAttr = s.dash ? `stroke-dasharray="${s.dash}"` : "";
+      html += `<polyline fill="none" stroke="${s.color}" stroke-width="${s.width || 2}" ${dashAttr} points="${pts}" />`;
     }
   });
 
@@ -798,11 +793,9 @@ function renderMpChart() {
   const rows = (mp && mp.equity_curve) ? mp.equity_curve : [];
   const dates = rows.map(r => r.date);
   const stratSeries = [
-    { name: "日频 M1", color: "#ef4444", width: 2.3, values: rows.map(r => Number(r.m1_daily_equity)) },
-    { name: "周频 M4", color: "#0ea5e9", width: 2.3, values: rows.map(r => Number(r.m4_weekly_equity)) },
-    { name: "红利 S15", color: "#10b981", width: 2.1, values: rows.map(r => Number(r.s15_dividend_equity)) },
-    { name: "60/40组合", color: "#f59e0b", width: 2.2, values: rows.map(r => Number(r.blend_m4_s15_equity)) },
-    { name: "V6对照", color: "#ec4899", width: 1.6, dash: "5,3", values: rows.map(r => Number(r.v6_511360_equity)) },
+    { name: "日频 M1", color: "#ef4444", width: 2.4, values: rows.map(r => Number(r.m1_daily_equity)) },
+    { name: "周频 M4", color: "#0ea5e9", width: 2.4, values: rows.map(r => Number(r.m4_weekly_equity)) },
+    { name: "红利 S15", color: "#10b981", width: 2.3, values: rows.map(r => Number(r.s15_dividend_equity)) },
   ];
   const benchSeries = showMpBench ? [
     { name: "纳指ETF(513100)", color: "#8b5cf6", width: 1.6, dash: "3,2", values: rows.map(r => Number(r.bench_513100)) },
@@ -894,15 +887,16 @@ function renderMpDecisions() {
     return;
   }
   document.getElementById("decisions-table").innerHTML = `<table>
-    <thead><tr><th>日期</th><th>策略</th><th>动作</th><th class="num">总资产</th><th class="num">累计</th><th>目标仓位</th><th>实际仓位</th><th class="num">513100/513500溢价差</th><th>信号说明</th></tr></thead>
+    <thead><tr><th>日期</th><th>策略</th><th>动作</th><th class="num">总资产</th><th class="num">累计</th><th>操作前仓位</th><th>操作后仓位</th><th class="num">513100/513500溢价差</th><th>信号说明</th></tr></thead>
     <tbody>${list.map(d => `<tr>
       <td>${d.date}</td><td><b>${d.strategy_name || d.strategy}</b></td>
       <td>${d.action_type === 'REBALANCE' ? '<span class="pos">调仓(' + d.trade_count + '笔)</span>' : '持有'}</td>
       <td class="num">${Number(d.equity).toFixed(0)}</td>
       <td class="num ${clsColor(Number(d.cum_ret))}">${fmtPct(Number(d.cum_ret))}</td>
-      <td>${d.target_holding}</td><td>${d.actual_holding}</td>
+      <td style="white-space:normal;min-width:130px;color:var(--muted)">${d.before_holding || "-"}</td>
+      <td style="white-space:normal;min-width:130px">${d.actual_holding}</td>
       <td class="num">${Number(d.prem_513100).toFixed(1)}% / ${Number(d.prem_513500).toFixed(1)}% (${Number(d.prem_spread)>=0?"+":""}${Number(d.prem_spread).toFixed(1)}%)</td>
-      <td style="white-space:normal;min-width:200px;color:var(--muted)">${d.reason || ""}</td>
+      <td style="white-space:normal;min-width:180px;color:var(--muted)">${d.reason || ""}</td>
     </tr>`).join("")}</tbody></table>`;
 }
 

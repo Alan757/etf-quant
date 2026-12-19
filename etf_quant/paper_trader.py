@@ -1,31 +1,34 @@
-"""100,000 RMB multi-strategy realistic live tail-session paper trading engine.
+"""100,000 RMB 3-strategy live tail-session paper trading engine + pure SMTP email alerts.
 
-Tracks 5 independent 100,000 RMB accounts daily against 5 live benchmarks:
+Tracks the 3 core champion strategies (100,000 RMB each) against 5 live benchmarks:
   1. m1_daily     - 日频冠军 (M1-SlopeR2+智能溢价替代)
   2. m4_weekly    - 周频冠军 (M4-自适应核卫, 仅周五或满5交易日调仓)
   3. s15_dividend - 中证红利冠军 (S15, 映射场内 515180 中证红利ETF)
-  4. blend_m4_s15 - 稳健组合 (60% 周频 M4 + 40% 中证红利 S15)
-  5. v6_511360    - 激进弹性对照 (V6_511360)
 
 Benchmarks normalized to 100,000 RMB on Day 1:
-  bench_513100 (纳指ETF), bench_513500 (标普500ETF), bench_510300 (沪深300ETF),
-  bench_515180 (中证红利ETF), bench_ixic (纳斯达克综指 IXIC).
+  bench_513100 (纳指ETF 513100), bench_ixic (纳斯达克综指 IXIC),
+  bench_510300 (沪深300ETF 510300), bench_515180 (中证红利ETF 515180),
+  bench_513500 (标普500ETF 513500).
 """
 
 from __future__ import annotations
 
+import html
 import json
 import os
+import smtplib
+import time
 from datetime import datetime, timedelta, timezone
+from email.header import Header
+from email.mime.multipart import MIMEMultipart
+from email.mime.text import MIMEText
 from typing import Any
 
 import numpy as np
 import pandas as pd
-import requests
 
 from etf_quant.all_weather import BEST_ALL_WEATHER_PATH, generate_all_weather_strategy
 from etf_quant.config import (
-    BEST_STRATEGY_PATH,
     COMMISSION_RATE,
     CONFIG_DIR,
     CSI_DIV_ETF_CODE,
@@ -44,8 +47,8 @@ from etf_quant.data_fetcher import (
     fetch_nasdaq_index_history,
     fetch_nasdaq_peer_quotes,
     fetch_realtime_quotes,
+    validate_live_quotes,
 )
-from etf_quant.strategies import run_strategy
 
 BJT = timezone(timedelta(hours=8))
 
@@ -56,7 +59,7 @@ TRADES_PATH = PAPER_DIR / "trades.csv"
 SNAPSHOTS_PATH = PAPER_DIR / "daily_snapshots.csv"
 NASDAQ_PEERS_PATH = PAPER_DIR / "nasdaq_peers.json"
 
-# New multi-strategy 100,000 RMB live ledger paths
+# Active 3-strategy 100,000 RMB live ledger paths
 MULTI_STATE_PATH = PAPER_DIR / "multi_state.json"
 MULTI_EQUITY_PATH = PAPER_DIR / "multi_equity_curve.csv"
 MULTI_DECISIONS_PATH = PAPER_DIR / "multi_decisions.csv"
@@ -68,15 +71,21 @@ STRATEGY_SPECS: list[tuple[str, str]] = [
     ("m1_daily", "日频冠军 M1"),
     ("m4_weekly", "周频冠军 M4"),
     ("s15_dividend", "红利冠军 S15"),
-    ("blend_m4_s15", "稳健组合 60%M4+40%S15"),
-    ("v6_511360", "弹性对照 V6_511360"),
 ]
 
-BENCH_SPECS: list[tuple[str, str]] = [
-    ("bench_513100", "sh513100"),
-    ("bench_513500", "sh513500"),
-    ("bench_510300", "sh510300"),
-    ("bench_515180", CSI_DIV_ETF_CODE),
+BENCH_SPECS: list[tuple[str, str, str]] = [
+    ("bench_513100", "sh513100", "纳指ETF (513100)"),
+    ("bench_513500", "sh513500", "标普500ETF (513500)"),
+    ("bench_510300", "sh510300", "沪深300ETF (510300)"),
+    ("bench_515180", CSI_DIV_ETF_CODE, "中证红利ETF (515180)"),
+]
+
+BENCH_DISPLAY_ORDER: list[tuple[str, str, str]] = [
+    ("bench_513100", "静态持有 纳指ETF(513100)", "100% 513100"),
+    ("bench_ixic", "静态持有 纳斯达克综指(IXIC)", "指数基准"),
+    ("bench_510300", "静态持有 沪深300ETF(510300)", "100% 510300"),
+    ("bench_515180", "静态持有 中证红利ETF(515180)", "100% 515180"),
+    ("bench_513500", "静态持有 标普500ETF(513500)", "100% 513500"),
 ]
 
 
@@ -111,6 +120,19 @@ def _format_actual_holdings(positions: dict[str, dict[str, Any]], cash: float, t
     parts = [f"{_etf_name(c)}({c[2:]}) {mv/total_equity*100:.0f}%" for c, mv in items if mv > 1.0]
     if cash / total_equity >= 0.01 or not parts:
         parts.append(f"现金 {max(0.0, cash/total_equity*100):.0f}%")
+    return " + ".join(parts)
+
+
+def _format_actual_holdings_detail(positions: dict[str, dict[str, Any]], cash: float, total_equity: float) -> str:
+    if total_equity <= 0:
+        return f"现金 {cash:,.0f}元 (100%)"
+    items = sorted(
+        ((c, int(p["shares"]), float(p["shares"]) * float(p.get("last_price", p["avg_cost"]))) for c, p in positions.items()),
+        key=lambda x: -x[2],
+    )
+    parts = [f"{_etf_name(c)}({c[2:]}) {sh:,}股 ({mv/total_equity*100:.1f}%)" for c, sh, mv in items if sh > 0]
+    if cash >= 1.0 or not parts:
+        parts.append(f"现金 {cash:,.2f}元 ({max(0.0, cash/total_equity*100):.1f}%)")
     return " + ".join(parts)
 
 
@@ -159,18 +181,17 @@ def _load_or_init_multi_state() -> dict[str, Any]:
         "initial_capital": INITIAL_PAPER_CAPITAL,
         "start_date": "",
         "last_run_date": "",
-        "bench_base": {},  # bench_key -> base price
+        "bench_state": {},  # bench_key -> {"base_px", "prev_val", "peak_val"}
         "accounts": {sid: _init_account(INITIAL_PAPER_CAPITAL) for sid, _ in STRATEGY_SPECS},
     }
     MULTI_STATE_PATH.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
     return state
 
 
-def _load_strategy_configs() -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+def _load_strategy_configs() -> tuple[dict[str, Any], dict[str, Any]]:
     aw_cfg = json.loads(BEST_ALL_WEATHER_PATH.read_text(encoding="utf-8"))
-    v6_cfg = json.loads(BEST_STRATEGY_PATH.read_text(encoding="utf-8"))
     csi_cfg = json.loads(BEST_CSI_DIV_PATH.read_text(encoding="utf-8"))
-    return aw_cfg, v6_cfg, csi_cfg
+    return aw_cfg, csi_cfg
 
 
 def _compute_live_s15_signal(
@@ -192,17 +213,13 @@ def _compute_live_s15_signal(
         new_row = prev_row.copy()
         new_row["tr_close"] = float(prev_row["tr_close"]) * (1.0 + div_ret)
         new_row["p_close"] = float(prev_row["p_close"]) * (1.0 + div_ret)
-        new_row["tr_open"] = float(prev_row["tr_close"]) * (1.0 + ((q_div["open"] / q_div["prev_close"] - 1.0) if q_div["prev_close"] > 0 and q_div["open"] > 0 else 0.0))
+        open_ret = (q_div["open"] / q_div["prev_close"] - 1.0) if (q_div["prev_close"] > 0 and q_div["open"] > 0) else 0.0
+        new_row["tr_open"] = float(prev_row["tr_close"]) * (1.0 + open_ret)
         new_row["tr_high"] = max(new_row["tr_open"], new_row["tr_close"])
         new_row["tr_low"] = min(new_row["tr_open"], new_row["tr_close"])
         new_row["hs300_close"] = float(prev_row["hs300_close"]) * (1.0 + hs_ret)
-        if q_div.get("turnover_rmb", 0.0) > 0:
-            new_row["turnover"] = float(q_div["turnover_rmb"])
-        if q_300 and q_300.get("turnover_rmb", 0.0) > 0:
-            new_row["hs300_turnover"] = float(q_300["turnover_rmb"])
         df.loc[live_date] = new_row
 
-        # Recompute causal rolling indicators on the extended tail
         df["ret1"] = df["tr_close"].pct_change().fillna(0.0)
         df["ret20"] = df["tr_close"].pct_change(20).fillna(0.0)
         df["ret60"] = df["tr_close"].pct_change(60).fillna(0.0)
@@ -214,8 +231,7 @@ def _compute_live_s15_signal(
         df["vol20"] = (df["ret1"].rolling(20, min_periods=10).std() * np.sqrt(252.0)).fillna(0.15)
         df["rel_300"] = np.log(df["tr_close"] / df["hs300_close"].clip(lower=1e-6))
         df["rel300_mom20"] = df["rel_300"].diff(20).fillna(0.0)
-        # Only update crowd_ratio if units match; otherwise keep last CSI-exact crowd_pct to avoid unit distortion
-        # (ETF turnover vs index turnover scale differs -> preserve last CSI-exact crowd_pct)
+        # Preserve exact CSI-unit crowd/PE/div_yield on intraday live tail row
         df.loc[live_date, "crowd_pct"] = float(prev_row["crowd_pct"])
         df.loc[live_date, "pe_ttm"] = float(prev_row["pe_ttm"])
         df.loc[live_date, "pe_pct"] = float(prev_row["pe_pct"])
@@ -242,19 +258,25 @@ def _rebalance_account(
     trade_date: str,
     time_bjt: str,
     reason: str,
-) -> tuple[list[dict[str, Any]], float, float]:
+) -> tuple[list[dict[str, Any]], float, float, dict[str, Any], list[str]]:
     """Execute realistic order-book rebalance (SELL at bid1 first, then BUY at ask1, 100-share lots)."""
     positions: dict[str, dict[str, Any]] = acct["positions"]
     cash = float(acct["cash"])
 
-    # Mark positions to current live price first
+    # Mark positions to current live price and snapshot BEFORE state
     mv_pre = 0.0
     for code, pos in positions.items():
         q = quotes.get(code)
         px = float(q["price"]) if (q and q["price"] > 0) else float(pos.get("last_price", pos["avg_cost"]))
         pos["last_price"] = px
         mv_pre += int(pos["shares"]) * px
-    equity_pre = cash + mv_pre
+    equity_pre = round(cash + mv_pre, 2)
+    before_snap = {
+        "cash": round(cash, 2),
+        "equity": equity_pre,
+        "holding_short": _format_actual_holdings(positions, cash, equity_pre),
+        "holding_detail": _format_actual_holdings_detail(positions, cash, equity_pre),
+    }
 
     # Determine desired shares per code (exact 100-share lots)
     all_codes = sorted(set(positions.keys()) | {c for c, w in target_weights.items() if w >= 0.005})
@@ -276,6 +298,7 @@ def _rebalance_account(
         desired_shares[code] = tgt_sh
 
     executed: list[dict[str, Any]] = []
+    skipped_limits: list[str] = []
 
     # 1. Execute SELLs first so proceeds settle for BUYs
     for code in all_codes:
@@ -287,9 +310,9 @@ def _rebalance_account(
         q = quotes.get(code)
         if not q or q["price"] <= 0:
             continue
-        # Down-limit check: cannot sell if locked at limit down
         dn_lim = float(q.get("down_limit", 0.0))
         if dn_lim > 0 and float(q["price"]) <= dn_lim * 1.001:
+            skipped_limits.append(f"跌停未卖出 {_etf_name(code)}({code[2:]}) {diff}股")
             continue
         exec_px = float(q["bid1"]) if float(q.get("bid1", 0.0)) > 0 else float(q["price"])
         sell_sh = (diff // LOT_SIZE) * LOT_SIZE
@@ -339,14 +362,13 @@ def _rebalance_account(
         q = quotes.get(code)
         if not q or q["price"] <= 0:
             continue
-        # Up-limit check: cannot buy if locked at limit up
         up_lim = float(q.get("up_limit", 0.0))
         if up_lim > 0 and float(q["price"]) >= up_lim * 0.999:
+            skipped_limits.append(f"涨停未买入 {_etf_name(code)}({code[2:]}) {need_sh}股")
             continue
         exec_px = float(q["ask1"]) if float(q.get("ask1", 0.0)) > 0 else float(q["price"])
         max_affordable_lots = int(max(0.0, cash - MIN_COMMISSION_RMB) // (exec_px * LOT_SIZE))
         buy_lots = min(need_sh // LOT_SIZE, max_affordable_lots)
-        # Step down if commission pushes total over cash
         while buy_lots > 0:
             amt_try = round(buy_lots * LOT_SIZE * exec_px, 2)
             comm_try = _calc_commission(amt_try)
@@ -395,7 +417,6 @@ def _rebalance_account(
             }
         )
 
-    # Mark-to-market end-of-day equity
     mv_post = 0.0
     for code, pos in positions.items():
         q = quotes.get(code)
@@ -405,39 +426,64 @@ def _rebalance_account(
     total_equity = round(cash + mv_post, 2)
     acct["cash"] = round(cash, 2)
     acct["positions"] = positions
-    return executed, total_equity, round(mv_post, 2)
+    return executed, total_equity, round(mv_post, 2), before_snap, skipped_limits
 
 
 def _fetch_latest_ixic_close() -> float:
-    """Fetch latest Nasdaq Composite close from Tencent (fallback to cache)."""
     try:
         q_ix = fetch_nasdaq_index_history(start_date="2024-01-01", use_cache=False)
         if not q_ix.empty:
             return float(q_ix["close"].iloc[-1])
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"Warning: IXIC live refresh failed, using cache: {exc}")
     q_ix = fetch_nasdaq_index_history(start_date="2024-01-01", use_cache=True)
     return float(q_ix["close"].iloc[-1]) if not q_ix.empty else 0.0
 
 
+def _update_bench_metric(
+    bench_state: dict[str, dict[str, float]],
+    bkey: str,
+    live_px: float,
+) -> dict[str, float]:
+    bs = bench_state.get(bkey)
+    if not bs or bs.get("base_px", 0.0) <= 0:
+        base_px = live_px if live_px > 0 else 1.0
+        bs = {"base_px": base_px, "prev_val": INITIAL_PAPER_CAPITAL, "peak_val": INITIAL_PAPER_CAPITAL}
+    base_px = float(bs["base_px"])
+    prev_val = float(bs["prev_val"])
+    val = round(INITIAL_PAPER_CAPITAL * (live_px / base_px), 2) if (live_px > 0 and base_px > 0) else prev_val
+    peak = max(float(bs["peak_val"]), val)
+    cum_ret = (val / INITIAL_PAPER_CAPITAL) - 1.0
+    daily_ret = (val / prev_val - 1.0) if prev_val > 0 else 0.0
+    dd = (val / peak - 1.0) if peak > 0 else 0.0
+    bench_state[bkey] = {"base_px": base_px, "prev_val": val, "peak_val": round(peak, 2)}
+    return {
+        "equity": val,
+        "cum_ret": round(cum_ret, 6),
+        "daily_ret": round(daily_ret, 6),
+        "dd": round(dd, 6),
+    }
+
+
 def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str, Any]:
-    """Execute one idempotent daily 100,000 RMB live paper-trading cycle for all 5 accounts."""
+    """Execute one idempotent daily 100,000 RMB live paper-trading cycle for the 3 core strategies."""
     ensure_dirs()
     if reset:
         _reset_multi_ledger()
 
     state = _load_or_init_multi_state()
-    aw_cfg, v6_cfg, csi_cfg = _load_strategy_configs()
+    aw_cfg, csi_cfg = _load_strategy_configs()
 
     all_quote_codes = [e.code for e in ETF_UNIVERSE] + [CSI_DIV_ETF_CODE]
     quotes = fetch_realtime_quotes(all_quote_codes)
-    if "sh510300" not in quotes or quotes["sh510300"]["price"] <= 0:
-        raise RuntimeError("Failed to fetch live quote for sh510300; aborting paper trade.")
+    validate_live_quotes(quotes)
 
     trade_date = quotes["sh510300"]["quote_date"]
+    quote_source = quotes["sh510300"].get("source", "tencent")
     now_bjt = datetime.now(BJT)
     today_bjt = now_bjt.strftime("%Y-%m-%d")
     time_str = now_bjt.strftime("%Y-%m-%d %H:%M:%S")
+    is_delayed = (now_bjt.hour > 15) or (now_bjt.hour == 15 and now_bjt.minute >= 0)
 
     if not force and trade_date != today_bjt:
         return {
@@ -457,32 +503,21 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
     panel_quotes = {c: q for c, q in quotes.items() if c in ETF_MAP}
     panel = build_live_panel(panel_quotes, use_cache=True)
 
-    # Generate causal signals for M1, M4, V6
+    # Generate causal signals for the 3 core strategies
     dw_cfg = aw_cfg["daily_winner"]
     ww_cfg = aw_cfg["weekly_winner"]
     res_m1 = generate_all_weather_strategy(dw_cfg["family"], panel, dw_cfg["params"], cadence="daily")
     res_m4 = generate_all_weather_strategy(ww_cfg["family"], panel, ww_cfg["params"], cadence="weekly")
-    res_v6 = run_strategy(v6_cfg["winner_version"], panel, v6_cfg["winner_params"])
 
     def _row_to_w(series: pd.Series) -> dict[str, float]:
         return {c: round(float(series[c]), 4) for c in TRADABLE_CODES if float(series.get(c, 0.0)) >= 0.005}
 
     w_m1 = _row_to_w(res_m1.weights.iloc[-1])
     w_m4 = _row_to_w(res_m4.weights.iloc[-1])
-    w_v6 = _row_to_w(res_v6.weights.iloc[-1])
 
-    # S15 live causal signal mapped onto sh515180
     s15_wt, s15_reg, s15_pe, s15_crowd, s15_note = _compute_live_s15_signal(trade_date, quotes, csi_cfg)
     w_s15 = {CSI_DIV_ETF_CODE: round(s15_wt, 4)} if s15_wt >= 0.005 else {}
 
-    # 60% Weekly M4 + 40% CSI Dividend S15 blend
-    w_blend: dict[str, float] = {}
-    for c, v in w_m4.items():
-        w_blend[c] = round(w_blend.get(c, 0.0) + 0.60 * v, 4)
-    for c, v in w_s15.items():
-        w_blend[c] = round(w_blend.get(c, 0.0) + 0.40 * v, 4)
-
-    # Premium telemetry
     prem_513100 = round(float(quotes.get("sh513100", {}).get("premium_pct", 0.0)), 2)
     prem_513500 = round(float(quotes.get("sh513500", {}).get("premium_pct", 0.0)), 2)
     prem_spread = round(prem_513100 - prem_513500, 2)
@@ -491,23 +526,13 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         "m1_daily": (w_m1, str(res_m1.regime.iloc[-1]), str(res_m1.reasons.iloc[-1])),
         "m4_weekly": (w_m4, str(res_m4.regime.iloc[-1]), str(res_m4.reasons.iloc[-1])),
         "s15_dividend": (w_s15, s15_reg, s15_note),
-        "blend_m4_s15": (w_blend, "BLEND", f"60%M4({res_m4.regime.iloc[-1]}) + 40%S15({s15_wt*100:.0f}%)"),
-        "v6_511360": (w_v6, str(res_v6.regime.iloc[-1]), str(res_v6.reasons.iloc[-1])),
     }
 
-    # Initialize benchmark base prices on Day 1
     if not state.get("start_date"):
         state["start_date"] = trade_date
-    bench_base: dict[str, float] = state.setdefault("bench_base", {})
-    for bkey, code in BENCH_SPECS:
-        px = float(quotes.get(code, {}).get("price", 0.0))
-        if bkey not in bench_base or bench_base[bkey] <= 0:
-            bench_base[bkey] = px if px > 0 else 1.0
-    ixic_px = _fetch_latest_ixic_close()
-    if "bench_ixic" not in bench_base or bench_base["bench_ixic"] <= 0:
-        bench_base["bench_ixic"] = ixic_px if ixic_px > 0 else 1.0
+    bench_state: dict[str, dict[str, float]] = state.setdefault("bench_state", {})
 
-    # Execute rebalances across all 5 accounts
+    # Execute rebalances across the 3 core accounts
     all_trades: list[dict[str, Any]] = []
     decision_rows: list[dict[str, Any]] = []
     eq_row: dict[str, Any] = {"date": trade_date}
@@ -518,7 +543,7 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         t_w, reg, reason = targets[sid]
         prev_eq = float(acct.get("prev_equity", INITIAL_PAPER_CAPITAL))
 
-        trades, eq_now, mv_now = _rebalance_account(
+        trades, eq_now, mv_now, before_snap, skipped_limits = _rebalance_account(
             acct,
             t_w,
             quotes,
@@ -550,7 +575,8 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
 
         action_type = "REBALANCE" if trades else "HOLD"
         target_str = _format_weight_dict(t_w)
-        actual_str = _format_actual_holdings(acct["positions"], acct["cash"], eq_now)
+        after_str = _format_actual_holdings(acct["positions"], acct["cash"], eq_now)
+        after_detail = _format_actual_holdings_detail(acct["positions"], acct["cash"], eq_now)
 
         decision_rows.append(
             {
@@ -562,17 +588,21 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
                 "regime": reg,
                 "equity": round(eq_now, 2),
                 "cum_ret": round(cum_ret, 6),
+                "daily_ret": round(daily_ret, 6),
+                "before_holding": before_snap["holding_short"],
                 "target_holding": target_str,
-                "actual_holding": actual_str,
+                "actual_holding": after_str,
+                "skipped_limits": "; ".join(skipped_limits),
                 "prem_513100": prem_513100,
                 "prem_513500": prem_513500,
                 "prem_spread": prem_spread,
-                "s15_pe": s15_pe if sid in ("s15_dividend", "blend_m4_s15") else "",
-                "s15_crowd": s15_crowd if sid in ("s15_dividend", "blend_m4_s15") else "",
+                "s15_pe": s15_pe if sid == "s15_dividend" else "",
+                "s15_crowd": s15_crowd if sid == "s15_dividend" else "",
                 "reason": reason,
             }
         )
         summary_by_strat[sid] = {
+            "id": sid,
             "name": sname,
             "equity": round(eq_now, 2),
             "cum_ret": round(cum_ret, 6),
@@ -581,18 +611,35 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
             "cash": acct["cash"],
             "exp": round(exp, 4),
             "regime": reg,
+            "before_holding": before_snap["holding_short"],
+            "before_detail": before_snap["holding_detail"],
             "target_holding": target_str,
-            "actual_holding": actual_str,
+            "actual_holding": after_str,
+            "actual_detail": after_detail,
+            "trades": trades,
             "trades_count": len(trades),
+            "skipped_limits": skipped_limits,
+            "reason": reason,
         }
 
-    # Record normalized 100,000 RMB benchmarks
-    for bkey, code in BENCH_SPECS:
+    # Update normalized 100,000 RMB benchmarks (with full cum_ret / daily_ret / dd)
+    bench_summary: dict[str, dict[str, float]] = {}
+    for bkey, code, _ in BENCH_SPECS:
         px = float(quotes.get(code, {}).get("price", 0.0))
-        base = float(bench_base.get(bkey, px or 1.0))
-        eq_row[bkey] = round(INITIAL_PAPER_CAPITAL * (px / base), 2) if (px > 0 and base > 0) else INITIAL_PAPER_CAPITAL
-    ixic_base = float(bench_base.get("bench_ixic", ixic_px or 1.0))
-    eq_row["bench_ixic"] = round(INITIAL_PAPER_CAPITAL * (ixic_px / ixic_base), 2) if (ixic_px > 0 and ixic_base > 0) else INITIAL_PAPER_CAPITAL
+        bm = _update_bench_metric(bench_state, bkey, px)
+        bench_summary[bkey] = bm
+        eq_row[bkey] = bm["equity"]
+        eq_row[f"{bkey}_cum_ret"] = bm["cum_ret"]
+        eq_row[f"{bkey}_daily_ret"] = bm["daily_ret"]
+        eq_row[f"{bkey}_dd"] = bm["dd"]
+
+    ixic_px = _fetch_latest_ixic_close()
+    ix_bm = _update_bench_metric(bench_state, "bench_ixic", ixic_px)
+    bench_summary["bench_ixic"] = ix_bm
+    eq_row["bench_ixic"] = ix_bm["equity"]
+    eq_row["bench_ixic_cum_ret"] = ix_bm["cum_ret"]
+    eq_row["bench_ixic_daily_ret"] = ix_bm["daily_ret"]
+    eq_row["bench_ixic_dd"] = ix_bm["dd"]
 
     # Persist CSV ledgers
     _append_csv(MULTI_EQUITY_PATH, [eq_row], list(eq_row.keys()))
@@ -600,7 +647,7 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
     if all_trades:
         _append_csv(MULTI_TRADES_PATH, all_trades, list(all_trades[0].keys()))
 
-    # Save daily market snapshot (14 universe ETFs + 515180)
+    # Save daily market snapshot
     snap_rows = []
     for code in all_quote_codes:
         q = quotes.get(code)
@@ -636,15 +683,19 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
 
     state["last_run_date"] = trade_date
     state["updated_at_bjt"] = time_str
+    state["last_quote_source"] = quote_source
     MULTI_STATE_PATH.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
 
     return {
         "status": "EXECUTED",
         "trade_date": trade_date,
         "time_bjt": time_str,
+        "is_delayed": is_delayed,
+        "quote_source": quote_source,
         "equity_row": eq_row,
         "executed_trades": all_trades,
         "summary_by_strat": summary_by_strat,
+        "bench_summary": bench_summary,
         "prem_513100": prem_513100,
         "prem_513500": prem_513500,
         "prem_spread": prem_spread,
@@ -657,75 +708,383 @@ def run_daily_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
     return run_multi_paper_trade(force=force, reset=reset)
 
 
-def send_push_notification(result: dict[str, Any]) -> None:
-    """Send daily 5-strategy 100k paper trading digest if webhook/token env vars are set."""
-    status = result.get("status")
-    if status == "SKIPPED_NON_TRADING_DAY":
-        return
+# =====================================================================
+# Pure SMTP Email Notification Engine (Zero third-party dependencies)
+# =====================================================================
 
-    if status == "EXECUTED":
-        d = result["trade_date"]
-        smap = result.get("summary_by_strat", {})
-        lines = [
-            f"溢价监测: 513100={result.get('prem_513100', 0):.2f}% | 513500={result.get('prem_513500', 0):.2f}% (差={result.get('prem_spread', 0):+.2f}%)"
-        ]
-        for sid, sinfo in smap.items():
-            lines.append(
-                f"• {sinfo['name']}: {sinfo['equity']:.0f}元 ({sinfo['cum_ret']*100:+.2f}%) | 持仓: {sinfo['actual_holding']} | 调仓{sinfo['trades_count']}笔"
-            )
-        trades = result.get("executed_trades", [])
-        if trades:
-            lines.append("\n今日成交明细:")
-            for t in trades[:15]:
-                lines.append(
-                    f"- [{t['strategy_name']}] {t['action']} {t['name']}({t['code'][2:]}) {t['shares']}股 @ {t['exec_price']}"
-                )
-        title = f"10万模拟盘日报 {d} | 共{len(trades)}笔调仓"
-        body = "\n".join(lines)
+def _fmt_pct_signed(v: float) -> str:
+    return f"{v*100:+.2f}%"
+
+
+def _pct_color(v: float) -> str:
+    return "#dc2626" if v > 1e-6 else ("#16a34a" if v < -1e-6 else "#475569")
+
+
+def build_notification_email(
+    result: dict[str, Any],
+    *,
+    is_delayed: bool | None = None,
+    is_heartbeat: bool = False,
+) -> tuple[str, str, str]:
+    """Build (subject, text_body, html_body) with before/after holdings and vs-Nasdaq/CSI300 comparison."""
+    trade_date = result.get("trade_date", "")
+    time_bjt = result.get("time_bjt", datetime.now(BJT).strftime("%Y-%m-%d %H:%M:%S"))
+    delayed = bool(result.get("is_delayed", False)) if is_delayed is None else bool(is_delayed)
+    smap = result.get("summary_by_strat", {})
+    bmap = result.get("bench_summary", {})
+    all_trades = result.get("executed_trades", [])
+    prem_nq = float(result.get("prem_513100", 0.0))
+    prem_sp = float(result.get("prem_513500", 0.0))
+    prem_diff = float(result.get("prem_spread", prem_nq - prem_sp))
+    dash_url = os.environ.get("DASHBOARD_URL", "").strip()
+    quote_src = result.get("quote_source", "tencent")
+
+    moved_sids = [sid for sid, _ in STRATEGY_SPECS if smap.get(sid, {}).get("trades_count", 0) > 0]
+    if all_trades:
+        short_names = "/".join(smap[sid]["name"].replace("冠军 ", "") for sid in moved_sids)
+        if delayed:
+            subject = f"[⚠️已过收盘·次日开盘补单] {trade_date} | {short_names} 共{len(all_trades)}笔操作"
+        else:
+            subject = f"[ETF调仓指令] {trade_date} | {short_names} 共{len(all_trades)}笔操作"
+    elif is_heartbeat:
+        subject = f"[ETF周报·系统正常] {trade_date} | 三策略 vs 纳指/沪深300实时收益率"
     else:
-        title = f"10万模拟盘心跳 {result.get('trade_date', '')}"
-        body = result.get("message", "今日已完成记录。")
+        subject = f"[ETF日报] {trade_date} | 今日无调仓 · 实时收益汇总"
 
-    feishu_url = os.environ.get("FEISHU_WEBHOOK", "").strip()
-    if feishu_url:
-        try:
-            requests.post(
-                feishu_url,
-                json={"msg_type": "text", "content": {"text": f"[{title}]\n{body}"}},
-                timeout=8,
-            )
-        except Exception as exc:
-            print(f"Warning: Feishu push failed: {exc}")
+    # Benchmark reference returns for excess-return columns
+    nq_cum = float(bmap.get("bench_513100", {}).get("cum_ret", 0.0))
+    hs_cum = float(bmap.get("bench_510300", {}).get("cum_ret", 0.0))
 
-    ding_url = os.environ.get("DINGTALK_WEBHOOK", "").strip()
-    if ding_url:
-        try:
-            requests.post(
-                ding_url,
-                json={"msgtype": "text", "text": {"content": f"[{title}]\n{body}"}},
-                timeout=8,
-            )
-        except Exception as exc:
-            print(f"Warning: DingTalk push failed: {exc}")
+    # Plain-text version (improves deliverability & readable on watches/locked screens)
+    t_lines = [
+        subject,
+        f"生成时间: {time_bjt} BJT | 行情源: {quote_src}",
+        f"执行提示: {'已过15:00收盘，请于下一交易日 09:30 开盘集合竞价/开盘5分钟内执行，切勿盘中追高' if delayed else '盘中尾盘准时生成，请于 15:00 收盘前按限价单执行'}",
+        f"QDII溢价: 513100={prem_nq:.2f}% | 513500={prem_sp:.2f}% (差={prem_diff:+.2f}%)",
+    ]
+    if dash_url:
+        t_lines.append(f"在线看板: {dash_url}")
+    t_lines.append("")
+    if moved_sids:
+        t_lines.append("=== 今日调仓前后对比 ===")
+        for sid in moved_sids:
+            si = smap[sid]
+            t_lines.append(f"\n[{si['name']}]")
+            t_lines.append(f"  调仓前: {si.get('before_detail', si.get('before_holding', '-'))}")
+            for tr in si.get("trades", []):
+                pnl_txt = f" | 已实现 {tr['realized_pnl']:+.2f}元" if tr["action"] == "SELL" else ""
+                t_lines.append(
+                    f"  指令: {tr['action']} {tr['name']}({tr['code'][2:]}) {tr['shares']}股 @ {tr['exec_price']:.4f} "
+                    f"(金额 {tr['amount']:.2f}元, 1万参考 {tr['amount']/10:.0f}元, 佣金 {tr['commission']:.2f}元{pnl_txt})"
+                )
+            for sk in si.get("skipped_limits", []):
+                t_lines.append(f"  ⚠️ 涨跌停未成交: {sk}")
+            t_lines.append(f"  调仓后: {si.get('actual_detail', si.get('actual_holding', '-'))}")
+            t_lines.append(f"  原因: {si.get('reason', '-')}")
+    else:
+        t_lines.append("今日三套核心策略均无买卖操作，保持原仓位。")
 
-    pushplus = os.environ.get("PUSHPLUS_TOKEN", "").strip()
-    if pushplus:
-        try:
-            requests.post(
-                "https://www.pushplus.plus/send",
-                json={"token": pushplus, "title": title, "content": body.replace("\n", "<br/>")},
-                timeout=8,
-            )
-        except Exception as exc:
-            print(f"Warning: PushPlus push failed: {exc}")
+    t_lines.append("\n=== 三大核心策略 vs 纳指/沪深300 实时收益率 (初始100,000元) ===")
+    for sid, _ in STRATEGY_SPECS:
+        si = smap.get(sid)
+        if not si:
+            continue
+        ex_nq = si["cum_ret"] - nq_cum
+        ex_hs = si["cum_ret"] - hs_cum
+        t_lines.append(
+            f"- {si['name']}: {si['equity']:,.2f}元 | 累计 {_fmt_pct_signed(si['cum_ret'])} | "
+            f"今日 {_fmt_pct_signed(si['daily_ret'])} | 相对纳指 {_fmt_pct_signed(ex_nq)} | "
+            f"相对沪深300 {_fmt_pct_signed(ex_hs)} | 回撤 {si['dd']*100:.2f}% | {si['actual_holding']}"
+        )
+    for bkey, blabel, bhold in BENCH_DISPLAY_ORDER:
+        bm = bmap.get(bkey)
+        if not bm:
+            continue
+        ex_nq = bm["cum_ret"] - nq_cum if bkey != "bench_513100" else 0.0
+        ex_hs = bm["cum_ret"] - hs_cum if bkey != "bench_510300" else 0.0
+        t_lines.append(
+            f"- {blabel}: {bm['equity']:,.2f}元 | 累计 {_fmt_pct_signed(bm['cum_ret'])} | "
+            f"今日 {_fmt_pct_signed(bm['daily_ret'])} | 相对纳指 {_fmt_pct_signed(ex_nq)} | "
+            f"相对沪深300 {_fmt_pct_signed(ex_hs)} | 回撤 {bm['dd']*100:.2f}% | {bhold}"
+        )
+    text_body = "\n".join(t_lines)
 
-    sckey = os.environ.get("SERVERCHAN_KEY", "").strip()
-    if sckey:
+    # HTML version (clean inline CSS for QQ / 163 / Gmail / Apple Mail)
+    banner_bg = "#fef2f2" if delayed else "#ecfdf5"
+    banner_bd = "#dc2626" if delayed else "#059669"
+    banner_fg = "#991b1b" if delayed else "#065f46"
+    banner_txt = (
+        "⚠️ 已过 15:00 收盘（GitHub 定时延迟）。请于下一交易日 <b>09:30 开盘集合竞价或开盘后 5 分钟内</b>按以下指令补单，切勿盘中追高。"
+        if delayed
+        else "✅ 尾盘信号已准时生成（14:45 BJT）。如实盘跟单，请于 <b>15:00 收盘前</b>按接近卖一/买一限价单执行。"
+    )
+    btn_html = (
+        f'<a href="{html.escape(dash_url)}" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;padding:6px 12px;border-radius:6px;font-size:12px;font-weight:700;margin-left:10px;">打开在线看板</a>'
+        if dash_url
+        else ""
+    )
+
+    cards_html = ""
+    if moved_sids:
+        for sid in moved_sids:
+            si = smap[sid]
+            tr_rows = []
+            for tr in si.get("trades", []):
+                act_col = "#dc2626" if tr["action"] == "BUY" else "#16a34a"
+                act_lbl = "买入 BUY" if tr["action"] == "BUY" else "卖出 SELL"
+                pnl_cell = (
+                    f'<span style="color:{_pct_color(tr["realized_pnl"])};font-weight:700;">{tr["realized_pnl"]:+.2f}</span>'
+                    if tr["action"] == "SELL"
+                    else "-"
+                )
+                tr_rows.append(
+                    f"<tr>"
+                    f'<td style="padding:6px 8px;border:1px solid #e2e8f0;color:{act_col};font-weight:700;white-space:nowrap;">{act_lbl}</td>'
+                    f'<td style="padding:6px 8px;border:1px solid #e2e8f0;white-space:nowrap;">{html.escape(tr["name"])}({html.escape(tr["code"][2:])})</td>'
+                    f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;">{tr["shares"]:,}</td>'
+                    f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;">{tr["exec_price"]:.4f}</td>'
+                    f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;">{tr["amount"]:,.2f}</td>'
+                    f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;font-weight:700;">{tr["amount"]/10:,.0f}</td>'
+                    f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;">{tr["commission"]:.2f}</td>'
+                    f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;">{pnl_cell}</td>'
+                    f"</tr>"
+                )
+            skip_html = ""
+            if si.get("skipped_limits"):
+                skip_html = (
+                    '<div style="margin-top:6px;padding:6px 8px;background:#fffbeb;border:1px solid #fde68a;border-radius:4px;font-size:12px;color:#92400e;">'
+                    "⚠️ 涨跌停未成交：" + html.escape("；".join(si["skipped_limits"])) + "</div>"
+                )
+            cards_html += f"""
+            <div style="border:1px solid #cbd5e1;border-top:3px solid #2563eb;border-radius:8px;padding:12px 14px;margin-bottom:12px;background:#ffffff;">
+              <div style="font-size:15px;font-weight:700;color:#0f172a;margin-bottom:6px;">
+                {html.escape(si['name'])}
+                <span style="font-size:12px;font-weight:400;color:#64748b;margin-left:8px;">当前净值 {si['equity']:,.2f}元 ({_fmt_pct_signed(si['cum_ret'])})</span>
+              </div>
+              <div style="font-size:12.5px;color:#334155;background:#f8fafc;padding:6px 9px;border-radius:4px;margin-bottom:6px;">
+                <b>操作前仓位：</b>{html.escape(si.get('before_detail', si.get('before_holding', '-')))}
+              </div>
+              <div style="overflow-x:auto;">
+                <table style="width:100%;border-collapse:collapse;font-size:12px;">
+                  <thead>
+                    <tr style="background:#1e293b;color:#ffffff;">
+                      <th style="padding:6px 8px;text-align:left;">方向</th>
+                      <th style="padding:6px 8px;text-align:left;">标的</th>
+                      <th style="padding:6px 8px;text-align:right;">股数(10万)</th>
+                      <th style="padding:6px 8px;text-align:right;">参考盘口价</th>
+                      <th style="padding:6px 8px;text-align:right;">金额(元)</th>
+                      <th style="padding:6px 8px;text-align:right;">1万参考(元)</th>
+                      <th style="padding:6px 8px;text-align:right;">佣金</th>
+                      <th style="padding:6px 8px;text-align:right;">已实现盈亏</th>
+                    </tr>
+                  </thead>
+                  <tbody>{''.join(tr_rows)}</tbody>
+                </table>
+              </div>
+              {skip_html}
+              <div style="font-size:12.5px;color:#0f172a;background:#f0fdf4;padding:6px 9px;border-radius:4px;margin-top:6px;">
+                <b>操作后仓位：</b>{html.escape(si.get('actual_detail', si.get('actual_holding', '-')))}
+              </div>
+              <div style="font-size:11.5px;color:#64748b;margin-top:5px;">
+                <b>触发理由：</b>{html.escape(si.get('reason', '-'))}
+              </div>
+            </div>"""
+    else:
+        cards_html = (
+            '<div style="border:1px solid #e2e8f0;border-radius:8px;padding:12px 14px;margin-bottom:12px;background:#f8fafc;color:#334155;font-size:13px;">'
+            "今日三套核心策略（<b>M1 日频 / M4 周频 / S15 红利</b>）均无买卖操作，保持原有持仓。"
+            "</div>"
+        )
+
+    # Comparison table rows: 3 core strategies + 5 benchmarks
+    cmp_rows = []
+    for sid, _ in STRATEGY_SPECS:
+        si = smap.get(sid)
+        if not si:
+            continue
+        ex_nq = si["cum_ret"] - nq_cum
+        ex_hs = si["cum_ret"] - hs_cum
+        cmp_rows.append(
+            f'<tr style="background:#f8fafc;">'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;font-weight:700;color:#0f172a;white-space:nowrap;">{html.escape(si["name"])}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;font-weight:700;">{si["equity"]:,.2f}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;font-weight:700;color:{_pct_color(si["cum_ret"])};">{_fmt_pct_signed(si["cum_ret"])}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;color:{_pct_color(si["daily_ret"])};">{_fmt_pct_signed(si["daily_ret"])}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;color:{_pct_color(ex_nq)};">{_fmt_pct_signed(ex_nq)}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;color:{_pct_color(ex_hs)};">{_fmt_pct_signed(ex_hs)}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;color:#16a34a;">{si["dd"]*100:.2f}%</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;font-size:11.5px;color:#334155;">{html.escape(si["actual_holding"])}</td>'
+            f"</tr>"
+        )
+    for bkey, blabel, bhold in BENCH_DISPLAY_ORDER:
+        bm = bmap.get(bkey)
+        if not bm:
+            continue
+        ex_nq_txt = "基准(0.00%)" if bkey == "bench_513100" else (_fmt_pct_signed(bm["cum_ret"] - nq_cum) if bkey == "bench_510300" else "-")
+        ex_hs_txt = "基准(0.00%)" if bkey == "bench_510300" else (_fmt_pct_signed(bm["cum_ret"] - hs_cum) if bkey == "bench_513100" else "-")
+        cmp_rows.append(
+            f'<tr style="background:#ffffff;color:#475569;">'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;white-space:nowrap;">{html.escape(blabel)}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;">{bm["equity"]:,.2f}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;color:{_pct_color(bm["cum_ret"])};">{_fmt_pct_signed(bm["cum_ret"])}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;color:{_pct_color(bm["daily_ret"])};">{_fmt_pct_signed(bm["daily_ret"])}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;">{ex_nq_txt}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;">{ex_hs_txt}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;">{bm["dd"]*100:.2f}%</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;font-size:11.5px;">{html.escape(bhold)}</td>'
+            f"</tr>"
+        )
+
+    hb_note = (
+        '<div style="margin-top:10px;font-size:11px;color:#64748b;">'
+        "💓 周五存活心跳：系统运行正常。提醒：GitHub Actions 若连续 60 天无人工仓库提交会自动暂停定时任务，请每 1-2 个月顺手在仓库点一次确认或手动运行。"
+        "</div>"
+        if is_heartbeat
+        else ""
+    )
+
+    html_body = f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="UTF-8" /><title>{html.escape(subject)}</title></head>
+<body style="margin:0;padding:16px;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif;color:#0f172a;">
+  <div style="max-width:860px;margin:0 auto;background:#ffffff;border-radius:10px;padding:18px 20px;border:1px solid #cbd5e1;">
+    <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #0f172a;padding-bottom:10px;margin-bottom:12px;">
+      <div>
+        <div style="font-size:17px;font-weight:700;color:#0f172a;">{html.escape(subject)}</div>
+        <div style="font-size:12px;color:#64748b;margin-top:3px;">生成时间: {html.escape(time_bjt)} BJT · 行情源: {html.escape(quote_src)} · 513100溢价 {prem_nq:.2f}% vs 513500溢价 {prem_sp:.2f}% (差 {prem_diff:+.2f}%)</div>
+      </div>
+      <div>{btn_html}</div>
+    </div>
+
+    <div style="background:{banner_bg};border:1px solid {banner_bd};border-left:4px solid {banner_bd};border-radius:6px;padding:8px 12px;font-size:12.5px;color:{banner_fg};margin-bottom:14px;">
+      {banner_txt}
+    </div>
+
+    <div style="font-size:14px;font-weight:700;color:#0f172a;margin-bottom:8px;">一、调仓前后仓位与操作指令（按 10 万元模拟盘，附 1 万元参考）</div>
+    {cards_html}
+
+    <div style="font-size:14px;font-weight:700;color:#0f172a;margin:14px 0 8px 0;">二、三大核心策略 vs 静态持有纳指 / 沪深300 实时收益率对比（同起点 100,000 元）</div>
+    <div style="overflow-x:auto;">
+      <table style="width:100%;border-collapse:collapse;font-size:12px;">
+        <thead>
+          <tr style="background:#0f172a;color:#ffffff;">
+            <th style="padding:7px 8px;text-align:left;">策略 / 基准</th>
+            <th style="padding:7px 8px;text-align:right;">当前资产(元)</th>
+            <th style="padding:7px 8px;text-align:right;">累计实时收益率</th>
+            <th style="padding:7px 8px;text-align:right;">当日涨跌</th>
+            <th style="padding:7px 8px;text-align:right;">相对纳指ETF超额</th>
+            <th style="padding:7px 8px;text-align:right;">相对沪深300超额</th>
+            <th style="padding:7px 8px;text-align:right;">当前回撤</th>
+            <th style="padding:7px 8px;text-align:left;">当前持仓</th>
+          </tr>
+        </thead>
+        <tbody>{''.join(cmp_rows)}</tbody>
+      </table>
+    </div>
+    {hb_note}
+    <div style="margin-top:12px;padding-top:8px;border-top:1px solid #e2e8f0;font-size:11px;color:#94a3b8;">
+      免责声明：本邮件由自动化模拟盘脚本生成，仅用于量化策略跟踪与复盘研究，不构成任何投资建议。
+    </div>
+  </div>
+</body>
+</html>"""
+    return subject, text_body, html_body
+
+
+def send_smtp_email(subject: str, text_body: str, html_body: str) -> bool:
+    """Send multipart/alternative email via SMTP SSL (465) or STARTTLS (587) with 3x retry."""
+    host = os.environ.get("SMTP_HOST", "").strip()
+    user = os.environ.get("SMTP_USER", "").strip()
+    password = os.environ.get("SMTP_PASS", "").strip()
+    to_raw = os.environ.get("SMTP_TO", "").strip()
+    port_str = os.environ.get("SMTP_PORT", "465").strip() or "465"
+
+    if not (host and user and password and to_raw):
+        print("Info: SMTP not configured (missing SMTP_HOST/USER/PASS/TO); skipping email send.")
+        return False
+
+    port = int(port_str)
+    recipients = [addr.strip() for addr in to_raw.split(",") if addr.strip()]
+    if not recipients:
+        return False
+
+    msg = MIMEMultipart("alternative")
+    msg["From"] = user
+    msg["To"] = ", ".join(recipients)
+    msg["Subject"] = Header(subject, "utf-8")
+    msg.attach(MIMEText(text_body, "plain", "utf-8"))
+    msg.attach(MIMEText(html_body, "html", "utf-8"))
+
+    last_err: Exception | None = None
+    for idx, wait_s in enumerate((2.0, 5.0, 10.0), start=1):
         try:
-            requests.post(
-                f"https://sctapi.ftqq.com/{sckey}.send",
-                data={"title": title, "desp": body},
-                timeout=8,
-            )
+            if port == 465:
+                with smtplib.SMTP_SSL(host, port, timeout=20) as srv:
+                    srv.login(user, password)
+                    srv.sendmail(user, recipients, msg.as_string())
+            else:
+                with smtplib.SMTP(host, port, timeout=20) as srv:
+                    srv.ehlo()
+                    srv.starttls()
+                    srv.ehlo()
+                    srv.login(user, password)
+                    srv.sendmail(user, recipients, msg.as_string())
+            print(f"Email sent successfully via {host}:{port} to {len(recipients)} recipient(s).")
+            return True
         except Exception as exc:
-            print(f"Warning: ServerChan push failed: {exc}")
+            last_err = exc
+            print(f"Warning: SMTP attempt {idx}/3 failed: {exc}")
+            if idx < 3:
+                time.sleep(wait_s)
+    print(f"Error: SMTP delivery failed after 3 attempts: {last_err}")
+    return False
+
+
+def send_trade_notification(result: dict[str, Any]) -> dict[str, Any]:
+    """Trigger SMTP email based on NOTIFY_MODE (trades_only/always) and WEEKLY_HEARTBEAT (Friday)."""
+    status = result.get("status")
+    if status != "EXECUTED":
+        return {"sent": False, "reason": f"status={status}"}
+
+    notify_mode = os.environ.get("NOTIFY_MODE", "trades_only").strip().lower()
+    weekly_hb = os.environ.get("WEEKLY_HEARTBEAT", "true").strip().lower() in ("1", "true", "yes")
+    trade_date = str(result.get("trade_date", ""))
+    is_friday = False
+    try:
+        is_friday = datetime.strptime(trade_date, "%Y-%m-%d").weekday() == 4
+    except Exception:
+        pass
+
+    has_trades = len(result.get("executed_trades", [])) > 0
+    should_send = has_trades or (notify_mode == "always") or (weekly_hb and is_friday)
+    if not should_send:
+        print(f"Info: No trades on {trade_date} (NOTIFY_MODE={notify_mode}); email skipped.")
+        return {"sent": False, "reason": "no_trades"}
+
+    subject, text_body, html_body = build_notification_email(
+        result,
+        is_delayed=bool(result.get("is_delayed", False)),
+        is_heartbeat=(weekly_hb and is_friday),
+    )
+    ok = send_smtp_email(subject, text_body, html_body)
+    return {"sent": ok, "subject": subject}
+
+
+def send_error_alert(err_msg: str, context: str = "") -> bool:
+    """Send urgent SMTP error alert if the daily runner encounters an unexpected failure."""
+    today = datetime.now(BJT).strftime("%Y-%m-%d")
+    now_str = datetime.now(BJT).strftime("%Y-%m-%d %H:%M:%S")
+    subject = f"[❌ETF监控异常] {today} | 请检查 GitHub Actions 日志"
+    text_body = f"时间: {now_str} BJT\n上下文: {context}\n\n异常详情:\n{err_msg[:3000]}"
+    html_body = (
+        f'<div style="font-family:Microsoft YaHei,sans-serif;padding:16px;background:#fef2f2;border:1px solid #dc2626;border-radius:8px;">'
+        f'<h3 style="color:#991b1b;margin:0 0 8px 0;">{html.escape(subject)}</h3>'
+        f'<div style="font-size:12px;color:#7f1d1d;margin-bottom:8px;">时间: {html.escape(now_str)} BJT | {html.escape(context)}</div>'
+        f'<pre style="background:#ffffff;padding:10px;border:1px solid #fecaca;border-radius:4px;font-size:11px;overflow-x:auto;">{html.escape(err_msg[:3000])}</pre>'
+        f"</div>"
+    )
+    return send_smtp_email(subject, text_body, html_body)
+
+
+# Backward-compatible alias
+send_push_notification = send_trade_notification
