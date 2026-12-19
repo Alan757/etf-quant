@@ -1,0 +1,2 @@
+﻿date,total_equity,cash,market_value,daily_ret,cum_ret,drawdown,csi300_close,csi300_cum_ret,regime,target_exposure,target_weights_json,nt_support_active,signal_note
+2026-12-18,10000.0,10000.0,0,0.0,0.0,0.0,4.078,0.0,CASH,0.0,{},False,V4 RSRS择时偏弱(宽基RSRS=-0.62)，空仓防守

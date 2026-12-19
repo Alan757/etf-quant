@@ -1,0 +1,550 @@
+"""Data fetching, caching, Sina+Eastmoney fallback, adjustment stitching, and live quotes."""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Iterable
+
+import numpy as np
+import pandas as pd
+import requests
+
+from etf_quant.config import (
+    DATA_CACHE_DIR,
+    DATA_START_DATE,
+    ETF_MAP,
+    ETF_UNIVERSE,
+    NASDAQ_PEER_CODES,
+    NT_PROXY_CODES,
+    QDII_CODES,
+    ensure_dirs,
+)
+
+BJT = timezone(timedelta(hours=8))
+
+CHUNK_RANGES: list[tuple[str, str]] = [
+    ("2017-01-01", "2018-12-31"),
+    ("2018-12-01", "2020-12-31"),
+    ("2020-12-01", "2022-12-31"),
+    ("2022-12-01", "2024-12-31"),
+    ("2024-12-01", "2027-12-31"),
+]
+
+HTTP_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+    ),
+    "Referer": "https://gu.qq.com/",
+}
+
+
+def _request_with_retry(
+    url: str,
+    *,
+    headers: dict[str, str] | None = None,
+    timeout: int = 12,
+    retries: int = 3,
+    encoding: str | None = None,
+) -> requests.Response:
+    merged = dict(HTTP_HEADERS)
+    if headers:
+        merged.update(headers)
+    last_err: Exception | None = None
+    for attempt in range(retries):
+        try:
+            resp = requests.get(url, headers=merged, timeout=timeout)
+            resp.raise_for_status()
+            if encoding:
+                resp.encoding = encoding
+            return resp
+        except Exception as exc:
+            last_err = exc
+            if attempt < retries - 1:
+                time.sleep(1.5 * (attempt + 1))
+    raise RuntimeError(f"HTTP request failed after {retries} retries: {url}") from last_err
+
+
+def _fetch_tencent_kline_chunk(
+    code: str, start_date: str, end_date: str, adj: str
+) -> pd.DataFrame:
+    """Fetch one chunk from Tencent fqkline API.
+
+    Note: Tencent array format is [date, open, close, high, low, volume].
+    """
+    url = (
+        f"https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
+        f"?param={code},day,{start_date},{end_date},800,{adj}"
+    )
+    payload = _request_with_retry(url, timeout=10, retries=2).json()
+    node = payload.get("data", {}).get(code, {})
+    key = f"{adj}day" if adj else "day"
+    rows = node.get(key) or node.get("day") or []
+    if not rows:
+        return pd.DataFrame(columns=["date", "open", "close", "high", "low", "volume"])
+    parsed = []
+    for r in rows:
+        if len(r) < 6:
+            continue
+        parsed.append(
+            {
+                "date": str(r[0])[:10],
+                "open": float(r[1]),
+                "close": float(r[2]),
+                "high": float(r[3]),
+                "low": float(r[4]),
+                "volume": float(r[5]),
+            }
+        )
+    df = pd.DataFrame(parsed)
+    if not df.empty:
+        df = df.drop_duplicates(subset=["date"]).sort_values("date").reset_index(drop=True)
+    return df
+
+
+def _stitch_chunks(chunks: list[pd.DataFrame], adj: str) -> pd.DataFrame:
+    """Stitch overlapping chunks, aligning any adjustment seam discontinuities."""
+    valid = [c for c in chunks if not c.empty]
+    if not valid:
+        raise ValueError("No historical K-line chunks returned")
+
+    merged = valid[0].copy()
+    for nxt in valid[1:]:
+        overlap = pd.merge(
+            merged[["date", "close"]],
+            nxt[["date", "close"]],
+            on="date",
+            suffixes=("_prev", "_curr"),
+        )
+        nxt_adj = nxt.copy()
+        if adj == "hfq" and not overlap.empty:
+            ratio = float(overlap.iloc[-1]["close_prev"]) / float(overlap.iloc[-1]["close_curr"])
+            if abs(ratio - 1.0) > 1e-4:
+                for col in ("open", "close", "high", "low"):
+                    nxt_adj[col] = nxt_adj[col] * ratio
+        merged = pd.concat([merged, nxt_adj], ignore_index=True)
+        merged = merged.drop_duplicates(subset=["date"], keep="last")
+
+    merged = merged.sort_values("date").reset_index(drop=True)
+    return merged
+
+
+def fetch_fund_nav_history(symbol: str, use_cache: bool = True) -> pd.DataFrame:
+    """Fetch complete daily official NAV (DWJZ + equity_ret) from Eastmoney pingzhongdata."""
+    ensure_dirs()
+    cache_path = DATA_CACHE_DIR / f"nav_{symbol}.csv"
+    if use_cache and cache_path.exists():
+        df = pd.read_csv(cache_path)
+        if "eq_ret" in df.columns:
+            mtime = datetime.fromtimestamp(cache_path.stat().st_mtime, BJT)
+            if (datetime.now(BJT) - mtime) < timedelta(hours=24):
+                return df
+
+    url = f"https://fund.eastmoney.com/pingzhongdata/{symbol}.js"
+    txt = _request_with_retry(
+        url,
+        headers={"Referer": "https://fundf10.eastmoney.com/"},
+        timeout=15,
+    ).text
+    match = re.search(r"Data_netWorthTrend\s*=\s*(\[.*?\]);", txt)
+    if not match:
+        raise ValueError(f"Could not find Data_netWorthTrend for {symbol}")
+    arr = json.loads(match.group(1))
+    rows = []
+    for item in arr:
+        dt = datetime.fromtimestamp(item["x"] / 1000.0, BJT).strftime("%Y-%m-%d")
+        if dt >= DATA_START_DATE:
+            rows.append(
+                {
+                    "date": dt,
+                    "dwjz": float(item["y"]),
+                    "eq_ret": float(item.get("equityReturn") or 0.0) / 100.0,
+                }
+            )
+    df = pd.DataFrame(rows).drop_duplicates(subset=["date"]).sort_values("date").reset_index(drop=True)
+    df.to_csv(cache_path, index=False)
+    return df
+
+
+def _fetch_sina_plus_eastmoney_history(code: str, symbol: str | None = None) -> pd.DataFrame:
+    """Fetch raw OHLCV from Sina CN_MarketData and adjust using Eastmoney NAV equityReturn."""
+    sym = symbol or ETF_MAP[code].symbol
+    url = (
+        f"https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/"
+        f"CN_MarketData.getKLineData?symbol={code}&scale=240&ma=no&datalen=2650"
+    )
+    arr = _request_with_retry(
+        url,
+        headers={"Referer": "https://finance.sina.com.cn"},
+        timeout=15,
+    ).json()
+    if not isinstance(arr, list) or not arr:
+        raise ValueError(f"Empty Sina K-line data for {code}")
+
+    kdf = pd.DataFrame(arr)[["day", "open", "close", "high", "low", "volume"]].rename(
+        columns={"day": "date"}
+    )
+    for col in ("open", "close", "high", "low", "volume"):
+        kdf[col] = kdf[col].astype(float)
+    # Normalize Sina shares -> lots (100 shares) to match Tencent convention
+    kdf["volume"] = kdf["volume"] / 100.0
+    kdf = kdf[kdf["date"] >= DATA_START_DATE].drop_duplicates(subset=["date"]).sort_values("date").reset_index(drop=True)
+
+    ndf = fetch_fund_nav_history(sym, use_cache=True).copy()
+    ndf["cum"] = (1.0 + ndf["eq_ret"].fillna(0.0)).cumprod()
+    ndf["adj_factor"] = ndf["cum"] / ndf["dwjz"].clip(lower=1e-6)
+
+    merged = kdf.merge(ndf[["date", "dwjz", "adj_factor"]], on="date", how="left")
+    merged["adj_factor"] = merged["adj_factor"].ffill().bfill()
+    merged["dwjz"] = merged["dwjz"].ffill().bfill()
+
+    # Guard 1-day ETF split timing difference between exchange price and DWJZ
+    ratio_pd = merged["close"] / merged["dwjz"].clip(lower=1e-6)
+    bad_split = (ratio_pd > 1.8) | (ratio_pd < 0.55)
+    if bad_split.any():
+        merged.loc[bad_split, "adj_factor"] = merged["adj_factor"].shift(1).bfill().loc[bad_split]
+
+    out = pd.DataFrame(
+        {
+            "date": merged["date"],
+            "raw_open": merged["open"],
+            "raw_close": merged["close"],
+            "raw_high": merged["high"],
+            "raw_low": merged["low"],
+            "volume": merged["volume"],
+            "open": merged["open"] * merged["adj_factor"],
+            "close": merged["close"] * merged["adj_factor"],
+            "high": merged["high"] * merged["adj_factor"],
+            "low": merged["low"] * merged["adj_factor"],
+        }
+    )
+    return out
+
+
+def fetch_etf_history(code: str, use_cache: bool = True, refresh_tail: bool = False) -> pd.DataFrame:
+    """Fetch complete daily unadjusted + backward-adjusted (hfq) history for one ETF."""
+    ensure_dirs()
+    cache_path = DATA_CACHE_DIR / f"{code}.csv"
+    today_bjt = datetime.now(BJT).strftime("%Y-%m-%d")
+
+    if use_cache and cache_path.exists() and not refresh_tail:
+        df = pd.read_csv(cache_path)
+        if not df.empty:
+            if str(df["date"].iloc[-1]) >= today_bjt:
+                return df
+            mtime = datetime.fromtimestamp(cache_path.stat().st_mtime, BJT)
+            if (datetime.now(BJT) - mtime) < timedelta(hours=24):
+                return df
+
+    df: pd.DataFrame | None = None
+    try:
+        unadj_chunks = []
+        hfq_chunks = []
+        for s_date, e_date in CHUNK_RANGES:
+            unadj_chunks.append(_fetch_tencent_kline_chunk(code, s_date, e_date, ""))
+            hfq_chunks.append(_fetch_tencent_kline_chunk(code, s_date, e_date, "hfq"))
+            time.sleep(0.06)
+
+        df_raw = _stitch_chunks(unadj_chunks, adj="")
+        df_hfq = _stitch_chunks(hfq_chunks, adj="hfq")
+        df = pd.merge(
+            df_raw.rename(
+                columns={
+                    "open": "raw_open",
+                    "close": "raw_close",
+                    "high": "raw_high",
+                    "low": "raw_low",
+                    "volume": "volume",
+                }
+            ),
+            df_hfq[["date", "open", "close", "high", "low"]],
+            on="date",
+            how="inner",
+        )
+    except Exception:
+        df = _fetch_sina_plus_eastmoney_history(code)
+
+    df = df[df["date"] >= DATA_START_DATE].sort_values("date").reset_index(drop=True)
+
+    rets = df["close"].pct_change().dropna()
+    if not rets.empty:
+        bad = rets[(rets > 0.40) | (rets < -0.30)]
+        if not bad.empty:
+            # Fallback to Sina+Eastmoney if Tencent chunk stitching showed an anomaly
+            df = _fetch_sina_plus_eastmoney_history(code)
+            df = df[df["date"] >= DATA_START_DATE].sort_values("date").reset_index(drop=True)
+            rets2 = df["close"].pct_change().dropna()
+            bad2 = rets2[(rets2 > 0.40) | (rets2 < -0.30)]
+            if not bad2.empty:
+                raise ValueError(
+                    f"Sanity check failed for {code}: suspicious daily returns at {df.loc[bad2.index, 'date'].tolist()}"
+                )
+
+    df["turnover"] = df["raw_close"] * df["volume"] * 100.0
+    df.to_csv(cache_path, index=False)
+    return df
+
+
+def fetch_single_etf_history(
+    code: str,
+    symbol: str,
+    start_date: str = "2019-12-01",
+    use_cache: bool = True,
+) -> pd.DataFrame:
+    """Fetch and cache daily raw + hfq OHLCV history for an arbitrary ETF code."""
+    ensure_dirs()
+    cache_path = DATA_CACHE_DIR / f"{code}.csv"
+    if use_cache and cache_path.exists():
+        df = pd.read_csv(cache_path)
+        if not df.empty:
+            mtime = datetime.fromtimestamp(cache_path.stat().st_mtime, BJT)
+            if (datetime.now(BJT) - mtime) < timedelta(hours=24):
+                return df[df["date"] >= start_date].reset_index(drop=True)
+
+    df = _fetch_sina_plus_eastmoney_history(code, symbol=symbol)
+    df = df[df["date"] >= start_date].sort_values("date").reset_index(drop=True)
+    rets = df["close"].pct_change().dropna()
+    if not rets.empty:
+        bad = rets[(rets > 0.40) | (rets < -0.30)]
+        if not bad.empty:
+            raise ValueError(
+                f"Sanity check failed for {code}: suspicious returns at {df.loc[bad.index, 'date'].tolist()}"
+            )
+    df["turnover"] = df["raw_close"] * df["volume"] * 100.0
+    df.to_csv(cache_path, index=False)
+    return df
+
+
+def fetch_realtime_quotes(codes: Iterable[str] | None = None) -> dict[str, dict]:
+    """Fetch batch real-time quotes from Tencent qt.gtimg.cn."""
+    target_codes = list(codes) if codes is not None else [e.code for e in ETF_UNIVERSE]
+    url = "https://qt.gtimg.cn/q=" + ",".join(target_codes)
+    resp = _request_with_retry(url, encoding="gbk", timeout=10, retries=3)
+
+    quotes: dict[str, dict] = {}
+    for line in resp.text.strip().splitlines():
+        if "~" not in line or '=""' in line:
+            continue
+        m = re.match(r"v_([a-z]{2}\d{6})=\"(.*)\";?", line.strip())
+        if not m:
+            continue
+        full_code = m.group(1)
+        p = m.group(2).split("~")
+        if len(p) < 49:
+            continue
+
+        def _f(idx: int, default: float = 0.0) -> float:
+            if idx >= len(p):
+                return default
+            val = p[idx].strip()
+            if not val or val == "-":
+                return default
+            try:
+                return float(val)
+            except ValueError:
+                return default
+
+        price = _f(3)
+        prev_close = _f(4)
+        open_p = _f(5)
+        high_p = _f(33)
+        low_p = _f(34)
+        bid1 = _f(9) or price
+        ask1 = _f(19) or price
+        vol_lots = _f(6)
+        amt_wan = _f(37)
+        up_lim = _f(47)
+        dn_lim = _f(48)
+        total_shares = _f(76) if len(p) > 76 else 0.0
+        prem_pct = _f(77, default=np.nan) if len(p) > 77 else np.nan
+        iopv = _f(78) if len(p) > 78 else 0.0
+        last_nav = _f(81) if len(p) > 81 else 0.0
+        ts_raw = p[30].strip() if len(p) > 30 else ""
+        quote_date = f"{ts_raw[:4]}-{ts_raw[4:6]}-{ts_raw[6:8]}" if len(ts_raw) >= 8 else ""
+
+        if np.isnan(prem_pct):
+            ref_nav = iopv if iopv > 0 else last_nav
+            prem_pct = ((price / ref_nav) - 1.0) * 100.0 if (ref_nav > 0 and price > 0) else 0.0
+
+        quotes[full_code] = {
+            "code": full_code,
+            "symbol": p[2].strip(),
+            "name": p[1].strip(),
+            "price": price,
+            "prev_close": prev_close,
+            "open": open_p,
+            "high": high_p,
+            "low": low_p,
+            "bid1": bid1,
+            "ask1": ask1,
+            "volume_lots": vol_lots,
+            "turnover_wan": amt_wan,
+            "turnover_rmb": amt_wan * 10000.0,
+            "up_limit": up_lim,
+            "down_limit": dn_lim,
+            "total_shares": total_shares,
+            "premium_pct": float(prem_pct),
+            "iopv": iopv,
+            "last_nav": last_nav,
+            "quote_ts": ts_raw,
+            "quote_date": quote_date,
+        }
+    return quotes
+
+
+def fetch_nasdaq_peer_quotes() -> list[dict]:
+    """Fetch live quotes for major Nasdaq ETFs sorted ascending by premium_pct."""
+    q_map = fetch_realtime_quotes(NASDAQ_PEER_CODES)
+    rows = [q_map[c] for c in NASDAQ_PEER_CODES if c in q_map]
+    rows.sort(key=lambda x: x["premium_pct"])
+    return rows
+
+
+def load_market_panel(use_cache: bool = True, refresh_tail: bool = False) -> dict[str, pd.DataFrame]:
+    """Load aligned historical panel (close, open, high, low, raw_close, turnover, premium) for all ETFs."""
+    all_codes = [e.code for e in ETF_UNIVERSE]
+    hist_map: dict[str, pd.DataFrame] = {}
+    for code in all_codes:
+        hist_map[code] = fetch_etf_history(code, use_cache=use_cache, refresh_tail=refresh_tail)
+
+    cal_dates = pd.Index(hist_map["sh510300"]["date"].unique(), name="date").sort_values()
+
+    fields = ["close", "open", "high", "low", "raw_close", "turnover"]
+    panel: dict[str, pd.DataFrame] = {}
+    for f in fields:
+        mat = pd.DataFrame(index=cal_dates)
+        for code in all_codes:
+            s = hist_map[code].set_index("date")[f]
+            mat[code] = s.reindex(cal_dates)
+        panel[f] = mat.ffill().bfill()
+
+    nav_codes = sorted(set(QDII_CODES + NT_PROXY_CODES))
+    prem_df = pd.DataFrame(0.0, index=cal_dates, columns=all_codes)
+    for code in nav_codes:
+        sym = ETF_MAP[code].symbol
+        try:
+            nav_df = fetch_fund_nav_history(sym, use_cache=use_cache)
+            nav_s = nav_df.set_index("date")["dwjz"].reindex(cal_dates).ffill()
+            raw_c = panel["raw_close"][code]
+            valid_mask = nav_s > 0
+            raw_prem = pd.Series(0.0, index=cal_dates)
+            raw_prem.loc[valid_mask] = (raw_c[valid_mask] / nav_s[valid_mask]) - 1.0
+            prem_df[code] = raw_prem.where(raw_prem.abs() <= 0.35, 0.0)
+        except Exception:
+            pass
+    panel["premium"] = prem_df.fillna(0.0)
+    return panel
+
+
+def build_live_panel(quotes: dict[str, dict], use_cache: bool = True) -> dict[str, pd.DataFrame]:
+    """Append today's live real-time snapshot cleanly onto historical backward-adjusted panel."""
+    panel = load_market_panel(use_cache=use_cache, refresh_tail=False)
+    sample_q = quotes.get("sh510300") or next(iter(quotes.values()))
+    live_date = sample_q["quote_date"]
+    if not live_date:
+        raise ValueError("Real-time quote missing valid quote_date")
+
+    last_hist_date = str(panel["close"].index[-1])
+    if live_date < last_hist_date:
+        raise ValueError(f"Live date {live_date} is older than history {last_hist_date}")
+
+    all_codes = list(panel["close"].columns)
+    if live_date == last_hist_date:
+        base_idx = -2 if len(panel["close"].index) >= 2 else -1
+        for code in all_codes:
+            q = quotes.get(code)
+            if not q or q["price"] <= 0:
+                continue
+            prev_raw = q["prev_close"] if q["prev_close"] > 0 else float(panel["raw_close"][code].iloc[base_idx])
+            prev_hfq = float(panel["close"][code].iloc[base_idx]) if base_idx == -2 else float(panel["close"][code].iloc[-1])
+            scale = prev_hfq / prev_raw if prev_raw > 0 else 1.0
+            panel["close"].loc[live_date, code] = q["price"] * scale
+            panel["open"].loc[live_date, code] = (q["open"] or q["price"]) * scale
+            panel["high"].loc[live_date, code] = (q["high"] or q["price"]) * scale
+            panel["low"].loc[live_date, code] = (q["low"] or q["price"]) * scale
+            panel["raw_close"].loc[live_date, code] = q["price"]
+            panel["turnover"].loc[live_date, code] = q["turnover_rmb"]
+            panel["premium"].loc[live_date, code] = q["premium_pct"] / 100.0
+        return panel
+
+    new_rows: dict[str, dict[str, float]] = {k: {} for k in panel}
+    for code in all_codes:
+        q = quotes.get(code)
+        prev_hfq = float(panel["close"][code].iloc[-1])
+        prev_raw = float(panel["raw_close"][code].iloc[-1])
+        if not q or q["price"] <= 0:
+            for k in panel:
+                new_rows[k][code] = float(panel[k][code].iloc[-1])
+            continue
+        ref_prev = q["prev_close"] if q["prev_close"] > 0 else prev_raw
+        scale = prev_hfq / ref_prev if ref_prev > 0 else 1.0
+        new_rows["close"][code] = q["price"] * scale
+        new_rows["open"][code] = (q["open"] or q["price"]) * scale
+        new_rows["high"][code] = (q["high"] or q["price"]) * scale
+        new_rows["low"][code] = (q["low"] or q["price"]) * scale
+        new_rows["raw_close"][code] = q["price"]
+        new_rows["turnover"][code] = q["turnover_rmb"]
+        new_rows["premium"][code] = q["premium_pct"] / 100.0
+
+    for k, row_dict in new_rows.items():
+        row_df = pd.DataFrame([row_dict], index=pd.Index([live_date], name="date"))
+        panel[k] = pd.concat([panel[k], row_df])
+    return panel
+
+
+NASDAQ_CHUNK_RANGES: list[tuple[str, str]] = [
+    ("2014-01-01", "2016-12-31"),
+    ("2016-12-01", "2019-12-31"),
+    ("2019-12-01", "2022-12-31"),
+    ("2022-12-01", "2025-12-31"),
+    ("2025-12-01", "2027-12-31"),
+]
+
+
+def fetch_nasdaq_index_history(
+    start_date: str = "2014-01-01",
+    use_cache: bool = True,
+) -> pd.DataFrame:
+    """Fetch Nasdaq Composite Index (us.IXIC) daily history from Tencent fqkline API."""
+    ensure_dirs()
+    cache_path = DATA_CACHE_DIR / "us_IXIC.csv"
+    if use_cache and cache_path.exists():
+        mtime = datetime.fromtimestamp(cache_path.stat().st_mtime, BJT)
+        if (datetime.now(BJT) - mtime) < timedelta(hours=24):
+            df = pd.read_csv(cache_path)
+            if not df.empty and str(df["date"].iloc[0]) <= "2014-01-10":
+                return df[df["date"] >= start_date].reset_index(drop=True)
+
+    chunks = [_fetch_tencent_kline_chunk("us.IXIC", s, e, "") for s, e in NASDAQ_CHUNK_RANGES]
+    merged = _stitch_chunks(chunks, "")
+    merged = merged[merged["date"] >= start_date].reset_index(drop=True)
+    merged.to_csv(cache_path, index=False)
+    return merged
+
+
+def align_benchmark_nav(
+    bench_df: pd.DataFrame,
+    target_dates: pd.Index | list[str],
+    date_col: str = "date",
+    price_col: str = "close",
+) -> list[float]:
+    """Align benchmark index closes onto A-share trading dates via ffill and normalize to 1.0."""
+    target_idx = pd.Index([str(d)[:10] for d in target_dates])
+    if len(target_idx) == 0:
+        return []
+    s = (
+        pd.Series(
+            bench_df[price_col].astype(float).values,
+            index=pd.Index(bench_df[date_col].astype(str).str[:10]),
+        )
+        .groupby(level=0)
+        .last()
+        .sort_index()
+    )
+    union = s.index.union(target_idx).sort_values()
+    aligned = s.reindex(union).ffill().reindex(target_idx).bfill()
+    base = float(aligned.iloc[0]) if float(aligned.iloc[0]) > 0 else 1.0
+    return (aligned / base).round(6).tolist()

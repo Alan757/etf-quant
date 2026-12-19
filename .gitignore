@@ -1,0 +1,17 @@
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+
+# Temporary render & inspection artifacts
+tmp/
+
+# OS metadata
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Keep data/cache, docs/index.html, paper_trading, configs, reports, output/pdf tracked

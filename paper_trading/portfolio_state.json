@@ -1,0 +1,8 @@
+{
+  "initial_capital": 10000.0,
+  "cash": 10000.0,
+  "positions": {},
+  "last_run_date": "2026-12-18",
+  "strategy_version": "v4",
+  "csi300_base_price": 4.078
+}
