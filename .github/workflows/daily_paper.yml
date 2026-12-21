@@ -2,10 +2,15 @@ name: Daily 100k 3-Strategy ETF Paper Trading
 
 on:
   schedule:
-    # Off-peak zero-wait primary run: UTC 06:43 Mon-Fri = 14:43 BJT (~1 min runtime)
-    - cron: "43 6 * * 1-5"
-    # Off-peak backup run: UTC 07:37 Mon-Fri = 15:37 BJT (idempotent; only executes if primary was dropped)
-    - cron: "37 7 * * 1-5"
+    # 4 off-peak odd-minute zero-wait triggers (idempotent; only the first successful run records & notifies):
+    # UTC 06:33 Mon-Fri = 14:33 BJT (primary)
+    - cron: "33 6 * * 1-5"
+    # UTC 06:44 Mon-Fri = 14:44 BJT (secondary)
+    - cron: "44 6 * * 1-5"
+    # UTC 06:53 Mon-Fri = 14:53 BJT (pre-close backup)
+    - cron: "53 6 * * 1-5"
+    # UTC 07:23 Mon-Fri = 15:23 BJT (post-close safety net)
+    - cron: "23 7 * * 1-5"
   workflow_dispatch:
     inputs:
       force:
@@ -14,6 +19,10 @@ on:
         default: "false"
       test_email:
         description: "Send SMTP test email without modifying ledgers"
+        required: false
+        default: "false"
+      test_ah_email:
+        description: "Send standalone A-share High-Dividend Top-6 test email"
         required: false
         default: "false"
 
@@ -42,7 +51,8 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Run 14:43 BJT 3-strategy live paper trade & SMTP alert
+      - name: Run 3-strategy live paper trade & SMTP alert
+        if: ${{ github.event.inputs.test_ah_email != 'true' }}
         env:
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
           SMTP_PORT: ${{ secrets.SMTP_PORT }}
@@ -61,12 +71,31 @@ jobs:
             python scripts/run_daily_paper.py
           fi
 
-      - name: Commit updated ledger, cache, and dashboard
+      - name: Run A-Share High-Dividend 20-Leader Selection (separate email on rotation/trap)
         if: ${{ github.event.inputs.test_email != 'true' }}
+        continue-on-error: true
+        env:
+          SMTP_HOST: ${{ secrets.SMTP_HOST }}
+          SMTP_PORT: ${{ secrets.SMTP_PORT }}
+          SMTP_USER: ${{ secrets.SMTP_USER }}
+          SMTP_PASS: ${{ secrets.SMTP_PASS }}
+          SMTP_TO: ${{ secrets.SMTP_TO }}
+          DASHBOARD_URL: ${{ secrets.DASHBOARD_URL }}
+        run: |
+          if [ "${{ github.event.inputs.test_ah_email }}" = "true" ]; then
+            python scripts/run_ah_signals.py --test-email
+          elif [ "${{ github.event.inputs.force }}" = "true" ]; then
+            python scripts/run_ah_signals.py --force
+          else
+            python scripts/run_ah_signals.py
+          fi
+
+      - name: Commit updated ledger, cache, and dashboard
+        if: ${{ github.event.inputs.test_email != 'true' && github.event.inputs.test_ah_email != 'true' }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add paper_trading/ docs/index.html data/cache/
+          git add paper_trading/ docs/index.html docs/ah_signals.html data/cache/
           if git diff --staged --quiet; then
             echo "No changes to commit."
           else
