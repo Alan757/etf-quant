@@ -1,0 +1,403 @@
+{
+  "model_name": "V5 + 鳄鱼两精华 · 月度版 (20交易日)",
+  "model_id": "v5_gator2_20d",
+  "generated_at_bjt": "2026-12-21 16:46:20",
+  "params": {
+    "top_k": 6,
+    "buffer_k": 9,
+    "max_per_sector": 2,
+    "rebal_days": 20,
+    "ma_mid": 120,
+    "ma_long": 250,
+    "max_single_weight": 0.3,
+    "min_dy_pct": 2.0,
+    "max_dps_cut": -0.4,
+    "dy_rank_win": 756,
+    "dy_rank_min_periods": 120,
+    "hot_dy_rank_max": 0.2,
+    "hot_ret90_min": 0.3
+  },
+  "universe_size": 20,
+  "sectors": [
+    "交运收租",
+    "油气能源",
+    "消费家电",
+    "煤炭能源",
+    "电力公用",
+    "通信运营",
+    "银行"
+  ],
+  "portfolio": {
+    "full_strategy": {
+      "total_ret": 2.6184,
+      "cagr": 0.1824,
+      "vol": 0.1404,
+      "sharpe": 1.2634,
+      "max_dd": -0.1605,
+      "calmar": 1.1394,
+      "avg_pos": 0.95,
+      "turnover_yr": 6.422
+    },
+    "full_buy_hold": {
+      "total_ret": 1.322,
+      "cagr": 0.1162,
+      "vol": 0.1162,
+      "sharpe": 1.005,
+      "max_dd": -0.1536,
+      "calmar": 0.756,
+      "avg_pos": 1.0
+    },
+    "early_strategy": {
+      "total_ret": 0.7103,
+      "cagr": 0.1491,
+      "vol": 0.1562,
+      "sharpe": 0.9668,
+      "max_dd": -0.1605,
+      "calmar": 0.9306,
+      "avg_pos": 0.949
+    },
+    "early_buy_hold": {
+      "total_ret": 0.3968,
+      "cagr": 0.0906,
+      "vol": 0.1263,
+      "sharpe": 0.75,
+      "max_dd": -0.1536,
+      "calmar": 0.59,
+      "avg_pos": 1.0
+    },
+    "oos_strategy": {
+      "total_ret": 1.1081,
+      "cagr": 0.2163,
+      "vol": 0.1223,
+      "sharpe": 1.6632,
+      "max_dd": -0.0909,
+      "calmar": 2.5416,
+      "avg_pos": 0.9512
+    },
+    "oos_buy_hold": {
+      "total_ret": 0.6503,
+      "cagr": 0.1407,
+      "vol": 0.105,
+      "sharpe": 1.306,
+      "max_dd": -0.0863,
+      "calmar": 1.631,
+      "avg_pos": 1.0
+    },
+    "years": {
+      "2019": 0.1572,
+      "2020": 0.1943,
+      "2021": 0.0584,
+      "2022": 0.1701,
+      "2023": 0.1659,
+      "2024": 0.37,
+      "2025": 0.0675,
+      "2026": 0.2399
+    },
+    "cagr_min": 0.1629,
+    "cagr_max": 0.1938
+  },
+  "portfolio_offset0": {
+    "full_strategy": {
+      "total_ret": 2.1795,
+      "cagr": 0.1629,
+      "vol": 0.1396,
+      "sharpe": 1.151,
+      "max_dd": -0.1644,
+      "calmar": 0.991,
+      "avg_pos": 0.948,
+      "turnover_yr": 6.55
+    },
+    "full_buy_hold": {
+      "total_ret": 1.322,
+      "cagr": 0.1162,
+      "vol": 0.1162,
+      "sharpe": 1.005,
+      "max_dd": -0.1536,
+      "calmar": 0.756,
+      "avg_pos": 1.0
+    },
+    "early_strategy": {
+      "total_ret": 0.5648,
+      "cagr": 0.1232,
+      "vol": 0.1544,
+      "sharpe": 0.83,
+      "max_dd": -0.1644,
+      "calmar": 0.749,
+      "avg_pos": 0.936
+    },
+    "early_buy_hold": {
+      "total_ret": 0.3968,
+      "cagr": 0.0906,
+      "vol": 0.1263,
+      "sharpe": 0.75,
+      "max_dd": -0.1536,
+      "calmar": 0.59,
+      "avg_pos": 1.0
+    },
+    "oos_strategy": {
+      "total_ret": 1.025,
+      "cagr": 0.2037,
+      "vol": 0.123,
+      "sharpe": 1.57,
+      "max_dd": -0.1009,
+      "calmar": 2.019,
+      "avg_pos": 0.961
+    },
+    "oos_buy_hold": {
+      "total_ret": 0.6503,
+      "cagr": 0.1407,
+      "vol": 0.105,
+      "sharpe": 1.306,
+      "max_dd": -0.0863,
+      "calmar": 1.631,
+      "avg_pos": 1.0
+    },
+    "years": {
+      "2019": 0.1487,
+      "2020": 0.128,
+      "2021": 0.0349,
+      "2022": 0.167,
+      "2023": 0.1439,
+      "2024": 0.3554,
+      "2025": 0.0717,
+      "2026": 0.2228
+    }
+  },
+  "csi_dividend_bench": {
+    "full": {
+      "total_ret": 1.1619,
+      "cagr": 0.1059,
+      "vol": 0.1696,
+      "sharpe": 0.679,
+      "max_dd": -0.2053,
+      "calmar": 0.516,
+      "avg_pos": 1.0
+    },
+    "early": {
+      "total_ret": 0.5634,
+      "cagr": 0.123,
+      "vol": 0.1893,
+      "sharpe": 0.708,
+      "max_dd": -0.2053,
+      "calmar": 0.599,
+      "avg_pos": 1.0
+    },
+    "oos": {
+      "total_ret": 0.3739,
+      "cagr": 0.0871,
+      "vol": 0.1471,
+      "sharpe": 0.641,
+      "max_dd": -0.1453,
+      "calmar": 0.599,
+      "avg_pos": 1.0
+    },
+    "years": {
+      "2019": 0.2272,
+      "2020": 0.0818,
+      "2021": 0.1819,
+      "2022": -0.0037,
+      "2023": 0.0634,
+      "2024": 0.1876,
+      "2025": 0.0376,
+      "2026": 0.0553
+    }
+  },
+  "stress_tests": [
+    {
+      "scenario": "Baseline Monthly (20d, Top6, Buf9, Cap2)",
+      "cagr": 0.1824,
+      "sharpe": 1.2634,
+      "max_dd": -0.1605,
+      "calmar": 1.1394,
+      "turnover_yr": 6.422,
+      "early_cagr": 0.1491,
+      "oos_cagr": 0.2163,
+      "oos_sharpe": 1.6632
+    },
+    {
+      "scenario": "Bi-Monthly Cadence (40d)",
+      "cagr": 0.1753,
+      "sharpe": 1.2594,
+      "max_dd": -0.1636,
+      "calmar": 1.0728,
+      "turnover_yr": 5.23,
+      "early_cagr": 0.1475,
+      "oos_cagr": 0.2036,
+      "oos_sharpe": 1.6912
+    },
+    {
+      "scenario": "Faster Rebal (-25%: 15d)",
+      "cagr": 0.1814,
+      "sharpe": 1.2428,
+      "max_dd": -0.1655,
+      "calmar": 1.096,
+      "turnover_yr": 6.906,
+      "early_cagr": 0.1525,
+      "oos_cagr": 0.2105,
+      "oos_sharpe": 1.6092
+    },
+    {
+      "scenario": "Slower Rebal (+50%: 30d)",
+      "cagr": 0.1712,
+      "sharpe": 1.2088,
+      "max_dd": -0.1737,
+      "calmar": 0.9858,
+      "turnover_yr": 5.618,
+      "early_cagr": 0.1335,
+      "oos_cagr": 0.2098,
+      "oos_sharpe": 1.6292
+    },
+    {
+      "scenario": "MA Faster (-20%: 96/200)",
+      "cagr": 0.1716,
+      "sharpe": 1.2076,
+      "max_dd": -0.166,
+      "calmar": 1.0362,
+      "turnover_yr": 6.554,
+      "early_cagr": 0.1366,
+      "oos_cagr": 0.2075,
+      "oos_sharpe": 1.5944
+    },
+    {
+      "scenario": "MA Slower (+20%: 144/300)",
+      "cagr": 0.1895,
+      "sharpe": 1.2976,
+      "max_dd": -0.1712,
+      "calmar": 1.108,
+      "turnover_yr": 6.112,
+      "early_cagr": 0.1566,
+      "oos_cagr": 0.2231,
+      "oos_sharpe": 1.7184
+    },
+    {
+      "scenario": "Concentrated (Top 5 / Buf 8)",
+      "cagr": 0.1902,
+      "sharpe": 1.255,
+      "max_dd": -0.1841,
+      "calmar": 1.0332,
+      "turnover_yr": 6.344,
+      "early_cagr": 0.1479,
+      "oos_cagr": 0.2338,
+      "oos_sharpe": 1.7104
+    },
+    {
+      "scenario": "Broader (Top 7 / Buf 10)",
+      "cagr": 0.163,
+      "sharpe": 1.1684,
+      "max_dd": -0.1717,
+      "calmar": 0.9506,
+      "turnover_yr": 6.398,
+      "early_cagr": 0.1335,
+      "oos_cagr": 0.1927,
+      "oos_sharpe": 1.53
+    },
+    {
+      "scenario": "Double Cost Stress (30bps one-way!)",
+      "cagr": 0.1711,
+      "sharpe": 1.1944,
+      "max_dd": -0.1623,
+      "calmar": 1.0564,
+      "turnover_yr": 6.422,
+      "early_cagr": 0.1379,
+      "oos_cagr": 0.2049,
+      "oos_sharpe": 1.5852
+    }
+  ],
+  "rebal_offsets": [
+    {
+      "offset": 0,
+      "cagr": 0.1629,
+      "sharpe": 1.151,
+      "max_dd": -0.1644
+    },
+    {
+      "offset": 4,
+      "cagr": 0.1909,
+      "sharpe": 1.314,
+      "max_dd": -0.1631
+    },
+    {
+      "offset": 8,
+      "cagr": 0.1938,
+      "sharpe": 1.328,
+      "max_dd": -0.1633
+    },
+    {
+      "offset": 12,
+      "cagr": 0.1776,
+      "sharpe": 1.22,
+      "max_dd": -0.1646
+    },
+    {
+      "offset": 16,
+      "cagr": 0.1868,
+      "sharpe": 1.304,
+      "max_dd": -0.1471
+    }
+  ],
+  "sector_jackknife": [
+    {
+      "dropped_sector": "交运收租",
+      "strat_cagr": 0.1744,
+      "bh_cagr": 0.1289,
+      "strat_sharpe": 1.072,
+      "bh_sharpe": 1.043,
+      "strat_dd": -0.2038,
+      "bh_dd": -0.1546
+    },
+    {
+      "dropped_sector": "油气能源",
+      "strat_cagr": 0.1352,
+      "bh_cagr": 0.1174,
+      "strat_sharpe": 0.989,
+      "bh_sharpe": 1.009,
+      "strat_dd": -0.1639,
+      "bh_dd": -0.1601
+    },
+    {
+      "dropped_sector": "消费家电",
+      "strat_cagr": 0.1289,
+      "bh_cagr": 0.1139,
+      "strat_sharpe": 0.999,
+      "bh_sharpe": 0.978,
+      "strat_dd": -0.1591,
+      "bh_dd": -0.1489
+    },
+    {
+      "dropped_sector": "煤炭能源",
+      "strat_cagr": 0.1369,
+      "bh_cagr": 0.1055,
+      "strat_sharpe": 1.021,
+      "bh_sharpe": 0.94,
+      "strat_dd": -0.1698,
+      "bh_dd": -0.1515
+    },
+    {
+      "dropped_sector": "电力公用",
+      "strat_cagr": 0.1695,
+      "bh_cagr": 0.1152,
+      "strat_sharpe": 1.181,
+      "bh_sharpe": 0.97,
+      "strat_dd": -0.1644,
+      "bh_dd": -0.1603
+    },
+    {
+      "dropped_sector": "通信运营",
+      "strat_cagr": 0.1605,
+      "bh_cagr": 0.1152,
+      "strat_sharpe": 1.131,
+      "bh_sharpe": 1.0,
+      "strat_dd": -0.1644,
+      "bh_dd": -0.1536
+    },
+    {
+      "dropped_sector": "银行",
+      "strat_cagr": 0.1328,
+      "bh_cagr": 0.1159,
+      "strat_sharpe": 0.987,
+      "bh_sharpe": 0.97,
+      "strat_dd": -0.1745,
+      "bh_dd": -0.1523
+    }
+  ]
+}

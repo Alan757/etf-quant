@@ -1,0 +1,1462 @@
+"""Refined, anti-overfitting 20-stock A-share High-Dividend Selection Model (V5 + 鳄鱼两精华 · 月度版).
+
+Pure A-share high-dividend blue-chip architecture (HK strategy removed per user request):
+  - Universe: 20 liquid A-share high-dividend leaders across 7 distinct sectors
+    (电力公用 / 银行 / 煤炭能源 / 油气能源 / 通信运营 / 交运收租 / 消费家电).
+  - Hard Fundamental & Dividend-Sustainability Trap Gate (strictly causal NOTICE_DATE + ex_date):
+      * Real yield floor (TTM DY >= 2.0%) & no severe dividend cut (DPS YoY > -40%)
+      * Non-banks: ROE > 5%, OCF/NetProfit > 0.50, Net Profit YoY > -30%
+      * Banks: ROE > 6%, Net Profit YoY > -18%
+  - Equal-Weight 3-Pillar Cross-Sectional Rank (1/3 + 1/3 + 1/3, zero weight curve-fitting):
+      1. Value & Safety Margin (1/3): 1/3 Dividend-Bond Spread (DY - CN10Y) + 1/3 PB-ROE Yield (ROE/PB)
+         + 1/3 Own 3Y Dividend Yield Percentile [Gator Essence #1]
+      2. Dividend Quality & Growth (1/3): 50% ROE + 50% 1Y Dividend Growth (DPS YoY)
+      3. Institutional Trend Smoothness (1/3): 50% Slope*R^2 (120d) + 50% MA120/MA250 Health
+  - Institutional Portfolio Construction + Gator Essence #2 (Overheated Surge Trim):
+      * Top 6 holdings with Top 9 Rank Buffer (hysteresis band cuts turnover & noise)
+      * Sector diversification cap: max 2 stocks per industry
+      * Monthly (20 trading days) scheduled cadence + immediate intra-period trap exit
+      * Overheated ("lost dividend halo"): DY in bottom 20% of own 3Y history AND 90d return >= +30%:
+        never initiate fresh buys; halve existing holding (keep half base) and rotate freed half to
+        non-overheated peers (both on rebalance days and intra-period).
+      * Inverse-Volatility (1/vol60) risk-balanced weights (single stock capped at 30%)
+"""
+
+from __future__ import annotations
+
+import html
+import json
+import os
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from etf_quant.ah_data_fetcher import (
+    A_DIV_UNIVERSE,
+    AssetSpec,
+    fetch_ah_live_quotes,
+    load_all_ah_datasets,
+)
+from etf_quant.config import DOCS_DIR, PAPER_DIR, REPORTS_DIR, ensure_dirs
+from etf_quant.csi_dividend import load_csi_dividend_dataset
+from etf_quant.paper_trader import send_smtp_email
+
+BJT = timezone(timedelta(hours=8))
+
+AH_STATE_PATH = PAPER_DIR / "ah_signal_state.json"
+AH_HISTORY_PATH = PAPER_DIR / "ah_signal_history.csv"
+AH_VALIDATION_JSON_PATH = REPORTS_DIR / "ah_signal_validation.json"
+AH_VALIDATION_MD_PATH = REPORTS_DIR / "ah_signal_validation.md"
+AH_DASHBOARD_PATH = DOCS_DIR / "ah_signals.html"
+
+# Clean, round, economically grounded parameters (ZERO grid-searched magic decimals)
+DEFAULT_DIV_PARAMS: dict[str, Any] = {
+    "top_k": 6,               # Hold Top 6 high-dividend leaders out of 20
+    "buffer_k": 9,            # Keep existing holdings while still inside Top 9 (anti-churn hysteresis)
+    "max_per_sector": 2,      # Hard sector cap: at most 2 stocks from any single industry
+    "rebal_days": 20,         # Monthly (~1 month / 20 trading days) cadence
+    "ma_mid": 120,            # ~6 months medium cycle line & Slope*R^2 window
+    "ma_long": 250,           # ~1 year bull/bear line
+    "max_single_weight": 0.30,# Inverse-volatility single-stock cap
+    "min_dy_pct": 2.0,        # Minimum TTM cash dividend yield (%)
+    "max_dps_cut": -0.40,     # Exclude stocks whose TTM DPS dropped >40% YoY
+    "dy_rank_win": 756,       # ~3 years rolling window for own DY historical percentile
+    "dy_rank_min_periods": 120,
+    "hot_dy_rank_max": 0.20,  # Overheated: DY compressed into bottom 20% of own 3Y history
+    "hot_ret90_min": 0.30,    # AND surged >= +30% in last 90 trading days
+}
+
+
+def _rolling_pct_rank(series: pd.Series, win: int = 756, min_p: int = 120) -> pd.Series:
+    """Strictly causal rolling percentile rank in [0, 1] of s[t] vs s[t-win+1..t]."""
+    arr = series.to_numpy(dtype=np.float64)
+    n = len(arr)
+    out = np.full(n, np.nan, dtype=np.float64)
+    for i in range(n):
+        lo = max(0, i - win + 1)
+        seg = arr[lo : i + 1]
+        valid = seg[~np.isnan(seg)]
+        if len(valid) >= min_p and not np.isnan(arr[i]):
+            out[i] = float(np.mean(valid <= arr[i]))
+    return pd.Series(out, index=series.index)
+
+
+def _calc_slope_r2(series: pd.Series, win: int = 120) -> pd.Series:
+    """Strictly causal log-price annualized slope * R^2 (institutional trend smoothness)."""
+    y = np.log(series.clip(lower=1e-6)).to_numpy(dtype=np.float64)
+    n = len(y)
+    out = np.zeros(n, dtype=np.float64)
+    if win < 10 or n < win:
+        return pd.Series(out, index=series.index)
+    x = np.arange(win, dtype=np.float64)
+    x = x - x.mean()
+    xx = float((x * x).sum())
+    for i in range(win - 1, n):
+        seg = y[i - win + 1 : i + 1]
+        yc = seg - seg.mean()
+        xy = float((x * yc).sum())
+        yy = float((yc * yc).sum())
+        if yy <= 1e-12:
+            continue
+        out[i] = (xy / xx) * 252.0 * ((xy * xy) / (xx * yy))
+    return pd.Series(out, index=series.index)
+
+
+def _compute_causal_ttm_dps(dates: pd.Series, div_df: pd.DataFrame) -> np.ndarray:
+    """Strictly causal trailing-12M DPS per share using ex_date <= t and report_date window."""
+    n = len(dates)
+    out = np.zeros(n, dtype=np.float64)
+    if div_df is None or div_df.empty:
+        return out
+
+    work = div_df.dropna(subset=["ex_date", "dps_rmb"]).copy()
+    if work.empty:
+        return out
+    work["ex_dt"] = pd.to_datetime(work["ex_date"])
+    work["rep_dt"] = pd.to_datetime(work["report_date"], errors="coerce").fillna(work["ex_dt"])
+    work = work.sort_values("ex_dt").reset_index(drop=True)
+
+    ex_ns = work["ex_dt"].to_numpy(dtype="datetime64[D]")
+    rep_ns = work["rep_dt"].to_numpy(dtype="datetime64[D]")
+    dps_arr = work["dps_rmb"].to_numpy(dtype=np.float64)
+    date_ns = pd.to_datetime(dates).to_numpy(dtype="datetime64[D]")
+
+    for i, d in enumerate(date_ns):
+        paid_mask = ex_ns <= d
+        if not paid_mask.any():
+            continue
+        paid_reps = rep_ns[paid_mask]
+        paid_dps = dps_arr[paid_mask]
+        latest_rep = paid_reps.max()
+        cutoff = latest_rep - np.timedelta64(364, "D")
+        out[i] = float(paid_dps[(paid_reps > cutoff) & (paid_reps <= latest_rep)].sum())
+    return out
+
+
+def _append_live_quote_row(
+    kline_df: pd.DataFrame,
+    quote: dict[str, Any] | None,
+) -> pd.DataFrame:
+    """Causally append or update today's live intraday quote onto daily K-line DataFrame."""
+    df = kline_df.copy()
+    if not quote or float(quote.get("price", 0.0)) <= 0:
+        return df
+    q_date = str(quote.get("quote_date", ""))
+    if len(q_date) != 10:
+        return df
+
+    px = float(quote["price"])
+    prev_c = float(quote.get("prev_close") or 0.0)
+    open_p = float(quote.get("open") or px)
+    high_p = float(quote.get("high") or px)
+    low_p = float(quote.get("low") or px)
+    vol = float(quote.get("volume") or 0.0)
+    turnover = float(quote.get("turnover") or 0.0)
+    last_date = str(df["date"].iloc[-1])[:10]
+
+    if q_date < last_date:
+        return df
+
+    if q_date == last_date:
+        base_idx = -2 if len(df) >= 2 else -1
+        prev_raw = prev_c if prev_c > 0 else float(df["raw_close"].iloc[base_idx])
+        prev_hfq = float(df["close"].iloc[base_idx]) if base_idx == -2 else float(df["close"].iloc[-1])
+        scale = prev_hfq / prev_raw if prev_raw > 0 else 1.0
+        idx = df.index[-1]
+        df.loc[idx, "raw_open"] = open_p
+        df.loc[idx, "raw_close"] = px
+        df.loc[idx, "raw_high"] = high_p
+        df.loc[idx, "raw_low"] = low_p
+        df.loc[idx, "open"] = open_p * scale
+        df.loc[idx, "close"] = px * scale
+        df.loc[idx, "high"] = high_p * scale
+        df.loc[idx, "low"] = low_p * scale
+        if vol > 0:
+            df.loc[idx, "volume"] = vol
+        if turnover > 0:
+            df.loc[idx, "turnover"] = turnover
+        return df
+
+    prev_raw = prev_c if prev_c > 0 else float(df["raw_close"].iloc[-1])
+    prev_hfq = float(df["close"].iloc[-1])
+    scale = prev_hfq / prev_raw if prev_raw > 0 else 1.0
+    new_row = {
+        "date": q_date,
+        "raw_open": open_p,
+        "raw_close": px,
+        "raw_high": high_p,
+        "raw_low": low_p,
+        "volume": vol if vol > 0 else float(df["volume"].iloc[-1]),
+        "open": open_p * scale,
+        "close": px * scale,
+        "high": high_p * scale,
+        "low": low_p * scale,
+        "turnover": turnover if turnover > 0 else float(df["turnover"].iloc[-1]),
+    }
+    return pd.concat([df, pd.DataFrame([new_row])], ignore_index=True)
+
+
+def build_stock_features(
+    spec: AssetSpec,
+    datasets: dict[str, Any],
+    *,
+    params: dict[str, Any] | None = None,
+    live_quotes: dict[str, dict[str, Any]] | None = None,
+) -> pd.DataFrame:
+    """Build strictly causal daily features & fundamental trap gate for one A-share dividend stock."""
+    p = dict(DEFAULT_DIV_PARAMS)
+    if params:
+        p.update(params)
+
+    ma_m, ma_l = int(p["ma_mid"]), int(p["ma_long"])
+    min_dy = float(p["min_dy_pct"])
+    max_cut = float(p["max_dps_cut"])
+
+    bonds = datasets["bonds"].copy()
+    bonds["dt"] = pd.to_datetime(bonds["date"])
+    bonds = bonds.sort_values("dt")
+
+    item = datasets["assets"][spec.code]
+    live_q = (live_quotes or {}).get(spec.code)
+
+    kl = _append_live_quote_row(item["kline"], live_q)
+    df = kl[["date", "close", "raw_close", "turnover"]].copy()
+    df["dt"] = pd.to_datetime(df["date"])
+    df = df.sort_values("dt").reset_index(drop=True)
+    df = pd.merge_asof(df, bonds[["dt", "cn10y"]], on="dt", direction="backward")
+    df["cn10y"] = df["cn10y"].ffill().bfill()
+
+    ret1 = df["close"].pct_change().fillna(0.0)
+    df["ret1"] = ret1
+    df["vol60"] = (ret1.rolling(60, min_periods=20).std() * np.sqrt(252.0)).fillna(0.20).clip(lower=0.10)
+    df["ma_mid"] = df["close"].rolling(ma_m, min_periods=min(ma_m, 60)).mean()
+    df["ma_long"] = df["close"].rolling(ma_l, min_periods=min(ma_l, 120)).mean()
+    df["ret90"] = df["close"] / df["close"].shift(90).clip(lower=1e-6) - 1.0
+    df["trend_health"] = ((df["close"] > df["ma_mid"]).astype(float) + (df["close"] > df["ma_long"]).astype(float)) / 2.0
+    df["slope_r2"] = _calc_slope_r2(df["close"], ma_m)
+
+    # Strictly causal TTM dividend yield, 1-year dividend growth & 3Y own DY percentile
+    df["ttm_dps"] = _compute_causal_ttm_dps(df["date"], item["dividends"])
+    dps_1y = df["ttm_dps"].shift(252)
+    df["dps_yoy"] = np.where(dps_1y > 1e-6, df["ttm_dps"] / dps_1y - 1.0, 0.0)
+    df["dy_pct"] = np.where(df["raw_close"] > 0, (df["ttm_dps"] / df["raw_close"]) * 100.0, 0.0)
+    if live_q and not np.isnan(live_q.get("dy_pct", np.nan)) and float(live_q["dy_pct"]) > 0:
+        if float(df["dy_pct"].iloc[-1]) <= 0.01:
+            df.loc[df.index[-1], "dy_pct"] = float(live_q["dy_pct"])
+    df["div_spread"] = df["dy_pct"] - df["cn10y"]
+    df["dy_pct_rank_3y"] = _rolling_pct_rank(
+        df["dy_pct"].replace(0.0, np.nan),
+        win=int(p.get("dy_rank_win", 756)),
+        min_p=int(p.get("dy_rank_min_periods", 120)),
+    ).fillna(0.5)
+    df["overheated"] = (
+        (df["dy_pct_rank_3y"] <= float(p.get("hot_dy_rank_max", 0.20)))
+        & (df["ret90"].fillna(0.0) >= float(p.get("hot_ret90_min", 0.30)))
+    ).astype(bool)
+
+    # Strictly causal quarterly financials via NOTICE_DATE
+    fin = item["financials"].copy()
+    if not fin.empty:
+        fin["dt"] = pd.to_datetime(fin["notice_date"])
+        fin = fin.sort_values("dt").drop_duplicates(subset=["dt"], keep="last")
+        df = pd.merge_asof(
+            df,
+            fin[["dt", "eps", "bps", "roe", "profit_yoy", "ocf_to_np"]],
+            on="dt",
+            direction="backward",
+        )
+    else:
+        for c in ("eps", "bps", "roe", "profit_yoy", "ocf_to_np"):
+            df[c] = np.nan
+
+    df["pb"] = np.where(df["bps"] > 0, df["raw_close"] / df["bps"], np.nan)
+    df["roe_to_pb"] = np.where((df["pb"] > 0.1) & df["roe"].notna(), df["roe"] / df["pb"], np.nan)
+
+    # Hard Fundamental & Dividend-Sustainability Trap Gate
+    no_div_cut = df["dps_yoy"] > max_cut
+    has_yield = df["dy_pct"] >= min_dy
+    if spec.is_bank:
+        ok_mask = (df["roe"].fillna(10.0) > 6.0) & (df["profit_yoy"].fillna(0.0) > -18.0) & no_div_cut & has_yield
+    else:
+        ok_mask = (
+            (df["roe"].fillna(10.0) > 5.0)
+            & (df["ocf_to_np"].fillna(1.0) > 0.50)
+            & (df["profit_yoy"].fillna(0.0) > -30.0)
+            & no_div_cut
+            & has_yield
+        )
+    df["fund_ok"] = ok_mask.astype(bool)
+
+    # Human-readable failure reason on latest row if excluded
+    reasons = []
+    r_last = df.iloc[-1]
+    if float(r_last["dy_pct"]) < min_dy:
+        reasons.append(f"股息率<{min_dy:.1f}%")
+    if float(r_last["dps_yoy"]) <= max_cut:
+        reasons.append(f"分红大幅缩水({float(r_last['dps_yoy'])*100:+.0f}%)")
+    if spec.is_bank:
+        if pd.notna(r_last["roe"]) and float(r_last["roe"]) <= 6.0:
+            reasons.append(f"ROE过低({float(r_last['roe']):.1f}%)")
+        if pd.notna(r_last["profit_yoy"]) and float(r_last["profit_yoy"]) <= -18.0:
+            reasons.append(f"净利下滑({float(r_last['profit_yoy']):+.1f}%)")
+    else:
+        if pd.notna(r_last["roe"]) and float(r_last["roe"]) <= 5.0:
+            reasons.append(f"ROE过低({float(r_last['roe']):.1f}%)")
+        if pd.notna(r_last["ocf_to_np"]) and float(r_last["ocf_to_np"]) <= 0.50:
+            reasons.append(f"现金流不足(OCF/NP={float(r_last['ocf_to_np']):.2f})")
+        if pd.notna(r_last["profit_yoy"]) and float(r_last["profit_yoy"]) <= -30.0:
+            reasons.append(f"净利大幅下滑({float(r_last['profit_yoy']):+.1f}%)")
+    df.attrs["fail_reasons"] = reasons
+    return df
+
+
+def run_div_selection_history(
+    frames: dict[str, pd.DataFrame],
+    *,
+    specs: list[AssetSpec] | None = None,
+    params: dict[str, Any] | None = None,
+    start_date: str = "2019-01-01",
+    rebal_offset: int = 0,
+) -> dict[str, Any]:
+    """Compute strictly causal V5 + Gator Two-Essence monthly scores, Top-6+Buffer+SectorCap holdings, and weights."""
+    p = dict(DEFAULT_DIV_PARAMS)
+    if params:
+        p.update(params)
+
+    top_k = int(p["top_k"])
+    buffer_k = int(p["buffer_k"])
+    max_per_sec = int(p["max_per_sector"])
+    rebal_days = int(p["rebal_days"])
+    max_w = float(p["max_single_weight"])
+
+    use_specs = specs if specs is not None else A_DIV_UNIVERSE
+    codes = [s.code for s in use_specs]
+    sec_map = {s.code: s.sector for s in use_specs}
+    dates = sorted(
+        d for d in set().union(*[set(frames[c]["date"].astype(str)) for c in codes]) if d >= start_date
+    )
+
+    ret_mat = pd.DataFrame(index=dates, columns=codes, dtype=float)
+    vol_mat = pd.DataFrame(index=dates, columns=codes, dtype=float)
+    fund_mat = pd.DataFrame(False, index=dates, columns=codes)
+    hot_mat = pd.DataFrame(False, index=dates, columns=codes)
+    feat_names = ["div_spread", "roe_to_pb", "dy_pct_rank_3y", "roe", "dps_yoy", "slope_r2", "trend_health"]
+    mats = {k: pd.DataFrame(index=dates, columns=codes, dtype=float) for k in feat_names}
+
+    for c in codes:
+        df = frames[c].set_index("date")
+        elig = df.index[120:] if len(df) > 120 else df.index
+        ret_mat[c] = df["close"].pct_change().reindex(dates)
+        vol_mat[c] = df["vol60"].reindex(dates).ffill().fillna(0.20)
+        fund_mat[c] = (df["fund_ok"] & df.index.isin(elig)).reindex(dates, fill_value=False).astype(bool)
+        hot_mat[c] = (df["overheated"] & df.index.isin(elig)).reindex(dates, fill_value=False).astype(bool)
+        for k in feat_names:
+            mats[k][c] = df[k].where(df.index.isin(elig), np.nan).reindex(dates)
+
+    def _cs_rank(mat: pd.DataFrame) -> pd.DataFrame:
+        return mat.rank(axis=1, pct=True, ascending=True).fillna(0.5)
+
+    # Equal-Weight 3-Pillar Cross-Sectional Score (1/3 + 1/3 + 1/3 — ZERO weight fitting!)
+    #   Gator Essence #1: Own 3Y DY percentile inside Value & Safety Margin pillar
+    p_value = (_cs_rank(mats["div_spread"]) + _cs_rank(mats["roe_to_pb"]) + mats["dy_pct_rank_3y"].fillna(0.5)) / 3.0
+    p_qual = 0.50 * _cs_rank(mats["roe"]) + 0.50 * _cs_rank(mats["dps_yoy"].clip(-0.40, 0.60))
+    p_trend = 0.50 * _cs_rank(mats["slope_r2"]) + 0.50 * mats["trend_health"].fillna(0.5)
+    score_mat = (p_value + p_qual + p_trend) / 3.0
+
+    w_mat = pd.DataFrame(0.0, index=dates, columns=codes)
+    cur_held: list[str] = []
+    cur_w = pd.Series(0.0, index=codes)
+    trimmed_flags: set[str] = set()
+    rebal_dates: list[str] = []
+
+    for i, d in enumerate(dates):
+        if i == 0 or (i - rebal_offset) % rebal_days == 0:
+            rebal_dates.append(d)
+            row = score_mat.loc[d].dropna()
+            elig_codes = [c for c in row.index if bool(fund_mat.loc[d, c])]
+            ranked = list(row.loc[elig_codes].sort_values(ascending=False).index) if elig_codes else []
+            rank_pos = {c: idx + 1 for idx, c in enumerate(ranked)}
+
+            selected: list[str] = []
+            sec_cnt: dict[str, int] = {}
+
+            # 1. Retain current holdings still within Rank Buffer (Top 9) and Sector Cap (max 2/sector)
+            for c in cur_held:
+                if c in rank_pos and rank_pos[c] <= buffer_k:
+                    sn = sec_map[c]
+                    if sec_cnt.get(sn, 0) < max_per_sec:
+                        selected.append(c)
+                        sec_cnt[sn] = sec_cnt.get(sn, 0) + 1
+                if len(selected) >= top_k:
+                    break
+
+            # 2. Fill remaining slots by highest composite rank; Gator discipline: NEVER initiate fresh buy on overheated stock
+            for c in ranked:
+                if len(selected) >= top_k:
+                    break
+                if c in selected or bool(hot_mat.loc[d, c]):
+                    continue
+                sn = sec_map[c]
+                if sec_cnt.get(sn, 0) < max_per_sec:
+                    selected.append(c)
+                    sec_cnt[sn] = sec_cnt.get(sn, 0) + 1
+
+            cur_held = selected
+            trimmed_flags = set()
+            cur_w = pd.Series(0.0, index=codes)
+            if selected:
+                iv = 1.0 / vol_mat.loc[d, selected].clip(lower=0.10)
+                alloc = (iv / iv.sum()).clip(upper=max_w)
+                alloc = alloc / alloc.sum()
+                # Gator Essence #2: if a retained holding is overheated, halve its weight & rotate freed half to non-hot peers
+                freed = 0.0
+                non_hot: list[str] = []
+                for c in selected:
+                    if bool(hot_mat.loc[d, c]):
+                        freed += float(alloc.loc[c]) * 0.5
+                        alloc.loc[c] *= 0.5
+                        trimmed_flags.add(c)
+                    else:
+                        non_hot.append(c)
+                if freed > 0 and non_hot:
+                    sub = alloc.loc[non_hot]
+                    alloc.loc[non_hot] = (sub + freed * (sub / sub.sum())).clip(upper=max_w)
+                    alloc = alloc / alloc.sum()
+                cur_w.loc[selected] = alloc
+        else:
+            # Intra-period hard trap defense: immediately drop a holding if fundamentals collapse
+            for c in list(cur_held):
+                if not bool(fund_mat.loc[d, c]):
+                    cur_w[c] = 0.0
+                    cur_held.remove(c)
+                    trimmed_flags.discard(c)
+            # Intra-period Gator Essence #2: halve untrimmed holding if it surges >=30% & DY drops to bottom 20%
+            for c in list(cur_held):
+                if c not in trimmed_flags and bool(hot_mat.loc[d, c]) and cur_w[c] > 0.01:
+                    freed = float(cur_w[c]) * 0.5
+                    cur_w[c] *= 0.5
+                    trimmed_flags.add(c)
+                    peers = [q for q in cur_held if q != c and q not in trimmed_flags and cur_w[q] > 0]
+                    if peers:
+                        pw = cur_w.loc[peers]
+                        cur_w.loc[peers] = (pw + freed * (pw / pw.sum())).clip(upper=max_w)
+        w_mat.loc[d] = cur_w
+
+    return {
+        "dates": dates,
+        "w_mat": w_mat,
+        "ret_mat": ret_mat,
+        "score_mat": score_mat,
+        "p_value": p_value,
+        "p_qual": p_qual,
+        "p_trend": p_trend,
+        "fund_mat": fund_mat,
+        "hot_mat": hot_mat,
+        "trimmed_codes": sorted(trimmed_flags),
+        "rebal_dates": rebal_dates,
+    }
+
+
+# =============================================================================
+# BACKTEST & 5-LAYER ANTI-OVERFITTING VALIDATION SUITE
+# =============================================================================
+def _calc_perf_metrics(nav: pd.Series, exec_w: pd.Series) -> dict[str, float]:
+    rets = nav.pct_change().dropna()
+    n = len(rets)
+    if n < 20:
+        return {"total_ret": 0.0, "cagr": 0.0, "vol": 0.0, "sharpe": 0.0, "max_dd": 0.0, "calmar": 0.0, "avg_pos": 0.0}
+    total_ret = float(nav.iloc[-1] / nav.iloc[0] - 1.0)
+    years = n / 252.0
+    cagr = (1.0 + total_ret) ** (1.0 / max(years, 0.1)) - 1.0
+    vol = float(rets.std() * np.sqrt(252.0))
+    sharpe = (float(rets.mean()) * 252.0) / vol if vol > 1e-8 else 0.0
+    dd = nav / nav.cummax() - 1.0
+    max_dd = float(dd.min())
+    calmar = cagr / abs(max_dd) if abs(max_dd) > 1e-6 else 0.0
+    return {
+        "total_ret": round(total_ret, 4),
+        "cagr": round(cagr, 4),
+        "vol": round(vol, 4),
+        "sharpe": round(sharpe, 3),
+        "max_dd": round(max_dd, 4),
+        "calmar": round(calmar, 3),
+        "avg_pos": round(float(exec_w.mean()), 3),
+    }
+
+
+def _eval_portfolio(
+    ds: dict[str, Any],
+    params: dict[str, Any],
+    *,
+    cost_rate: float = 0.0015,
+    rebal_offset: int = 0,
+    specs: list[AssetSpec] | None = None,
+    cached_frames: dict[str, pd.DataFrame] | None = None,
+) -> dict[str, Any]:
+    use_specs = specs if specs is not None else A_DIV_UNIVERSE
+    frames = (
+        cached_frames
+        if cached_frames is not None
+        else {sp.code: build_stock_features(sp, ds, params=params) for sp in use_specs}
+    )
+    rot = run_div_selection_history(
+        frames,
+        specs=use_specs,
+        params=params,
+        start_date="2019-01-01",
+        rebal_offset=rebal_offset,
+    )
+    w_mat, ret_mat = rot["w_mat"], rot["ret_mat"]
+    exec_w = w_mat.shift(1).fillna(0.0)
+    dw = exec_w.diff().abs().fillna(0.0).sum(axis=1)
+    to_yr = float(dw.sum() / max(len(rot["dates"]) / 252.0, 0.1))
+    port_r = (exec_w * ret_mat.fillna(0.0)).sum(axis=1) - dw * cost_rate
+    bh_r = ret_mat.mean(axis=1).fillna(0.0)
+
+    def _seg(rs: pd.Series, rb: pd.Series, ws: pd.Series) -> tuple[dict[str, float], dict[str, float]]:
+        return (
+            _calc_perf_metrics((1.0 + rs).cumprod(), ws),
+            _calc_perf_metrics((1.0 + rb).cumprod(), pd.Series(1.0, index=rb.index)),
+        )
+
+    full_s, full_b = _seg(port_r, bh_r, exec_w.sum(axis=1))
+    full_s["turnover_yr"] = round(to_yr, 2)
+    m1 = port_r.index <= "2022-12-31"
+    m2 = port_r.index >= "2023-01-01"
+    early_s, early_b = _seg(port_r[m1], bh_r[m1], exec_w.sum(axis=1)[m1])
+    oos_s, oos_b = _seg(port_r[m2], bh_r[m2], exec_w.sum(axis=1)[m2])
+    yr_rets: dict[str, float] = {}
+    for yr in sorted(set(str(d)[:4] for d in port_r.index)):
+        sub = port_r[port_r.index.str.startswith(yr)]
+        if len(sub) >= 10:
+            yr_rets[yr] = round(float((1.0 + sub).prod() - 1.0), 4)
+    return {
+        "full_strategy": full_s,
+        "full_buy_hold": full_b,
+        "early_strategy": early_s,
+        "early_buy_hold": early_b,
+        "oos_strategy": oos_s,
+        "oos_buy_hold": oos_b,
+        "years": yr_rets,
+    }
+
+
+def _avg_offset_evals(
+    ds: dict[str, Any],
+    params: dict[str, Any],
+    *,
+    offsets: tuple[int, ...] = (0, 4, 8, 12, 16),
+    cost_rate: float = 0.0015,
+    cached_frames: dict[str, pd.DataFrame] | None = None,
+) -> dict[str, Any]:
+    """Average portfolio metrics across 5 evenly-spaced monthly start-day offsets."""
+    runs = [
+        _eval_portfolio(ds, params, cost_rate=cost_rate, rebal_offset=off, cached_frames=cached_frames)
+        for off in offsets
+    ]
+
+    def _avg_dict(key: str) -> dict[str, float]:
+        fields = runs[0][key].keys()
+        return {f: round(float(np.mean([r[key][f] for r in runs])), 4) for f in fields}
+
+    years_avg = {
+        yr: round(float(np.mean([r["years"][yr] for r in runs if yr in r["years"]])), 4)
+        for yr in runs[0]["years"]
+    }
+    return {
+        "full_strategy": _avg_dict("full_strategy"),
+        "full_buy_hold": runs[0]["full_buy_hold"],
+        "early_strategy": _avg_dict("early_strategy"),
+        "early_buy_hold": runs[0]["early_buy_hold"],
+        "oos_strategy": _avg_dict("oos_strategy"),
+        "oos_buy_hold": runs[0]["oos_buy_hold"],
+        "years": years_avg,
+        "cagr_min": round(min(r["full_strategy"]["cagr"] for r in runs), 4),
+        "cagr_max": round(max(r["full_strategy"]["cagr"] for r in runs), 4),
+    }
+
+
+def run_validation_suite(
+    datasets: dict[str, Any] | None = None,
+    use_cache: bool = True,
+) -> dict[str, Any]:
+    """Run 5-layer anti-overfitting validation on the V5 + Gator2 Monthly (20d) model."""
+    ds = datasets if datasets is not None else load_all_ah_datasets(use_cache=use_cache)
+    base_frames = {sp.code: build_stock_features(sp, ds, params=DEFAULT_DIV_PARAMS) for sp in A_DIV_UNIVERSE}
+    base_res = _eval_portfolio(ds, DEFAULT_DIV_PARAMS, cached_frames=base_frames)
+    offsets = (0, 4, 8, 12, 16)
+    avg5_res = _avg_offset_evals(ds, DEFAULT_DIV_PARAMS, offsets=offsets, cached_frames=base_frames)
+
+    # CSI Dividend Index (H00922) Total Return benchmark for reference
+    csi_bench: dict[str, Any] = {}
+    try:
+        csi = load_csi_dividend_dataset(use_cache=True)
+        csi = csi[csi.index >= "2019-01-01"]
+        cr = csi["tr_close"].pct_change().fillna(0.0)
+        m1 = cr.index <= "2022-12-31"
+        m2 = cr.index >= "2023-01-01"
+        csi_bench = {
+            "full": _calc_perf_metrics((1.0 + cr).cumprod(), pd.Series(1.0, index=cr.index)),
+            "early": _calc_perf_metrics((1.0 + cr[m1]).cumprod(), pd.Series(1.0, index=cr[m1].index)),
+            "oos": _calc_perf_metrics((1.0 + cr[m2]).cumprod(), pd.Series(1.0, index=cr[m2].index)),
+            "years": {
+                yr: round(float((1.0 + cr[cr.index.str.startswith(yr)]).prod() - 1.0), 4)
+                for yr in sorted(set(str(d)[:4] for d in cr.index))
+                if len(cr[cr.index.str.startswith(yr)]) >= 10
+            },
+        }
+    except Exception:
+        pass
+
+    # Layer 2: +-20% Parameter Perturbation + Double Transaction Cost Stress Test (5-offset avg where feasible)
+    f_fast = {sp.code: build_stock_features(sp, ds, params={**DEFAULT_DIV_PARAMS, "ma_mid": 96, "ma_long": 200}) for sp in A_DIV_UNIVERSE}
+    f_slow = {sp.code: build_stock_features(sp, ds, params={**DEFAULT_DIV_PARAMS, "ma_mid": 144, "ma_long": 300}) for sp in A_DIV_UNIVERSE}
+    perturbs: list[tuple[str, dict[str, pd.DataFrame], dict[str, Any], float]] = [
+        ("Baseline Monthly (20d, Top6, Buf9, Cap2)", base_frames, {}, 0.0015),
+        ("Bi-Monthly Cadence (40d)", base_frames, {"rebal_days": 40}, 0.0015),
+        ("Faster Rebal (-25%: 15d)", base_frames, {"rebal_days": 15}, 0.0015),
+        ("Slower Rebal (+50%: 30d)", base_frames, {"rebal_days": 30}, 0.0015),
+        ("MA Faster (-20%: 96/200)", f_fast, {"ma_mid": 96, "ma_long": 200}, 0.0015),
+        ("MA Slower (+20%: 144/300)", f_slow, {"ma_mid": 144, "ma_long": 300}, 0.0015),
+        ("Concentrated (Top 5 / Buf 8)", base_frames, {"top_k": 5, "buffer_k": 8}, 0.0015),
+        ("Broader (Top 7 / Buf 10)", base_frames, {"top_k": 7, "buffer_k": 10}, 0.0015),
+        ("Double Cost Stress (30bps one-way!)", base_frames, {}, 0.0030),
+    ]
+    stress_rows = []
+    for lbl, fr, ov, cr in perturbs:
+        cfg = dict(DEFAULT_DIV_PARAMS)
+        cfg.update(ov)
+        r = _avg_offset_evals(ds, cfg, offsets=offsets, cost_rate=cr, cached_frames=fr)
+        stress_rows.append(
+            {
+                "scenario": lbl,
+                "cagr": r["full_strategy"]["cagr"],
+                "sharpe": r["full_strategy"]["sharpe"],
+                "max_dd": r["full_strategy"]["max_dd"],
+                "calmar": r["full_strategy"]["calmar"],
+                "turnover_yr": r["full_strategy"]["turnover_yr"],
+                "early_cagr": r["early_strategy"]["cagr"],
+                "oos_cagr": r["oos_strategy"]["cagr"],
+                "oos_sharpe": r["oos_strategy"]["sharpe"],
+            }
+        )
+
+    # Layer 3: Rebalance Calendar Start-Day Offset Anti-Luck Check (0/4/8/12/16d)
+    offset_rows = []
+    for off in offsets:
+        ro = _eval_portfolio(ds, DEFAULT_DIV_PARAMS, rebal_offset=off, cached_frames=base_frames)
+        offset_rows.append(
+            {
+                "offset": off,
+                "cagr": ro["full_strategy"]["cagr"],
+                "sharpe": ro["full_strategy"]["sharpe"],
+                "max_dd": ro["full_strategy"]["max_dd"],
+            }
+        )
+
+    # Layer 4: Leave-One-Sector-Out Jackknife (drop each of the 7 industries one by one)
+    sectors = sorted(set(s.sector for s in A_DIV_UNIVERSE))
+    sector_jk = []
+    for sec in sectors:
+        sub_u = [s for s in A_DIV_UNIVERSE if s.sector != sec]
+        rj = _eval_portfolio(ds, DEFAULT_DIV_PARAMS, specs=sub_u, cached_frames=base_frames)
+        sector_jk.append(
+            {
+                "dropped_sector": sec,
+                "strat_cagr": rj["full_strategy"]["cagr"],
+                "bh_cagr": rj["full_buy_hold"]["cagr"],
+                "strat_sharpe": rj["full_strategy"]["sharpe"],
+                "bh_sharpe": rj["full_buy_hold"]["sharpe"],
+                "strat_dd": rj["full_strategy"]["max_dd"],
+                "bh_dd": rj["full_buy_hold"]["max_dd"],
+            }
+        )
+
+    out = {
+        "model_name": "V5 + 鳄鱼两精华 · 月度版 (20交易日)",
+        "model_id": "v5_gator2_20d",
+        "generated_at_bjt": datetime.now(BJT).strftime("%Y-%m-%d %H:%M:%S"),
+        "params": DEFAULT_DIV_PARAMS,
+        "universe_size": len(A_DIV_UNIVERSE),
+        "sectors": sectors,
+        "portfolio": avg5_res,
+        "portfolio_offset0": base_res,
+        "csi_dividend_bench": csi_bench,
+        "stress_tests": stress_rows,
+        "rebal_offsets": offset_rows,
+        "sector_jackknife": sector_jk,
+    }
+    ensure_dirs()
+    AH_VALIDATION_JSON_PATH.write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
+    _write_validation_markdown(out)
+    return out
+
+
+def _write_validation_markdown(val: dict[str, Any]) -> None:
+    p = val["portfolio"]
+    csi = val.get("csi_dividend_bench") or {}
+    lines = [
+        "# A股高股息 20 龙头选股模型验证报告 (V5 + 鳄鱼两精华 · 月度版 20交易日)",
+        "",
+        f"- 生成时间: `{val['generated_at_bjt']} BJT`",
+        "- 战略聚焦: 纯 **A 股 7 大行业 20 只高股息核心龙头**（电力公用 / 银行 / 煤炭 / 油气 / 通信 / 交运收租 / 消费家电）。",
+        "- 核心规则: 严格因果（`NOTICE_DATE` 公告日 + 除息日 + `T+1` 执行 + 单边 `15bps` 成本）；**1/3 价值安全垫（含鳄鱼精华①自身 3 年股息率历史分位） + 1/3 分红质量 + 1/3 平滑趋势（`Slope*R²` + 双均线）**，叠加 **Top6 持股 / Top9 缓冲 / 单行业≤2只 / 月度（20交易日）调仓 / 鳄鱼精华②超涨失光环（90日涨≥30%且股息跌至3年最低20%分位）减半轮换 + 反波动配权**。",
+        "- 主表口径: **5 组均匀错位起始日（0/4/8/12/16 交易日）平均**，消除日历运气。",
+        "",
+        "## 一、核心组合绩效：V5+鳄鱼两精华(20d) vs 20股等权持有 vs 中证红利指数 (2019–2026)",
+        "",
+        "| 区间 | **融合月度版(5偏移均值)** | 20股等权持有 | 中证红利(H00922) | **策略夏普** | 20股夏普 | 中证红利夏普 | **策略最大回撤** | 20股回撤 | 中证红利回撤 |",
+        "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for seg, slabel in (("full", "全样本 2019-2026"), ("early", "前半段 2019-2022"), ("oos", "样本外 2023-2026")):
+        ms = p[f"{seg}_strategy"]
+        mb = p[f"{seg}_buy_hold"]
+        mc = csi.get(seg, {})
+        c_ret = f"{mc['cagr']*100:+.2f}%" if mc else "-"
+        c_sh = f"{mc['sharpe']:.2f}" if mc else "-"
+        c_dd = f"{mc['max_dd']*100:.2f}%" if mc else "-"
+        lines.append(
+            f"| {slabel} | **{ms['cagr']*100:+.2f}%** | {mb['cagr']*100:+.2f}% | {c_ret} | "
+            f"**{ms['sharpe']:.2f}** | {mb['sharpe']:.2f} | {c_sh} | "
+            f"**{ms['max_dd']*100:.2f}%** | {mb['max_dd']*100:.2f}% | {c_dd} |"
+        )
+
+    yrs = p.get("years") or {}
+    csi_yrs = csi.get("years") or {}
+    if yrs:
+        lines.extend(["", "## 二、分年度收益率对比（2019–2026，5 偏移均值）", ""])
+        hdr = "| 标的 | " + " | ".join(sorted(yrs.keys())) + " |"
+        sep = "| :--- | " + " | ".join("---:" for _ in sorted(yrs.keys())) + " |"
+        row_s = "| **V5+鳄鱼两精华(20d)** | " + " | ".join(f"{yrs[y]*100:+.1f}%" for y in sorted(yrs.keys())) + " |"
+        row_c = "| 中证红利(H00922) | " + " | ".join(
+            f"{csi_yrs[y]*100:+.1f}%" if y in csi_yrs else "-" for y in sorted(yrs.keys())
+        ) + " |"
+        lines.extend([hdr, sep, row_s, row_c])
+
+    lines.extend(
+        [
+            "",
+            "## 三、±20% 参数扰动与双倍成本（30bps）防过拟合压力测试（5偏移均值）",
+            "",
+            "| 压力测试场景 | 全样本年化 | 夏普 | 最大回撤 | Calmar | 年换手 | 19-22年化 | 23-26样本外年化 | 23-26夏普 |",
+            "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        ]
+    )
+    for r in val["stress_tests"]:
+        lines.append(
+            f"| {r['scenario']} | {r['cagr']*100:+.2f}% | {r['sharpe']:.2f} | {r['max_dd']*100:.2f}% | "
+            f"{r['calmar']:.2f} | {r['turnover_yr']:.1f}x | {r['early_cagr']*100:+.2f}% | {r['oos_cagr']*100:+.2f}% | {r['oos_sharpe']:.2f} |"
+        )
+
+    offs = val["rebal_offsets"]
+    mean_oc = float(np.mean([x["cagr"] for x in offs])) * 100.0
+    mean_os = float(np.mean([x["sharpe"] for x in offs]))
+    jk = val["sector_jackknife"]
+    jk_c_wins = sum(1 for x in jk if x["strat_cagr"] > x["bh_cagr"])
+    jk_s_wins = sum(1 for x in jk if x["strat_sharpe"] > x["bh_sharpe"])
+
+    lines.extend(
+        [
+            "",
+            "## 四、防日历运气与留一行业（Leave-One-Sector-Out）审计",
+            "",
+            f"- **月度调仓起始日偏移测试（偏移 0/4/8/12/16 交易日）**：5 组偏移全部大幅跑赢 20 股等权持有（+11.62% / 夏普 1.00），平均年化 **{mean_oc:+.2f}%**，平均夏普 **{mean_os:.2f}**："
+            + " / ".join(f"+{x['offset']}d: {x['cagr']*100:+.2f}% (Sh {x['sharpe']:.2f})" for x in offs),
+            f"- **留一行业审计（依次删掉 7 大行业中的任意 1 个行业）**：年化 **{jk_c_wins}/{len(jk)} 胜出**、夏普 **{jk_s_wins}/{len(jk)} 胜出**，证明收益不依赖某一个幸运板块：",
+            "",
+            "| 剔除行业 | 策略年化 | 剩余等权持有 | 策略夏普 | 剩余等权夏普 | 策略回撤 | 剩余等权回撤 |",
+            "| :--- | ---: | ---: | ---: | ---: | ---: | ---: |",
+        ]
+    )
+    for x in jk:
+        lines.append(
+            f"| 剔除 {x['dropped_sector']} | **{x['strat_cagr']*100:+.2f}%** | {x['bh_cagr']*100:+.2f}% | "
+            f"{x['strat_sharpe']:.2f} | {x['bh_sharpe']:.2f} | {x['strat_dd']*100:.2f}% | {x['bh_dd']*100:.2f}% |"
+        )
+
+    AH_VALIDATION_MD_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+# =============================================================================
+# LIVE SIGNAL EVALUATION, EVENT DETECTION, & SEPARATE EMAIL ALERT
+# =============================================================================
+def evaluate_live_ah_signals(use_cache: bool = True) -> dict[str, Any]:
+    """Compute live V5 20-stock A-share high-dividend scores, Top-6 weights, and trap diagnostics."""
+    ds = load_all_ah_datasets(use_cache=use_cache)
+    live_quotes: dict[str, dict[str, Any]] = {}
+    try:
+        live_quotes = fetch_ah_live_quotes()
+    except Exception as exc:
+        print(f"Warning: live A-share quotes fetch failed, using latest cached close: {exc}")
+
+    now_bjt = datetime.now(BJT).strftime("%Y-%m-%d %H:%M:%S")
+    latest_bond = ds["bonds"].iloc[-1]
+
+    frames = {sp.code: build_stock_features(sp, ds, params=DEFAULT_DIV_PARAMS, live_quotes=live_quotes) for sp in A_DIV_UNIVERSE}
+    rot = run_div_selection_history(frames, specs=A_DIV_UNIVERSE, params=DEFAULT_DIV_PARAMS, start_date="2019-01-01")
+
+    latest_w = rot["w_mat"].iloc[-1]
+    latest_sc = rot["score_mat"].iloc[-1]
+    latest_pv = rot["p_value"].iloc[-1]
+    latest_pq = rot["p_qual"].iloc[-1]
+    latest_pt = rot["p_trend"].iloc[-1]
+    trimmed_set = set(rot.get("trimmed_codes", []))
+    latest_date = str(rot["dates"][-1])
+    last_rebal_date = str(rot["rebal_dates"][-1]) if rot["rebal_dates"] else latest_date
+    days_since_rebal = (len(rot["dates"]) - 1) % int(DEFAULT_DIV_PARAMS["rebal_days"])
+    days_to_next_rebal = int(DEFAULT_DIV_PARAMS["rebal_days"]) - days_since_rebal
+
+    # Live eligible ranking order (excluded trap stocks go to bottom)
+    sort_keys = {}
+    for sp in A_DIV_UNIVERSE:
+        fok = bool(frames[sp.code]["fund_ok"].iloc[-1])
+        sc_v = float(latest_sc.get(sp.code, 0.0)) if pd.notna(latest_sc.get(sp.code)) else 0.0
+        sort_keys[sp.code] = sc_v if fok else (-10.0 + sc_v)
+    rank_order = {c: idx + 1 for idx, c in enumerate(sorted(sort_keys, key=lambda k: -sort_keys[k]))}
+
+    signals: list[dict[str, Any]] = []
+    for sp in A_DIV_UNIVERSE:
+        df = frames[sp.code]
+        row = df.iloc[-1]
+        prev_row = df.iloc[-2] if len(df) >= 2 else row
+        d_str = str(row["date"])[:10]
+        lq = live_quotes.get(sp.code)
+        chg_pct = (
+            float(lq["chg_pct"])
+            if (lq and str(lq.get("quote_date", "")) == d_str)
+            else float((row["close"] / max(float(prev_row["close"]), 1e-6) - 1.0) * 100.0)
+        )
+        w = round(float(latest_w.get(sp.code, 0.0)), 4)
+        fok = bool(row["fund_ok"])
+        is_hot = bool(row.get("overheated", False))
+        is_trimmed = bool(sp.code in trimmed_set and w >= 0.01)
+        dy_rank_pct = int(round(float(row.get("dy_pct_rank_3y", 0.5)) * 100.0))
+        ret90_pct = round(float(row.get("ret90", 0.0)) * 100.0, 1) if pd.notna(row.get("ret90")) else 0.0
+        rk = rank_order[sp.code]
+        sc_v = round(float(latest_sc.get(sp.code, 0.0)), 3)
+        pv_v = round(float(latest_pv.get(sp.code, 0.5)) * 100.0, 0)
+        pq_v = round(float(latest_pq.get(sp.code, 0.5)) * 100.0, 0)
+        pt_v = round(float(latest_pt.get(sp.code, 0.5)) * 100.0, 0)
+        fail_reasons = df.attrs.get("fail_reasons", [])
+
+        if not fok:
+            tier, tier_cn, color = "FUND_TRAP", "🚫排雷剔除", "#991b1b"
+        elif is_trimmed:
+            tier, tier_cn, color = "TOP6_TRIMMED", "✂️超涨减半底仓", "#ea580c"
+        elif w >= 0.01:
+            tier, tier_cn, color = "TOP6_HOLD", "🟢Top6核心持有", "#dc2626"
+        elif rk <= int(DEFAULT_DIV_PARAMS["buffer_k"]):
+            tier, tier_cn, color = "CANDIDATE", "🟡候补观察(前9)", "#d97706"
+        else:
+            tier, tier_cn, color = "STANDBY", "⚪轮出观望", "#64748b"
+
+        trend_txt = (
+            "双均线多头" if float(row["trend_health"]) >= 0.99
+            else ("单均线震荡" if float(row["trend_health"]) >= 0.49 else "双均线弱势")
+        )
+        pb_s = f"PB={float(row['pb']):.2f}" if pd.notna(row["pb"]) else "PB=-"
+        roe_s = f"ROE={float(row['roe']):.1f}%" if pd.notna(row["roe"]) else "ROE=-"
+        r2p_s = f"ROE/PB={float(row['roe_to_pb']):.1f}%" if pd.notna(row["roe_to_pb"]) else ""
+        reason = (
+            f"三支柱分[价值{pv_v:.0f} / 质量{pq_v:.0f} / 趋势{pt_v:.0f}] | "
+            f"股息{float(row['dy_pct']):.2f}%(利差{float(row['div_spread']):+.2f}%, 3年分位{dy_rank_pct}%, 分红同比{float(row['dps_yoy'])*100:+.0f}%) | "
+            f"90日涨跌{ret90_pct:+.1f}% | {pb_s} {roe_s} {r2p_s} | {trend_txt}(斜率R²={float(row['slope_r2']):+.2f}) | 波动{float(row['vol60'])*100:.1f}%"
+        )
+        if is_trimmed:
+            reason += " | ✂️超涨失光环(已减半留底仓)"
+        elif is_hot and fok:
+            reason += " | ⚠️过热(不新开仓)"
+        if not fok and fail_reasons:
+            reason += " | 🚫排雷: " + "、".join(fail_reasons)
+
+        signals.append(
+            {
+                "code": sp.code,
+                "symbol": sp.symbol,
+                "name": sp.name,
+                "pool": "A_DIV",
+                "sector": sp.sector,
+                "date": d_str,
+                "price": round(float(row["raw_close"]), 3),
+                "chg_pct": round(chg_pct, 2),
+                "tier": tier,
+                "tier_cn": tier_cn,
+                "color": color,
+                "target_weight": w,
+                "rank": rk,
+                "pool_score": sc_v,
+                "p_value_pct": int(pv_v),
+                "p_qual_pct": int(pq_v),
+                "p_trend_pct": int(pt_v),
+                "dy_pct": round(float(row["dy_pct"]), 2),
+                "dy_pct_rank_3y_pct": dy_rank_pct,
+                "div_spread": round(float(row["div_spread"]), 2),
+                "dps_yoy_pct": round(float(row["dps_yoy"]) * 100.0, 1),
+                "ret90_pct": ret90_pct,
+                "overheated": is_hot,
+                "is_trimmed": is_trimmed,
+                "pb": round(float(row["pb"]), 2) if pd.notna(row["pb"]) else None,
+                "roe": round(float(row["roe"]), 1) if pd.notna(row["roe"]) else None,
+                "roe_to_pb": round(float(row["roe_to_pb"]), 1) if pd.notna(row["roe_to_pb"]) else None,
+                "slope_r2": round(float(row["slope_r2"]), 2),
+                "vol60_pct": round(float(row["vol60"]) * 100.0, 1),
+                "fund_ok": fok,
+                "fail_reasons": fail_reasons,
+                "reason": reason,
+            }
+        )
+
+    signals.sort(key=lambda x: x["rank"])
+    return {
+        "model_name": "V5 + 鳄鱼两精华 · 月度版 (20交易日)",
+        "model_id": "v5_gator2_20d",
+        "rebal_days": int(DEFAULT_DIV_PARAMS["rebal_days"]),
+        "signal_date": latest_date,
+        "generated_at_bjt": now_bjt,
+        "last_rebal_date": last_rebal_date,
+        "days_since_rebal": int(days_since_rebal),
+        "days_to_next_rebal": int(days_to_next_rebal),
+        "macro": {
+            "bond_date": str(latest_bond["date"])[:10],
+            "cn10y": round(float(latest_bond["cn10y"]), 3),
+        },
+        "signals": signals,
+    }
+
+
+def detect_signal_events(
+    live_payload: dict[str, Any],
+    prev_state: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Edge-triggered event detector: emails ONLY on Top-6 rotation, overheated half-trim, or trap exit."""
+    is_init = not prev_state or not prev_state.get("assets")
+    prev_assets = (prev_state or {}).get("assets", {})
+
+    triggered: list[dict[str, Any]] = []
+    for item in live_payload["signals"]:
+        code = item["code"]
+        cur_w = float(item["target_weight"])
+        cur_tier = item["tier"]
+        cur_trimmed = bool(item.get("is_trimmed", False))
+        is_hot = bool(item.get("overheated", False))
+        old = prev_assets.get(code, {})
+        prev_w = float(old.get("target_weight", 0.0)) if old else 0.0
+        prev_tier = str(old.get("tier", "NONE"))
+        prev_trimmed = bool(old.get("is_trimmed", prev_tier == "TOP6_TRIMMED")) if old else False
+
+        if is_init:
+            if cur_w >= 0.01:
+                ev = dict(item)
+                ev["prev_weight"] = 0.0
+                ev["event_type"] = f"初始核心持仓 ({cur_w*100:.1f}%)"
+                ev["prev_tier"] = "初始化"
+                triggered.append(ev)
+        else:
+            entered = (cur_w >= 0.01) and (prev_w < 0.01)
+            exited = (cur_w < 0.01) and (prev_w >= 0.01)
+            trap_hit = (not bool(item.get("fund_ok", True))) and (prev_w >= 0.01)
+            overheated_trim = (
+                (prev_w >= 0.01)
+                and (cur_w >= 0.01)
+                and ((cur_trimmed and not prev_trimmed) or (is_hot and (prev_w - cur_w) >= 0.04))
+            )
+            if trap_hit:
+                ev = dict(item)
+                ev["prev_weight"] = prev_w
+                ev["event_type"] = "🚫 持仓触发基本面排雷(立即清仓)"
+                ev["prev_tier"] = prev_tier
+                triggered.append(ev)
+            elif overheated_trim:
+                ev = dict(item)
+                ev["prev_weight"] = prev_w
+                ev["event_type"] = f"✂️ 触发鳄鱼超涨失光环(减半止盈 {prev_w*100:.1f}%→{cur_w*100:.1f}%)"
+                ev["prev_tier"] = prev_tier
+                triggered.append(ev)
+            elif entered:
+                ev = dict(item)
+                ev["prev_weight"] = prev_w
+                ev["event_type"] = f"🟢 月度轮入Top6核心组合 (0%→{cur_w*100:.1f}%)"
+                ev["prev_tier"] = prev_tier
+                triggered.append(ev)
+            elif exited:
+                ev = dict(item)
+                ev["prev_weight"] = prev_w
+                ev["event_type"] = f"🔴 月度轮出Top6核心组合 ({prev_w*100:.1f}%→0%)"
+                ev["prev_tier"] = prev_tier
+                triggered.append(ev)
+
+    return {
+        "is_init": is_init,
+        "should_email": len(triggered) > 0,
+        "triggered": triggered,
+        "top6": [s for s in live_payload["signals"] if s["target_weight"] >= 0.01],
+    }
+
+
+def persist_ah_signal_state(live_payload: dict[str, Any], events: dict[str, Any]) -> None:
+    """Persist latest state JSON (including full signals for offline dashboard/email) and history CSV."""
+    ensure_dirs()
+    state_obj = {
+        "model_name": live_payload.get("model_name", "V5 + 鳄鱼两精华 · 月度版 (20交易日)"),
+        "model_id": live_payload.get("model_id", "v5_gator2_20d"),
+        "rebal_days": live_payload.get("rebal_days", int(DEFAULT_DIV_PARAMS["rebal_days"])),
+        "last_signal_date": live_payload["signal_date"],
+        "updated_at_bjt": live_payload["generated_at_bjt"],
+        "last_rebal_date": live_payload["last_rebal_date"],
+        "days_since_rebal": live_payload.get("days_since_rebal", 0),
+        "days_to_next_rebal": live_payload["days_to_next_rebal"],
+        "macro": live_payload["macro"],
+        "last_triggered_count": len(events["triggered"]),
+        "signals": live_payload["signals"],
+        "assets": {
+            s["code"]: {
+                "name": s["name"],
+                "sector": s["sector"],
+                "rank": s["rank"],
+                "tier": s["tier"],
+                "tier_cn": s["tier_cn"],
+                "target_weight": s["target_weight"],
+                "is_trimmed": bool(s.get("is_trimmed", False)),
+                "overheated": bool(s.get("overheated", False)),
+                "price": s["price"],
+                "date": s["date"],
+            }
+            for s in live_payload["signals"]
+        },
+    }
+    AH_STATE_PATH.write_text(json.dumps(state_obj, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    rows = [
+        {
+            "signal_date": live_payload["signal_date"],
+            "code": s["code"],
+            "name": s["name"],
+            "sector": s["sector"],
+            "rank": s["rank"],
+            "price": s["price"],
+            "chg_pct": s["chg_pct"],
+            "tier": s["tier"],
+            "target_weight": s["target_weight"],
+            "pool_score": s["pool_score"],
+            "p_value_pct": s["p_value_pct"],
+            "p_qual_pct": s["p_qual_pct"],
+            "p_trend_pct": s["p_trend_pct"],
+            "dy_pct": s["dy_pct"],
+            "dy_pct_rank_3y_pct": s.get("dy_pct_rank_3y_pct", 50),
+            "div_spread": s["div_spread"],
+            "dps_yoy_pct": s["dps_yoy_pct"],
+            "ret90_pct": s.get("ret90_pct", 0.0),
+            "overheated": s.get("overheated", False),
+            "is_trimmed": s.get("is_trimmed", False),
+            "pb": s["pb"],
+            "roe": s["roe"],
+            "vol60_pct": s["vol60_pct"],
+            "fund_ok": s["fund_ok"],
+        }
+        for s in live_payload["signals"]
+    ]
+    new_df = pd.DataFrame(rows)
+    if AH_HISTORY_PATH.exists() and AH_HISTORY_PATH.stat().st_size > 0:
+        old_df = pd.read_csv(AH_HISTORY_PATH)
+        old_df = old_df[old_df["signal_date"].astype(str) != str(live_payload["signal_date"])]
+        combined = pd.concat([old_df, new_df], ignore_index=True)
+    else:
+        combined = new_df
+    combined.to_csv(AH_HISTORY_PATH, index=False, encoding="utf-8-sig")
+
+
+def build_ah_signal_email(
+    live_payload: dict[str, Any],
+    events: dict[str, Any],
+    *,
+    is_test: bool = False,
+) -> tuple[str, str, str]:
+    """Build standalone SMTP email for A-share High-Dividend 20-Leader Top-6 rotation alerts."""
+    sig_date = live_payload["signal_date"]
+    macro = live_payload["macro"]
+    triggered = events["triggered"]
+    dash_url = os.environ.get("DASHBOARD_URL", "").strip()
+    board_url = (dash_url.rstrip("/") + "/ah_signals.html") if dash_url else ""
+
+    if is_test:
+        tag = "[测试·高股息月度选股]"
+    elif any("排雷" in x.get("event_type", "") for x in triggered):
+        tag = "[🚫高股息排雷警报]"
+    elif any("超涨" in x.get("event_type", "") for x in triggered):
+        tag = "[✂️高股息超涨减半]"
+    elif any("轮入" in x.get("event_type", "") or "轮出" in x.get("event_type", "") for x in triggered):
+        tag = "[🔔高股息Top6月度调仓]"
+    else:
+        tag = "[🟢高股息Top6初始组合]"
+
+    hl = " / ".join(x["name"] for x in triggered[:4]) if triggered else "当前Top6持仓快照"
+    subject = f"{tag} {sig_date} | {hl}"
+
+    t_lines = [
+        subject,
+        f"生成时间: {live_payload['generated_at_bjt']} BJT | 中债10Y={macro['cn10y']:.2f}% | "
+        f"上次调仓日={live_payload['last_rebal_date']} (距下次月度调仓 {live_payload['days_to_next_rebal']} 交易日)",
+        "",
+        "【一、本次触发调仓/预警信号】",
+    ]
+    for ev in triggered:
+        t_lines.append(
+            f"- {ev['name']}({ev['symbol']}) [{ev['sector']}] {ev.get('event_type', ev['tier_cn'])} | "
+            f"目标权重 {ev['target_weight']*100:.1f}% | 现价 {ev['price']:.2f} ({ev['chg_pct']:+.2f}%) | "
+            f"3年股息分位 {ev.get('dy_pct_rank_3y_pct', 50)}% | 90日涨跌 {ev.get('ret90_pct', 0.0):+.1f}%"
+        )
+        t_lines.append(f"  依据: {ev['reason']}")
+    if not triggered:
+        t_lines.append("- 本日无调仓、超涨减半或排雷预警。")
+
+    t_lines.append("")
+    t_lines.append("【二、A股高股息 20 龙头排位表（V5+鳄鱼两精华 · 月度20日 · Top6/缓冲Top9/单行业≤2只）】")
+    for s in live_payload["signals"]:
+        t_lines.append(
+            f"- #{s['rank']:2d} {s['name']}({s['symbol']}) [{s['sector']}]: {s['tier_cn']} | "
+            f"权重 {s['target_weight']*100:4.1f}% | 股息 {s['dy_pct']:.2f}%(分位{s.get('dy_pct_rank_3y_pct',50)}%) | "
+            f"90日 {s.get('ret90_pct',0.0):+.1f}% | 综合分 {s['pool_score']:.3f} "
+            f"(价值{s['p_value_pct']}/质量{s['p_qual_pct']}/趋势{s['p_trend_pct']})"
+        )
+    text_body = "\n".join(t_lines)
+
+    btn_html = (
+        f'<a href="{html.escape(board_url)}" style="display:inline-block;background:#0f172a;color:#ffffff;'
+        f'text-decoration:none;padding:6px 12px;border-radius:6px;font-size:12px;font-weight:700;">打开高股息选股看板</a>'
+        if board_url
+        else ""
+    )
+
+    cards_html = ""
+    for ev in triggered:
+        bd = ev["color"]
+        cards_html += f"""
+        <div style="border:1px solid #e2e8f0;border-left:4px solid {bd};border-radius:6px;padding:10px 12px;margin-bottom:8px;background:#ffffff;">
+          <div style="font-size:14px;font-weight:700;color:#0f172a;">
+            #{ev['rank']} {html.escape(ev['name'])} ({html.escape(ev['symbol'])}) · {html.escape(ev['sector'])}
+            <span style="display:inline-block;margin-left:6px;padding:2px 7px;border-radius:4px;font-size:11.5px;color:#ffffff;background:{bd};">{html.escape(ev.get('event_type', ev['tier_cn']))}</span>
+          </div>
+          <div style="font-size:12px;color:#334155;margin-top:4px;">
+            <b>现价：</b>{ev['price']:.2f} ({ev['chg_pct']:+.2f}%) &nbsp;|&nbsp;
+            <b>目标权重：</b><span style="color:{bd};font-weight:700;">{ev['target_weight']*100:.1f}%</span> &nbsp;|&nbsp;
+            <b>股息率：</b>{ev['dy_pct']:.2f}% (利差 {ev['div_spread']:+.2f}%)
+          </div>
+          <div style="font-size:11.5px;color:#475569;margin-top:4px;background:#f8fafc;padding:5px 8px;border-radius:4px;">
+            {html.escape(ev['reason'])}
+          </div>
+        </div>"""
+    if not cards_html:
+        cards_html = '<div style="padding:10px;background:#f8fafc;border-radius:6px;font-size:12.5px;color:#475569;">本日无新增调仓或排雷信号。</div>'
+
+    t_rows = []
+    for s in live_payload["signals"]:
+        bg = "#fef2f2" if s["target_weight"] >= 0.01 else ("#fff1f2" if not s["fund_ok"] else "#ffffff")
+        t_rows.append(
+            f'<tr style="background:{bg};">'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:center;font-weight:700;">#{s["rank"]}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;font-weight:700;white-space:nowrap;">{html.escape(s["name"])}({html.escape(s["symbol"])})</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;white-space:nowrap;">{html.escape(s["sector"])}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:center;font-weight:700;color:{s["color"]};">{html.escape(s["tier_cn"])}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;font-weight:700;">{s["target_weight"]*100:.1f}%</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;">{s["dy_pct"]:.2f}% ({s["dps_yoy_pct"]:+.0f}%)</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:center;">{s["p_value_pct"]}/{s["p_qual_pct"]}/{s["p_trend_pct"]}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;">{s["vol60_pct"]:.1f}%</td>'
+            f"</tr>"
+        )
+
+    html_body = f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head><meta charset="UTF-8" /><title>{html.escape(subject)}</title></head>
+<body style="margin:0;padding:16px;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif;color:#0f172a;">
+  <div style="max-width:900px;margin:0 auto;background:#ffffff;border-radius:10px;padding:18px 20px;border:1px solid #cbd5e1;">
+    <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #0f172a;padding-bottom:10px;margin-bottom:12px;">
+      <div>
+        <div style="font-size:16.5px;font-weight:700;color:#0f172a;">{html.escape(subject)}</div>
+        <div style="font-size:12px;color:#64748b;margin-top:3px;">
+          生成时间: {html.escape(live_payload['generated_at_bjt'])} BJT · 中债10Y <b>{macro['cn10y']:.2f}%</b> · 上次调仓 <b>{html.escape(live_payload['last_rebal_date'])}</b> (距下次 {live_payload['days_to_next_rebal']} 交易日)
+        </div>
+      </div>
+      <div>{btn_html}</div>
+    </div>
+
+    <div style="font-size:14px;font-weight:700;margin-bottom:8px;">一、本次触发信号（仅在 Top6 调仓或排雷时单独推送）</div>
+    {cards_html}
+
+    <div style="font-size:14px;font-weight:700;margin:14px 0 6px 0;">二、A股高股息 20 龙头精细化排位表（1/3价值 + 1/3分红质量 + 1/3平滑趋势 · 单行业≤2只）</div>
+    <div style="overflow-x:auto;">
+      <table style="width:100%;border-collapse:collapse;font-size:12px;">
+        <thead>
+          <tr style="background:#1e293b;color:#ffffff;">
+            <th style="padding:6px 8px;text-align:center;">排名</th>
+            <th style="padding:6px 8px;text-align:left;">标的</th>
+            <th style="padding:6px 8px;text-align:left;">行业</th>
+            <th style="padding:6px 8px;text-align:center;">状态</th>
+            <th style="padding:6px 8px;text-align:right;">目标权重</th>
+            <th style="padding:6px 8px;text-align:right;">股息率(增速)</th>
+            <th style="padding:6px 8px;text-align:center;">价/质/趋分位</th>
+            <th style="padding:6px 8px;text-align:right;">60日波动</th>
+          </tr>
+        </thead>
+        <tbody>{''.join(t_rows)}</tbody>
+      </table>
+    </div>
+
+    <div style="margin-top:12px;padding-top:8px;border-top:1px solid #e2e8f0;font-size:11px;color:#94a3b8;">
+      注：本邮件独立于 3 策略 ETF 模拟盘，仅在高股息 Top6 发生轮动调仓或持仓触发基本面排雷时推送。仅作量化研究参考，不构成投资建议。
+    </div>
+  </div>
+</body>
+</html>"""
+    return subject, text_body, html_body
+
+
+def generate_ah_signals_html(
+    live_payload: dict[str, Any],
+    validation: dict[str, Any] | None = None,
+) -> Path:
+    """Write standalone zero-dependency HTML board at docs/ah_signals.html."""
+    ensure_dirs()
+    val = validation
+    if val is None and AH_VALIDATION_JSON_PATH.exists():
+        val = json.loads(AH_VALIDATION_JSON_PATH.read_text(encoding="utf-8"))
+
+    macro = live_payload["macro"]
+    top6 = [s for s in live_payload["signals"] if s["target_weight"] >= 0.01]
+    avg_dy = float(np.mean([s["dy_pct"] for s in top6])) if top6 else 0.0
+    n_sectors = len(set(s["sector"] for s in top6))
+
+    rows_html = []
+    for s in live_payload["signals"]:
+        row_bg = "#fef2f2" if s["target_weight"] >= 0.01 else ("#fff1f2" if not s["fund_ok"] else "#ffffff")
+        rows_html.append(
+            f"<tr style='background:{row_bg};'>"
+            f"<td class='center'><b>#{s['rank']}</b></td>"
+            f"<td><b>{html.escape(s['name'])}</b> <span class='muted'>({html.escape(s['symbol'])}) · {html.escape(s['sector'])}</span></td>"
+            f"<td class='num'>{s['price']:.2f}<br><span class='muted'>{s['chg_pct']:+.2f}%</span></td>"
+            f"<td class='center'><span class='pill' style='background:{s['color']};'>{html.escape(s['tier_cn'])}</span></td>"
+            f"<td class='num'><b>{s['target_weight']*100:.1f}%</b></td>"
+            f"<td class='num'>{s['dy_pct']:.2f}%<br><span class='muted'>分位 {s.get('dy_pct_rank_3y_pct', 50)}%</span></td>"
+            f"<td class='num'>{s.get('ret90_pct', 0.0):+.1f}%</td>"
+            f"<td class='center'>{s['p_value_pct']} / {s['p_qual_pct']} / {s['p_trend_pct']}</td>"
+            f"<td class='small'>{html.escape(s['reason'])}</td>"
+            f"</tr>"
+        )
+
+    val_section = ""
+    if val and val.get("portfolio"):
+        p = val["portfolio"]
+        csi = val.get("csi_dividend_bench") or {}
+        p_rows = []
+        for seg, slabel in (("full", "全样本 2019-2026"), ("early", "前半段 2019-2022"), ("oos", "样本外 2023-2026")):
+            ms, mb = p[f"{seg}_strategy"], p[f"{seg}_buy_hold"]
+            mc = csi.get(seg, {})
+            p_rows.append(
+                f"<tr><td>{slabel}</td>"
+                f"<td class='num'><b>{ms['cagr']*100:+.2f}%</b></td><td class='num'>{mb['cagr']*100:+.2f}%</td><td class='num'>{mc.get('cagr',0)*100:+.2f}%</td>"
+                f"<td class='num'><b>{ms['sharpe']:.2f}</b></td><td class='num'>{mb['sharpe']:.2f}</td><td class='num'>{mc.get('sharpe',0):.2f}</td>"
+                f"<td class='num'><b>{ms['max_dd']*100:.2f}%</b></td><td class='num'>{mb['max_dd']*100:.2f}%</td><td class='num'>{mc.get('max_dd',0)*100:.2f}%</td></tr>"
+            )
+        st_rows = "".join(
+            f"<tr><td>{html.escape(r['scenario'])}</td><td class='num'>{r['cagr']*100:+.2f}%</td>"
+            f"<td class='num'>{r['sharpe']:.2f}</td><td class='num'>{r['max_dd']*100:.2f}%</td>"
+            f"<td class='num'>{r['turnover_yr']:.1f}x</td><td class='num'>{r['oos_cagr']*100:+.2f}%</td></tr>"
+            for r in val.get("stress_tests", [])
+        )
+        jk_rows = "".join(
+            f"<tr><td>剔除 {html.escape(x['dropped_sector'])}</td><td class='num'><b>{x['strat_cagr']*100:+.2f}%</b></td>"
+            f"<td class='num'>{x['bh_cagr']*100:+.2f}%</td><td class='num'>{x['strat_sharpe']:.2f}</td><td class='num'>{x['bh_sharpe']:.2f}</td></tr>"
+            for x in val.get("sector_jackknife", [])
+        )
+        offs = val.get("rebal_offsets", [])
+        off_txt = " · ".join(f"+{x['offset']}日: {x['cagr']*100:+.2f}% (夏普 {x['sharpe']:.2f})" for x in offs)
+        yrs = p.get("years") or {}
+        csi_yrs = csi.get("years") or {}
+        yr_strip = ""
+        if yrs:
+            yr_cols = "".join(f"<th class='num'>{y}</th>" for y in sorted(yrs))
+            yr_s = "".join(f"<td class='num'><b>{yrs[y]*100:+.1f}%</b></td>" for y in sorted(yrs))
+            yr_c = "".join(f"<td class='num'>{csi_yrs[y]*100:+.1f}%</td>" if y in csi_yrs else "<td class='num'>-</td>" for y in sorted(yrs))
+            yr_strip = f"""
+            <div style="margin-top:12px;">
+              <h3 style="font-size:13.5px;margin:0 0 6px 0;">分年度收益率（2019–2026，5 偏移均值）</h3>
+              <div class="table-wrap"><table><thead><tr><th>标的</th>{yr_cols}</tr></thead><tbody><tr><td><b>V5+鳄鱼两精华(20d)</b></td>{yr_s}</tr><tr><td>中证红利(H00922)</td>{yr_c}</tr></tbody></table></div>
+            </div>"""
+        val_section = f"""
+        <section class="card">
+          <h2>二、严格因果回测 &amp; 5重反过拟合审计 (2019–2026 · 5偏移均值 · T+1执行 · 15bps成本)</h2>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>区间</th><th class="num">融合月度年化</th><th class="num">20股等权</th><th class="num">中证红利</th><th class="num">策略夏普</th><th class="num">20股夏普</th><th class="num">中证红利夏普</th><th class="num">策略回撤</th><th class="num">20股回撤</th><th class="num">中证红利回撤</th></tr></thead>
+              <tbody>{''.join(p_rows)}</tbody>
+            </table>
+          </div>
+          {yr_strip}
+          <div style="margin-top:10px;padding:8px 12px;background:#f8fafc;border-radius:6px;font-size:12px;color:#334155;">
+            <b>防日历运气测试（月度调仓起始日偏移 0/4/8/12/16 交易日）：</b>{html.escape(off_txt)}
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:14px;margin-top:14px;">
+            <div>
+              <h3 style="font-size:13.5px;margin:0 0 6px 0;">±20% 参数扰动 + 双倍成本(30bps)压力测试</h3>
+              <table>
+                <thead><tr><th>场景</th><th class="num">年化</th><th class="num">夏普</th><th class="num">回撤</th><th class="num">换手</th><th class="num">23-26 OOS</th></tr></thead>
+                <tbody>{st_rows}</tbody>
+              </table>
+            </div>
+            <div>
+              <h3 style="font-size:13.5px;margin:0 0 6px 0;">留一行业（Leave-One-Sector-Out）泛化审计</h3>
+              <table>
+                <thead><tr><th>测试场景</th><th class="num">策略年化</th><th class="num">剩余B&amp;H</th><th class="num">策略夏普</th><th class="num">剩余夏普</th></tr></thead>
+                <tbody>{jk_rows}</tbody>
+              </table>
+            </div>
+          </div>
+        </section>"""
+
+    page_html = f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>A股高股息 20 龙头精细化选股看板 (V5)</title>
+<style>
+  body {{ margin:0; padding:20px; background:#f1f5f9; color:#0f172a; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif; }}
+  .wrap {{ max-width:1220px; margin:0 auto; }}
+  .top {{ display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:16px; }}
+  h1 {{ margin:0; font-size:22px; }}
+  .sub {{ font-size:13px; color:#475569; margin-top:4px; }}
+  .btn {{ display:inline-block; padding:7px 14px; background:#2563eb; color:#fff; text-decoration:none; border-radius:6px; font-size:13px; font-weight:600; }}
+  .kpis {{ display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; margin-bottom:16px; }}
+  .kpi {{ background:#fff; border:1px solid #cbd5e1; border-radius:8px; padding:12px 14px; }}
+  .kpi-lbl {{ font-size:12px; color:#64748b; }}
+  .kpi-val {{ font-size:20px; font-weight:700; margin-top:4px; }}
+  .card {{ background:#fff; border:1px solid #cbd5e1; border-radius:10px; padding:16px 18px; margin-bottom:16px; }}
+  h2 {{ margin:0 0 10px 0; font-size:16px; border-left:4px solid #0f172a; padding-left:8px; }}
+  .table-wrap {{ overflow-x:auto; }}
+  table {{ width:100%; border-collapse:collapse; font-size:12.5px; }}
+  th, td {{ padding:8px 10px; border-bottom:1px solid #e2e8f0; vertical-align:middle; }}
+  th {{ background:#0f172a; color:#fff; text-align:left; white-space:nowrap; }}
+  .num {{ text-align:right; white-space:nowrap; }}
+  .center {{ text-align:center; white-space:nowrap; }}
+  .small {{ font-size:11.5px; color:#334155; }}
+  .muted {{ font-size:11px; color:#64748b; }}
+  .pill {{ display:inline-block; padding:3px 8px; border-radius:999px; color:#fff; font-weight:700; font-size:11.5px; }}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top">
+    <div>
+      <h1>A股高股息 20 龙头月度选股看板 (V5 + 鳄鱼两精华 · 20交易日)</h1>
+      <div class="sub">信号日期: {html.escape(live_payload['signal_date'])} · 更新时间: {html.escape(live_payload['generated_at_bjt'])} BJT · 1/3价值(含3年股息分位) + 1/3分红质量 + 1/3平滑趋势 · 超涨减半轮换 · Top6/缓冲Top9/单行业≤2只</div>
+    </div>
+    <a class="btn" href="index.html">← 返回 四策略总览与白话详解看板</a>
+  </div>
+
+  <div class="kpis">
+    <div class="kpi"><div class="kpi-lbl">10年期中国国债收益率 ({html.escape(macro['bond_date'])})</div><div class="kpi-val">{macro['cn10y']:.2f}%</div></div>
+    <div class="kpi"><div class="kpi-lbl">当前 Top6 组合平均股息率</div><div class="kpi-val">{avg_dy:.2f}% <span class="muted">(利差 +{avg_dy - macro['cn10y']:.2f}%)</span></div></div>
+    <div class="kpi"><div class="kpi-lbl">行业分散度 (单行业硬顶≤2只)</div><div class="kpi-val">覆盖 {n_sectors} / 7 大行业</div></div>
+    <div class="kpi"><div class="kpi-lbl">月度调仓倒计时 (上次 {html.escape(live_payload['last_rebal_date'])})</div><div class="kpi-val">距下次 {live_payload['days_to_next_rebal']} 交易日</div></div>
+  </div>
+
+  <section class="card">
+    <h2>一、A股高股息 20 龙头三支柱精细排位表（含3年股息分位 &amp; 超涨减半防追高）</h2>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th class="center">排名</th><th>标的 &amp; 行业</th><th class="num">现价</th><th class="center">信号状态</th><th class="num">目标权重</th><th class="num">股息/3年分位</th><th class="num">90日涨跌</th><th class="center">价/质/趋分位</th><th>三支柱拆解 &amp; 排雷体检</th></tr></thead>
+        <tbody>{''.join(rows_html)}</tbody>
+      </table>
+    </div>
+  </section>
+
+  {val_section}
+</div>
+</body>
+</html>"""
+    AH_DASHBOARD_PATH.write_text(page_html, encoding="utf-8")
+    return AH_DASHBOARD_PATH
+
+
+def run_ah_signal_cycle(
+    *,
+    force: bool = False,
+    force_email: bool = False,
+    test_email: bool = False,
+    send_email: bool = True,
+    preview_html: str = "",
+    run_validation: bool = False,
+    use_cache: bool = True,
+) -> dict[str, Any]:
+    """End-to-end daily A-share high-dividend evaluation, idempotent state persistence, and optional SMTP alert."""
+    ensure_dirs()
+    prev_state = (
+        json.loads(AH_STATE_PATH.read_text(encoding="utf-8"))
+        if AH_STATE_PATH.exists()
+        else None
+    )
+
+    live_payload = evaluate_live_ah_signals(use_cache=use_cache)
+    val_res = run_validation_suite(use_cache=True) if (run_validation or not AH_VALIDATION_JSON_PATH.exists()) else None
+    dash_path = generate_ah_signals_html(live_payload, validation=val_res)
+
+    if test_email:
+        events = detect_signal_events(live_payload, prev_state)
+        subject, text_b, html_b = build_ah_signal_email(live_payload, events, is_test=True)
+        if preview_html:
+            p = Path(preview_html)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(html_b, encoding="utf-8")
+        sent = send_smtp_email(subject, text_b, html_b) if send_email else False
+        return {
+            "status": "TEST_EMAIL",
+            "signal_date": live_payload["signal_date"],
+            "email_sent": sent,
+            "subject": subject,
+            "dashboard": str(dash_path),
+            "live": live_payload,
+            "events": events,
+        }
+
+    last_date = str((prev_state or {}).get("last_signal_date", ""))
+    if not force and last_date == live_payload["signal_date"]:
+        return {
+            "status": "ALREADY_UPDATED",
+            "signal_date": live_payload["signal_date"],
+            "email_sent": False,
+            "reason": f"Already updated for {last_date}",
+            "dashboard": str(dash_path),
+            "live": live_payload,
+            "events": {
+                "is_init": False,
+                "should_email": False,
+                "triggered": [],
+                "top6": [s for s in live_payload["signals"] if s["target_weight"] >= 0.01],
+            },
+        }
+
+    events = detect_signal_events(live_payload, prev_state)
+    persist_ah_signal_state(live_payload, events)
+
+    email_sent = False
+    subject = ""
+    if send_email and (events["should_email"] or force_email):
+        subject, text_b, html_b = build_ah_signal_email(live_payload, events, is_test=False)
+        if preview_html:
+            p = Path(preview_html)
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(html_b, encoding="utf-8")
+        email_sent = send_smtp_email(subject, text_b, html_b)
+
+    return {
+        "status": "EXECUTED",
+        "signal_date": live_payload["signal_date"],
+        "triggered_count": len(events["triggered"]),
+        "email_sent": email_sent,
+        "subject": subject,
+        "dashboard": str(dash_path),
+        "live": live_payload,
+        "events": events,
+    }

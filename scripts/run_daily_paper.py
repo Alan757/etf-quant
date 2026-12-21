@@ -1,4 +1,4 @@
-"""Daily 14:45 BJT 100,000 RMB 3-strategy live paper trader with holiday guard & SMTP alerts."""
+"""Daily 14:45 BJT 4-strategy (3 ETF + 1 AH monthly high-dividend) live runner with unified SMTP alerts."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from etf_quant.ah_signal_model import AH_STATE_PATH, run_ah_signal_cycle
 from etf_quant.dashboard import generate_dashboard
 from etf_quant.data_fetcher import fetch_realtime_quotes
 from etf_quant.paper_trader import (
@@ -131,8 +132,39 @@ def _build_replay_result_for_test() -> dict:
     }
 
 
+def _load_ah_replay_for_test() -> dict | None:
+    """Read-only loader of latest persisted AH monthly state for --test-email preview."""
+    if not AH_STATE_PATH.exists():
+        return None
+    try:
+        st = json.loads(AH_STATE_PATH.read_text(encoding="utf-8"))
+        sigs = st.get("signals") or []
+        return {
+            "status": "EXECUTED",
+            "signal_date": st.get("last_signal_date", ""),
+            "live": {
+                "model_name": st.get("model_name", "V5 + 鳄鱼两精华 · 月度版 (20交易日)"),
+                "signal_date": st.get("last_signal_date", ""),
+                "generated_at_bjt": st.get("updated_at_bjt", ""),
+                "last_rebal_date": st.get("last_rebal_date", ""),
+                "days_to_next_rebal": st.get("days_to_next_rebal", 0),
+                "macro": st.get("macro") or {},
+                "signals": sigs,
+            },
+            "events": {
+                "is_init": False,
+                "should_email": False,
+                "triggered": [],
+                "top6": [s for s in sigs if float(s.get("target_weight", 0.0)) >= 0.01],
+            },
+        }
+    except Exception as exc:
+        print(f"Warning: failed to load AH replay state: {exc}")
+        return None
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run daily 100,000 RMB 3-strategy tail-session ETF paper trading.")
+    parser = argparse.ArgumentParser(description="Run daily 4-strategy (3 ETF + 1 AH monthly) tail-session paper trading.")
     parser.add_argument("--wait-until", type=str, default="", help="Beijing time HH:MM (e.g. 14:45) to wait for.")
     parser.add_argument("--force", action="store_true", help="Force execution even if today != quote date.")
     parser.add_argument("--reset", action="store_true", help="Reset ledgers to 100,000 RMB/strategy before running.")
@@ -143,10 +175,12 @@ def main() -> None:
 
     if args.test_email:
         replay = _build_replay_result_for_test()
+        ah_replay = _load_ah_replay_for_test()
         subject, text_b, html_b = build_notification_email(
             replay,
             is_delayed=args.simulate_delayed,
             is_heartbeat=True,
+            ah_result=ah_replay,
         )
         print(f"TEST SUBJECT: {subject}")
         if args.preview_html:
@@ -194,10 +228,23 @@ def main() -> None:
                 f"510300={eq['bench_510300']:.2f} | 515180={eq['bench_515180']:.2f} | 513500={eq['bench_513500']:.2f}"
             )
 
+        ah_res = None
+        if status == "EXECUTED" or args.force:
+            # Fault-isolated: AH data issues NEVER block ETF ledger, dashboard, or SMTP alerts
+            try:
+                ah_res = run_ah_signal_cycle(force=args.force, send_email=False)
+                print(
+                    f"[AH:{ah_res['status']}] date={ah_res['signal_date']} | "
+                    f"triggered={ah_res.get('triggered_count', 0)}"
+                )
+            except Exception as ah_exc:
+                print(f"Warning: AH monthly model failed (isolated): {ah_exc}", file=sys.stderr)
+                ah_res = {"status": "ERROR", "error": str(ah_exc), "events": {"triggered": []}}
+
         dash_path = generate_dashboard()
         print(f"Dashboard updated: {dash_path}")
 
-        notify_res = send_trade_notification(res)
+        notify_res = send_trade_notification(res, ah_result=ah_res)
         print(f"Notification status: {notify_res}")
     except Exception:
         tb = traceback.format_exc()

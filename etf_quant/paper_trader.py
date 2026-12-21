@@ -725,8 +725,9 @@ def build_notification_email(
     *,
     is_delayed: bool | None = None,
     is_heartbeat: bool = False,
+    ah_result: dict[str, Any] | None = None,
 ) -> tuple[str, str, str]:
-    """Build (subject, text_body, html_body) with before/after holdings and vs-Nasdaq/CSI300 comparison."""
+    """Build (subject, text_body, html_body) covering 3 ETF strategies + 4th AH Monthly model."""
     trade_date = result.get("trade_date", "")
     time_bjt = result.get("time_bjt", datetime.now(BJT).strftime("%Y-%m-%d %H:%M:%S"))
     delayed = bool(result.get("is_delayed", False)) if is_delayed is None else bool(is_delayed)
@@ -739,17 +740,40 @@ def build_notification_email(
     dash_url = os.environ.get("DASHBOARD_URL", "").strip()
     quote_src = result.get("quote_source", "tencent")
 
+    ah_status = (ah_result or {}).get("status", "")
+    ah_live = (ah_result or {}).get("live") or {}
+    ah_events = (ah_result or {}).get("events") or {}
+    ah_triggered = list(ah_events.get("triggered") or [])
+    ah_is_init = bool(ah_events.get("is_init", False))
+    ah_has_real_action = bool(ah_triggered) and (not ah_is_init)
+    ah_signals = list(ah_live.get("signals") or [])
+    ah_top6 = [s for s in ah_signals if float(s.get("target_weight", 0.0)) >= 0.01]
+
     moved_sids = [sid for sid, _ in STRATEGY_SPECS if smap.get(sid, {}).get("trades_count", 0) > 0]
-    if all_trades:
+    if all_trades and ah_has_real_action:
+        short_names = "/".join(smap[sid]["name"].replace("冠军 ", "") for sid in moved_sids)
+        prefix = "[⚠️已过收盘·次日开盘补单]" if delayed else "[四策略调仓指令]"
+        subject = f"{prefix} {trade_date} | {short_names} {len(all_trades)}笔 + 高股息月度{len(ah_triggered)}项"
+    elif all_trades:
         short_names = "/".join(smap[sid]["name"].replace("冠军 ", "") for sid in moved_sids)
         if delayed:
             subject = f"[⚠️已过收盘·次日开盘补单] {trade_date} | {short_names} 共{len(all_trades)}笔操作"
         else:
             subject = f"[ETF调仓指令] {trade_date} | {short_names} 共{len(all_trades)}笔操作"
+    elif ah_has_real_action:
+        ah_hl = "/".join(x["name"] for x in ah_triggered[:3])
+        if delayed:
+            subject = f"[⚠️已过收盘·次日开盘补单] {trade_date} | 高股息月度调仓({ah_hl})"
+        elif any("排雷" in x.get("event_type", "") for x in ah_triggered):
+            subject = f"[🚫高股息排雷警报] {trade_date} | {ah_hl}"
+        elif any("超涨" in x.get("event_type", "") for x in ah_triggered):
+            subject = f"[✂️高股息超涨减半] {trade_date} | {ah_hl}"
+        else:
+            subject = f"[高股息月度调仓指令] {trade_date} | {ah_hl} 共{len(ah_triggered)}项"
     elif is_heartbeat:
-        subject = f"[ETF周报·系统正常] {trade_date} | 三策略 vs 纳指/沪深300实时收益率"
+        subject = f"[四策略周报·系统正常] {trade_date} | 三ETF + 高股息20龙头月度版"
     else:
-        subject = f"[ETF日报] {trade_date} | 今日无调仓 · 实时收益汇总"
+        subject = f"[四策略日报] {trade_date} | 今日无调仓 · 实时收益汇总"
 
     # Benchmark reference returns for excess-return columns
     nq_cum = float(bmap.get("bench_513100", {}).get("cum_ret", 0.0))
@@ -763,10 +787,10 @@ def build_notification_email(
         f"QDII溢价: 513100={prem_nq:.2f}% | 513500={prem_sp:.2f}% (差={prem_diff:+.2f}%)",
     ]
     if dash_url:
-        t_lines.append(f"在线看板: {dash_url}")
+        t_lines.append(f"在线看板(含四策略白话详解): {dash_url}")
     t_lines.append("")
     if moved_sids:
-        t_lines.append("=== 今日调仓前后对比 ===")
+        t_lines.append("=== 一、ETF 三策略今日调仓前后对比 ===")
         for sid in moved_sids:
             si = smap[sid]
             t_lines.append(f"\n[{si['name']}]")
@@ -782,9 +806,9 @@ def build_notification_email(
             t_lines.append(f"  调仓后: {si.get('actual_detail', si.get('actual_holding', '-'))}")
             t_lines.append(f"  原因: {si.get('reason', '-')}")
     else:
-        t_lines.append("今日三套核心策略均无买卖操作，保持原仓位。")
+        t_lines.append("今日三套 ETF 策略均无买卖操作，保持原仓位。")
 
-    t_lines.append("\n=== 三大核心策略 vs 纳指/沪深300 实时收益率 (初始100,000元) ===")
+    t_lines.append("\n=== 二、三大 ETF 策略 vs 纳指/沪深300 实时收益率 (初始100,000元) ===")
     for sid, _ in STRATEGY_SPECS:
         si = smap.get(sid)
         if not si:
@@ -807,6 +831,38 @@ def build_notification_email(
             f"今日 {_fmt_pct_signed(bm['daily_ret'])} | 相对纳指 {_fmt_pct_signed(ex_nq)} | "
             f"相对沪深300 {_fmt_pct_signed(ex_hs)} | 回撤 {bm['dd']*100:.2f}% | {bhold}"
         )
+
+    # Plain-text Section 3: AH Monthly Model
+    t_lines.append("\n=== 三、第四策略：A股高股息20龙头月度选股 (V5+鳄鱼两精华 · 20交易日) ===")
+    if ah_status == "ERROR":
+        t_lines.append(f"- ⚠️ 今日高股息数据拉取异常，已隔离不影响ETF策略: {(ah_result or {}).get('error', '')}")
+    elif ah_live:
+        macro = ah_live.get("macro") or {}
+        avg_dy = float(np.mean([s["dy_pct"] for s in ah_top6])) if ah_top6 else 0.0
+        t_lines.append(
+            f"信号日: {ah_live.get('signal_date', '')} | 中债10Y: {macro.get('cn10y', 0.0):.2f}% | "
+            f"Top6平均股息: {avg_dy:.2f}% | 上次月度调仓: {ah_live.get('last_rebal_date', '')} "
+            f"(距下次 {ah_live.get('days_to_next_rebal', 0)} 交易日)"
+        )
+        if ah_triggered:
+            for ev in ah_triggered:
+                pw = float(ev.get("prev_weight", 0.0))
+                cw = float(ev.get("target_weight", 0.0))
+                t_lines.append(
+                    f"  * {ev['name']}({ev['symbol']}) [{ev['sector']}] {ev.get('event_type', ev['tier_cn'])} "
+                    f"({pw*100:.1f}%→{cw*100:.1f}%) | 现价 {ev['price']:.2f} | 股息 {ev['dy_pct']:.2f}%(分位{ev.get('dy_pct_rank_3y_pct',50)}%)"
+                )
+        else:
+            t_lines.append("  * 本月持仓期稳态持有，今日无轮换、超涨减半或基本面排雷。")
+        t_lines.append("  当前 Top6 核心持仓:")
+        for s in ah_top6:
+            w = float(s["target_weight"])
+            t_lines.append(
+                f"    #{s['rank']} {s['name']}({s['symbol']}) [{s['sector']}] {w*100:.1f}% "
+                f"(10万参考 {w*100000:,.0f}元 / 1万参考 {w*10000:,.0f}元) | 股息 {s['dy_pct']:.2f}%(分位{s.get('dy_pct_rank_3y_pct',50)}%) | 90日 {s.get('ret90_pct',0.0):+.1f}%"
+            )
+    else:
+        t_lines.append("- 暂未初始化高股息月度模型状态。")
     text_body = "\n".join(t_lines)
 
     # HTML version (clean inline CSS for QQ / 163 / Gmail / Apple Mail)
@@ -935,9 +991,93 @@ def build_notification_email(
             f"</tr>"
         )
 
+    # HTML Section 3: 4th Strategy — A-Share High-Dividend 20-Leader Monthly Model (V5+Gator2-20d)
+    ah_section_html = ""
+    if ah_status == "ERROR":
+        ah_section_html = (
+            '<div style="font-size:14px;font-weight:700;color:#0f172a;margin:16px 0 6px 0;">三、第四策略：A股高股息 20 龙头月度选股（V5 + 鳄鱼两精华 · 20交易日）</div>'
+            '<div style="padding:10px 12px;background:#fffbeb;border:1px solid #fde68a;border-left:4px solid #d97706;border-radius:6px;font-size:12px;color:#92400e;">'
+            f'⚠️ 今日高股息数据接口临时异常，已做故障隔离，不影响前三大 ETF 策略正常记账与发信。详情: {html.escape(str((ah_result or {}).get("error", "")))[:200]}'
+            '</div>'
+        )
+    elif ah_live:
+        macro = ah_live.get("macro") or {}
+        avg_dy = float(np.mean([s["dy_pct"] for s in ah_top6])) if ah_top6 else 0.0
+        ah_action_html = ""
+        if ah_triggered:
+            ev_cards = []
+            for ev in ah_triggered:
+                bd = ev.get("color", "#2563eb")
+                pw = float(ev.get("prev_weight", 0.0))
+                cw = float(ev.get("target_weight", 0.0))
+                ev_cards.append(
+                    f'<div style="border:1px solid #e2e8f0;border-left:4px solid {bd};border-radius:6px;padding:8px 10px;margin-bottom:6px;background:#ffffff;font-size:12px;">'
+                    f'<div style="font-weight:700;color:#0f172a;">#{ev["rank"]} {html.escape(ev["name"])}({html.escape(ev["symbol"])}) · {html.escape(ev["sector"])} '
+                    f'<span style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:4px;font-size:11px;color:#fff;background:{bd};">{html.escape(ev.get("event_type", ev["tier_cn"]))}</span></div>'
+                    f'<div style="color:#334155;margin-top:3px;">权重变化: <b>{pw*100:.1f}% → {cw*100:.1f}%</b> · 现价 {ev["price"]:.2f} ({ev["chg_pct"]:+.2f}%) · 股息 {ev["dy_pct"]:.2f}%(3年分位{ev.get("dy_pct_rank_3y_pct",50)}%) · 90日 {ev.get("ret90_pct",0.0):+.1f}%</div>'
+                    f'</div>'
+                )
+            ah_action_html = "".join(ev_cards)
+        else:
+            ah_action_html = (
+                f'<div style="padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;font-size:12px;color:#334155;margin-bottom:8px;">'
+                f'本日无月度换股、超涨减半或基本面排雷事件（稳态持有期）；距下次月度调仓还有 <b>{ah_live.get("days_to_next_rebal", 0)}</b> 个交易日。</div>'
+            )
+        ah_rows = []
+        for s in ah_top6:
+            w = float(s["target_weight"])
+            ah_rows.append(
+                f'<tr>'
+                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:center;font-weight:700;">#{s["rank"]}</td>'
+                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;font-weight:700;white-space:nowrap;">{html.escape(s["name"])}({html.escape(s["symbol"])}) <span style="font-weight:400;color:#64748b;">{html.escape(s["sector"])}</span></td>'
+                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:center;color:{s.get("color","#0f172a")};font-weight:700;white-space:nowrap;">{html.escape(s["tier_cn"])}</td>'
+                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:right;font-weight:700;">{w*100:.1f}%</td>'
+                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:right;">{w*100000:,.0f} / {w*10000:,.0f}</td>'
+                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:right;">{s["price"]:.2f}</td>'
+                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:right;">{s["dy_pct"]:.2f}% ({s.get("dy_pct_rank_3y_pct",50)}%)</td>'
+                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:right;">{s.get("ret90_pct",0.0):+.1f}%</td>'
+                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:center;">{s["p_value_pct"]}/{s["p_qual_pct"]}/{s["p_trend_pct"]}</td>'
+                f'</tr>'
+            )
+        traps = [s["name"] for s in ah_signals if not s.get("fund_ok", True)]
+        hots = [s["name"] for s in ah_signals if s.get("overheated", False) and s.get("fund_ok", True)]
+        note_bits = []
+        if traps:
+            note_bits.append("排雷剔除: " + "、".join(traps))
+        if hots:
+            note_bits.append("过热预警(不追高): " + "、".join(hots))
+        pool_note = f'<div style="font-size:11px;color:#64748b;margin-top:5px;">池内风控提示：{" ｜ ".join(note_bits)}</div>' if note_bits else ""
+        ah_section_html = f"""
+        <div style="font-size:14px;font-weight:700;color:#0f172a;margin:16px 0 6px 0;">三、第四策略：A股高股息 20 龙头月度选股（V5 + 鳄鱼两精华 · 20交易日）</div>
+        <div style="font-size:11.5px;color:#475569;margin-bottom:8px;">
+          信号日 <b>{html.escape(str(ah_live.get('signal_date', '')))}</b> · 中债10Y <b>{macro.get('cn10y', 0.0):.2f}%</b> ·
+          Top6平均股息 <b>{avg_dy:.2f}%</b> · 上次调仓 <b>{html.escape(str(ah_live.get('last_rebal_date', '')))}</b> ·
+          距下次月度调仓 <b>{ah_live.get('days_to_next_rebal', 0)}</b> 交易日
+        </div>
+        {ah_action_html}
+        <div style="overflow-x:auto;">
+          <table style="width:100%;border-collapse:collapse;font-size:11.5px;">
+            <thead>
+              <tr style="background:#334155;color:#ffffff;">
+                <th style="padding:5px 7px;text-align:center;">排名</th>
+                <th style="padding:5px 7px;text-align:left;">标的 &amp; 行业</th>
+                <th style="padding:5px 7px;text-align:center;">状态</th>
+                <th style="padding:5px 7px;text-align:right;">目标权重</th>
+                <th style="padding:5px 7px;text-align:right;">10万/1万参考</th>
+                <th style="padding:5px 7px;text-align:right;">现价</th>
+                <th style="padding:5px 7px;text-align:right;">股息(3年分位)</th>
+                <th style="padding:5px 7px;text-align:right;">90日涨跌</th>
+                <th style="padding:5px 7px;text-align:center;">价/质/趋</th>
+              </tr>
+            </thead>
+            <tbody>{''.join(ah_rows)}</tbody>
+          </table>
+        </div>
+        {pool_note}"""
+
     hb_note = (
         '<div style="margin-top:10px;font-size:11px;color:#64748b;">'
-        "💓 周五存活心跳：系统运行正常。提醒：GitHub Actions 若连续 60 天无人工仓库提交会自动暂停定时任务，请每 1-2 个月顺手在仓库点一次确认或手动运行。"
+        "💓 周五存活心跳：四策略系统运行正常。提醒：GitHub Actions 若连续 60 天无人工仓库提交会自动暂停定时任务，请每 1-2 个月顺手在仓库点一次确认或手动运行。"
         "</div>"
         if is_heartbeat
         else ""
@@ -947,10 +1087,10 @@ def build_notification_email(
 <html lang="zh-CN">
 <head><meta charset="UTF-8" /><title>{html.escape(subject)}</title></head>
 <body style="margin:0;padding:16px;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif;color:#0f172a;">
-  <div style="max-width:860px;margin:0 auto;background:#ffffff;border-radius:10px;padding:18px 20px;border:1px solid #cbd5e1;">
+  <div style="max-width:880px;margin:0 auto;background:#ffffff;border-radius:10px;padding:18px 20px;border:1px solid #cbd5e1;">
     <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #0f172a;padding-bottom:10px;margin-bottom:12px;">
       <div>
-        <div style="font-size:17px;font-weight:700;color:#0f172a;">{html.escape(subject)}</div>
+        <div style="font-size:16.5px;font-weight:700;color:#0f172a;">{html.escape(subject)}</div>
         <div style="font-size:12px;color:#64748b;margin-top:3px;">生成时间: {html.escape(time_bjt)} BJT · 行情源: {html.escape(quote_src)} · 513100溢价 {prem_nq:.2f}% vs 513500溢价 {prem_sp:.2f}% (差 {prem_diff:+.2f}%)</div>
       </div>
       <div>{btn_html}</div>
@@ -960,10 +1100,10 @@ def build_notification_email(
       {banner_txt}
     </div>
 
-    <div style="font-size:14px;font-weight:700;color:#0f172a;margin-bottom:8px;">一、调仓前后仓位与操作指令（按 10 万元模拟盘，附 1 万元参考）</div>
+    <div style="font-size:14px;font-weight:700;color:#0f172a;margin-bottom:8px;">一、ETF 三策略调仓前后仓位与操作指令（按 10 万元模拟盘，附 1 万元参考）</div>
     {cards_html}
 
-    <div style="font-size:14px;font-weight:700;color:#0f172a;margin:14px 0 8px 0;">二、三大核心策略 vs 静态持有纳指 / 沪深300 实时收益率对比（同起点 100,000 元）</div>
+    <div style="font-size:14px;font-weight:700;color:#0f172a;margin:14px 0 8px 0;">二、三大 ETF 策略 vs 静态持有纳指 / 沪深300 实时收益率对比（同起点 100,000 元）</div>
     <div style="overflow-x:auto;">
       <table style="width:100%;border-collapse:collapse;font-size:12px;">
         <thead>
@@ -981,9 +1121,10 @@ def build_notification_email(
         <tbody>{''.join(cmp_rows)}</tbody>
       </table>
     </div>
+    {ah_section_html}
     {hb_note}
     <div style="margin-top:12px;padding-top:8px;border-top:1px solid #e2e8f0;font-size:11px;color:#94a3b8;">
-      免责声明：本邮件由自动化模拟盘脚本生成，仅用于量化策略跟踪与复盘研究，不构成任何投资建议。
+      免责声明：本邮件由自动化模拟盘脚本生成，仅用于量化策略跟踪与复盘研究，不构成任何投资建议。网站内附「四大策略白话详解」与 20 股完整排位表。
     </div>
   </div>
 </body>
@@ -1040,8 +1181,12 @@ def send_smtp_email(subject: str, text_body: str, html_body: str) -> bool:
     return False
 
 
-def send_trade_notification(result: dict[str, Any]) -> dict[str, Any]:
-    """Trigger SMTP email based on NOTIFY_MODE (trades_only/always) and WEEKLY_HEARTBEAT (Friday)."""
+def send_trade_notification(
+    result: dict[str, Any],
+    *,
+    ah_result: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Trigger unified 4-strategy SMTP email on ETF trades, AH monthly events, always mode, or Friday heartbeat."""
     status = result.get("status")
     if status != "EXECUTED":
         return {"sent": False, "reason": f"status={status}"}
@@ -1056,15 +1201,23 @@ def send_trade_notification(result: dict[str, Any]) -> dict[str, Any]:
         pass
 
     has_trades = len(result.get("executed_trades", [])) > 0
-    should_send = has_trades or (notify_mode == "always") or (weekly_hb and is_friday)
+    ah_events = (ah_result or {}).get("events") or {}
+    has_ah_events = bool(
+        ah_result
+        and ah_result.get("status") == "EXECUTED"
+        and ah_events.get("should_email")
+        and not ah_events.get("is_init", False)
+    )
+    should_send = has_trades or has_ah_events or (notify_mode == "always") or (weekly_hb and is_friday)
     if not should_send:
-        print(f"Info: No trades on {trade_date} (NOTIFY_MODE={notify_mode}); email skipped.")
-        return {"sent": False, "reason": "no_trades"}
+        print(f"Info: No ETF trades or AH monthly events on {trade_date} (NOTIFY_MODE={notify_mode}); email skipped.")
+        return {"sent": False, "reason": "no_trades_or_ah_events"}
 
     subject, text_body, html_body = build_notification_email(
         result,
         is_delayed=bool(result.get("is_delayed", False)),
         is_heartbeat=(weekly_hb and is_friday),
+        ah_result=ah_result,
     )
     ok = send_smtp_email(subject, text_body, html_body)
     return {"sent": ok, "subject": subject}

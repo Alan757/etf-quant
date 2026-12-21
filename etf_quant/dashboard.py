@@ -8,6 +8,7 @@ from typing import Any
 
 import pandas as pd
 
+from etf_quant.ah_signal_model import AH_STATE_PATH, AH_VALIDATION_JSON_PATH
 from etf_quant.config import (
     BACKTEST_RESULTS_PATH,
     BEST_STRATEGY_PATH,
@@ -67,6 +68,16 @@ def generate_dashboard() -> str:
     aw_data = (
         json.loads(aw_path.read_text(encoding="utf-8"))
         if aw_path.exists()
+        else {}
+    )
+    ah_state = (
+        json.loads(AH_STATE_PATH.read_text(encoding="utf-8"))
+        if AH_STATE_PATH.exists()
+        else {}
+    )
+    ah_validation = (
+        json.loads(AH_VALIDATION_JSON_PATH.read_text(encoding="utf-8"))
+        if AH_VALIDATION_JSON_PATH.exists()
         else {}
     )
     state = (
@@ -234,6 +245,10 @@ def generate_dashboard() -> str:
         "backtest": bt_data,
         "csi_dividend": div_data,
         "all_weather": aw_data,
+        "ah_monthly": {
+            "state": ah_state,
+            "validation": ah_validation,
+        },
         "universe_meta": {e.code: {"name": e.name, "group": e.group} for e in ETF_UNIVERSE},
     }
 
@@ -249,7 +264,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>A股 ETF 尾盘低频量化 · 10万元三策略实盘追踪看板</title>
+  <title>A股低频量化 · 四大策略实盘追踪与白话详解看板</title>
   <style>
     :root {
       --bg: #0b111e;
@@ -339,23 +354,47 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     .hidden { display: none; }
     .empty-msg { color: var(--muted); font-size: 0.88rem; padding: 18px 0; text-align: center; }
     .two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
+    .guide-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 16px; margin-bottom: 16px; }
+    .guide-card { background: var(--card); border: 1px solid var(--border); border-top: 3px solid var(--blue); border-radius: 12px; padding: 16px 18px; }
+    .guide-card.g-m1 { border-top-color: #ef4444; }
+    .guide-card.g-m4 { border-top-color: #0ea5e9; }
+    .guide-card.g-s15 { border-top-color: #10b981; }
+    .guide-card.g-ah { border-top-color: #f59e0b; }
+    .guide-title { font-size: 1.08rem; font-weight: 700; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+    .guide-tag { font-size: 0.74rem; padding: 2px 8px; border-radius: 999px; background: var(--card-2); color: var(--muted); border: 1px solid var(--border); font-weight: 600; }
+    .guide-sec { margin-top: 10px; font-size: 0.85rem; color: #dbe6f5; }
+    .guide-sec-lbl { font-size: 0.78rem; font-weight: 700; color: #93c5fd; margin-bottom: 4px; letter-spacing: 0.2px; }
+    .guide-plain { background: rgba(59,130,246,0.09); border-left: 3px solid var(--blue); padding: 8px 11px; border-radius: 6px; font-size: 0.86rem; line-height: 1.6; }
+    .guide-list { margin: 4px 0 0 18px; padding: 0; font-size: 0.83rem; color: #cbd5e1; }
+    .guide-list li { margin-bottom: 4px; }
+    .guide-proscons { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+    .guide-pc-box { background: var(--card-2); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 0.8rem; }
+    .guide-pc-box.pro { border-left: 3px solid #22c55e; }
+    .guide-pc-box.con { border-left: 3px solid #f59e0b; }
+    .pill-sm { display: inline-block; padding: 2px 7px; border-radius: 999px; color: #fff; font-size: 0.73rem; font-weight: 700; white-space: nowrap; }
+    @media (max-width: 720px) {
+      .guide-grid { grid-template-columns: 1fr; }
+      .guide-proscons { grid-template-columns: 1fr; }
+    }
   </style>
 </head>
 <body>
 <div class="container">
   <div class="header">
     <div>
-      <div class="title">A股 ETF 尾盘低频量化 · 10万元三策略实盘追踪看板</div>
+      <div class="title">A股低频量化 · 四大策略实盘追踪与白话详解看板</div>
       <div class="subtitle" id="sub-meta">加载中...</div>
     </div>
     <div id="regime-badge"></div>
   </div>
 
   <div class="tabs">
-    <button class="tab-btn active" onclick="switchTab('paper', this)">📈 10万元三策略实盘追踪</button>
-    <button class="tab-btn" onclick="switchTab('backtest', this)">🧪 V1–V7 多因子回测与纳指对比</button>
-    <button class="tab-btn" onclick="switchTab('dividend', this)">💎 中证红利全收益 (H00922) 16大策略 vs 双基准</button>
-    <button class="tab-btn" onclick="switchTab('allweather', this)">🌐 全天候双频: 周频 vs 日频</button>
+    <button class="tab-btn active" data-tab="paper" onclick="switchTab('paper', this)">📈 四策略实盘总览</button>
+    <button class="tab-btn" data-tab="guide" onclick="switchTab('guide', this)">📖 四大策略白话详解</button>
+    <button class="tab-btn" data-tab="ah" onclick="switchTab('ah', this)">🌏 高股息20龙头月度版</button>
+    <button class="tab-btn" data-tab="backtest" onclick="switchTab('backtest', this)">🧪 V1–V7 多因子回测</button>
+    <button class="tab-btn" data-tab="dividend" onclick="switchTab('dividend', this)">💎 中证红利 H00922</button>
+    <button class="tab-btn" data-tab="allweather" onclick="switchTab('allweather', this)">🌐 全天候双频对比</button>
   </div>
 
   <!-- TAB 1: 100K MULTI-STRATEGY PAPER TRADING -->
@@ -434,7 +473,90 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     </div>
   </div>
 
-  <!-- TAB 2: BACKTEST -->
+  <!-- TAB 2: PLAIN-LANGUAGE & DETAILED 4-STRATEGY GUIDE -->
+  <div id="tab-guide" class="hidden">
+    <div class="signal-box" style="border-left-color:#f59e0b;">
+      <b>先用一句话看懂这四套策略的分工：</b>
+      前 3 套是 <b>ETF 场内组合</b>（100,000 元独立模拟盘，适合 1 万起等比跟单），第 4 套是 <b>A股 20 只高股息龙头个股组合</b>（月度调仓，信号独立推入同一封邮件）。
+      <b>M1 管敏捷进攻与溢价避坑</b>，<b>M4 管省心核卫低回撤</b>，<b>S15 管中证红利指数波段防抱团</b>，<b>V5+鳄鱼两精华(20d) 管优质蓝筹吃股息+超涨止盈</b>。
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title">一、一张表看懂四大策略（定位 / 频率 / 历史表现 / 当前最新持仓）</div>
+        <div class="legend" style="font-size:0.76rem;">历史表现仅供参考，不代表未来收益；实盘前请阅读各策略「局限与注意事项」</div>
+      </div>
+      <div class="table-wrap" id="guide-overview-table"></div>
+    </div>
+
+    <div class="guide-grid" id="guide-cards"></div>
+
+    <div class="card">
+      <div class="card-head"><div class="card-title">三、日常怎么跟单与看邮件（四策略协同使用手册）</div></div>
+      <div class="two-col" style="font-size:0.84rem;color:#cbd5e1;">
+        <div class="guide-pc-box pro">
+          <div style="font-weight:700;color:#86efac;margin-bottom:5px;">📬 什么时候会给你发邮件？（统一 1 封，不刷屏）</div>
+          <ul class="guide-list">
+            <li><b>ETF 发生买卖调仓</b>（M1 / M4 / S15 任一有成交）：当天立即发信，含操作前后仓位与 10万 / 1万参考金额。</li>
+            <li><b>高股息 20 龙头触发月度信号</b>（每 20 交易日月度换股、持仓<b>超涨失光环减半</b>、或<b>基本面排雷清仓</b>）：当天立即发信。</li>
+            <li><b>每周五存活心跳</b>：即使本周没任何交易，周五也会发一封周报确认系统正常运行、汇总四策略最新状态和收益。</li>
+            <li><b>系统异常报警</b>：若脚本出现未预期报错，发送红色异常邮件提醒查看 GitHub Actions 日志。</li>
+          </ul>
+        </div>
+        <div class="guide-pc-box con">
+          <div style="font-weight:700;color:#fcd34d;margin-bottom:5px;">⏱️ 收到邮件怎么下单？延迟怎么办？</div>
+          <ul class="guide-list">
+            <li><b>绿色横幅（15:00 前收到）</b>：尾盘准时信号，15:00 收盘前按接近买一 / 卖一限价单挂单即可。</li>
+            <li><b>红色横幅（15:00 后收到，GitHub 定时偶发延迟）</b>：不要急！下一交易日 <b>09:30 开盘集合竞价或开盘后 5 分钟内</b>补单，切勿盘中追高。</li>
+            <li><b>资金门槛提醒</b>：3 套 ETF 策略 100 份门槛低（<b>1 万元即可等比跟单</b>）；第 4 套高股息含 6 只龙头个股（如美的、长江电力等），按 A 股 100 股/手规则建议 <b>5 万–10 万元以上</b>跟单，且注意个股持股未满 1 年需按梯度缴纳红利税。</li>
+            <li><b>故障隔离机制</b>：高股息 20 龙头的数据源与前 3 套 ETF 完全隔离；即使哪天东财接口超时，也不影响 ETF 记账与发信。</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 3: AH / A-SHARE HIGH-DIVIDEND 20-LEADER MONTHLY MODEL -->
+  <div id="tab-ah" class="hidden">
+    <div class="kpi-grid" id="ah-kpis"></div>
+    <div class="signal-box" id="ah-summary-box" style="border-left-color:#f59e0b;">加载中...</div>
+
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title">一、A股高股息 20 龙头完整排位表（V5 + 鳄鱼两精华 · 月度20交易日 · 单行业≤2只）</div>
+        <a href="ah_signals.html" class="small-btn" style="text-decoration:none;">打开独立简版页面 ↗</a>
+      </div>
+      <div class="table-wrap" id="ah-signals-table"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><div class="card-title">二、严格因果回测（2019–2026，5组起始日偏移平均 · T+1执行 · 单边15bps成本）</div></div>
+      <div class="table-wrap" id="ah-perf-table"></div>
+      <div id="ah-years-wrap" style="margin-top:14px;"></div>
+      <div id="ah-offset-box" style="margin-top:10px;padding:8px 12px;background:var(--card-2);border-radius:6px;font-size:0.8rem;color:#cbd5e1;"></div>
+    </div>
+
+    <div class="two-col">
+      <div class="card">
+        <div class="card-head"><div class="card-title">三、±20% 参数扰动 + 双倍成本(30bps)压力测试</div></div>
+        <div class="table-wrap" id="ah-stress-table"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><div class="card-title">四、留一行业（Leave-One-Sector-Out）泛化审计</div></div>
+        <div class="table-wrap" id="ah-jk-table"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><div class="card-title">说明：为什么没有纳入港股（及客观局限提示）</div></div>
+      <div style="font-size:0.83rem;color:#cbd5e1;line-height:1.65;">
+        • 按前期实测与需求，本模型已聚焦<b>纯 A 股 7 大行业 20 只高股息龙头</b>（电力公用 / 银行 / 煤炭 / 油气 / 通信 / 交运收租 / 消费家电），剔除了中小盘纺服/中药里容易出现一次性特殊分红“高息陷阱”的标的。<br/>
+        • <b>客观风险边界</b>：本策略为<b>高仓位 A 股权益策略</b>，极端熊市仍可能出现 -15%~-17% 左右回撤；历史 20 龙头池天然带有一定龙头幸存者红利，实盘预期建议参考“相对中证红利全收益指数 (H00922) 稳步创造 <b>+4%~+6% 年化超额</b>”，而非直接外推绝对回测年化。
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 4: BACKTEST -->
   <div id="tab-backtest" class="hidden">
     <div class="signal-box" id="winner-box"></div>
 
@@ -619,11 +741,14 @@ function fmtOpFreq(m) {
 
 function switchTab(tab, btn) {
   document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
-  btn.classList.add("active");
-  document.getElementById("tab-paper").classList.toggle("hidden", tab !== "paper");
-  document.getElementById("tab-backtest").classList.toggle("hidden", tab !== "backtest");
-  document.getElementById("tab-dividend").classList.toggle("hidden", tab !== "dividend");
-  document.getElementById("tab-allweather").classList.toggle("hidden", tab !== "allweather");
+  const targetBtn = btn || document.querySelector(`.tab-btn[data-tab="${tab}"]`);
+  if (targetBtn) targetBtn.classList.add("active");
+  ["paper", "guide", "ah", "backtest", "dividend", "allweather"].forEach(t => {
+    const el = document.getElementById("tab-" + t);
+    if (el) el.classList.toggle("hidden", tab !== t);
+  });
+  if (tab === "guide") renderGuideSection();
+  if (tab === "ah") renderAhSection();
   if (tab === "backtest") renderV4Holdings();
   if (tab === "dividend") renderD4Holdings();
   if (tab === "allweather") renderAllWeatherSection();
@@ -659,10 +784,13 @@ function toggleMpBench() {
 
 function renderHeaderAndKpis() {
   const mp = DATA.multi_paper;
+  const ah = (DATA.ah_monthly && DATA.ah_monthly.state) ? DATA.ah_monthly.state : {};
+  const ahSigs = ah.signals || [];
+  const ahTop6 = ahSigs.filter(s => Number(s.target_weight || 0) >= 0.01);
   if (!mp || !mp.strategies) return;
   document.getElementById("sub-meta").textContent =
-    `10万元三策略实盘模拟 (M1 / M4 / S15) | 启动: ${mp.start_date || "待启动"} | 最新日期: ${mp.last_run_date || "待运行"} | 看板更新: ${DATA.updated_at_bjt} BJT`;
-  document.getElementById("regime-badge").innerHTML = `<span class="badge badge-base">GitHub 每日14:45自动记账 · 100,000元/策略</span>`;
+    `三套 ETF 模拟盘 (M1 / M4 / S15，各10万) + 高股息20龙头月度版 (V5+鳄鱼两精华) | 启动: ${mp.start_date || "待启动"} | ETF最新: ${mp.last_run_date || "待运行"} | 高股息最新: ${ah.last_signal_date || "待运行"} | 看板更新: ${DATA.updated_at_bjt} BJT`;
+  document.getElementById("regime-badge").innerHTML = `<span class="badge badge-base">GitHub 尾盘自动记账 · 统一 SMTP 邮件推送</span>`;
 
   const kpis = mp.strategies.map(s => {
     const a = mp.accounts[s.id] || { equity: 100000, cum_ret: 0, dd: 0, cash: 100000, regime: "CASH", positions: [] };
@@ -674,10 +802,20 @@ function renderHeaderAndKpis() {
       cls: clsColor(Number(a.cum_ret || 0)),
     };
   });
+  const ahAvgDy = ahTop6.length > 0 ? (ahTop6.reduce((acc, x) => acc + Number(x.dy_pct || 0), 0) / ahTop6.length) : 0;
+  const ahTopTxt = ahTop6.slice(0, 3).map(x => `${x.name} ${(Number(x.target_weight)*100).toFixed(0)}%`).join(" / ") + (ahTop6.length > 3 ? ` 等${ahTop6.length}只` : "");
+  kpis.push({
+    label: "高股息20龙头 (月度版)",
+    val: ahTop6.length ? `Top${ahTop6.length} · 息 ${ahAvgDy.toFixed(2)}%` : "待初始化",
+    sub: ah.last_signal_date
+      ? `距下次月度调仓 ${ah.days_to_next_rebal ?? "-"} 交易日<br/>核心: ${ahTopTxt}`
+      : "等待首个交易日计算",
+    cls: "",
+  });
   document.getElementById("paper-kpis").innerHTML = kpis.map(k => `
     <div class="card" style="margin-bottom:0">
       <div class="kpi-label">${k.label}</div>
-      <div class="kpi-val ${k.cls}" style="font-size:1.25rem">${k.val}</div>
+      <div class="kpi-val ${k.cls}" style="font-size:1.2rem">${k.val}</div>
       <div class="kpi-sub">${k.sub}</div>
     </div>
   `).join("");
@@ -690,7 +828,9 @@ function renderHeaderAndKpis() {
       `标普500 513500 = <b>${Number(eqLast.bench_513500||100000).toFixed(0)}</b> | ` +
       `中证红利 515180 = <b>${Number(eqLast.bench_515180||100000).toFixed(0)}</b> | ` +
       `沪深300 = <b>${Number(eqLast.bench_510300||100000).toFixed(0)}</b> | ` +
-      `纳指IXIC = <b>${Number(eqLast.bench_ixic||100000).toFixed(0)}</b>`;
+      `纳指IXIC = <b>${Number(eqLast.bench_ixic||100000).toFixed(0)}</b>` +
+      ` &nbsp;|&nbsp; <a href="javascript:void(0)" onclick="switchTab('guide')" style="color:#60a5fa;text-decoration:none;font-weight:600;">📖 看四大策略白话详解 →</a>` +
+      ` &nbsp;|&nbsp; <a href="javascript:void(0)" onclick="switchTab('ah')" style="color:#fbbf24;text-decoration:none;font-weight:600;">🌏 看高股息20股明细 →</a>`;
   } else {
     document.getElementById("signal-box").innerHTML = `等待首个交易日 14:45 BJT 实盘数据记录。`;
   }
@@ -698,7 +838,7 @@ function renderHeaderAndKpis() {
 
 function drawSvgChart(svgEl, tipEl, wrapEl, cfg) {
   const { dates, series, regions, yFmt, height = 300 } = cfg;
-  const W = 920, H = height, pad = { l: 64, r: 22, t: 18, b: 32 };
+  const W = 920, H = height, pad = { l: 64, r: 38, t: 18, b: 32 };
   svgEl.setAttribute("viewBox", `0 0 ${W} ${H}`);
 
   if (!dates || dates.length === 0) {
@@ -1791,11 +1931,295 @@ function renderAllWeatherSection() {
   document.getElementById("aw-params-pre").textContent = JSON.stringify({ daily_winner: dw.params, weekly_winner: ww.params }, null, 2);
 }
 
+function renderGuideSection() {
+  const mp = DATA.multi_paper || {};
+  const accts = mp.accounts || {};
+  const ah = (DATA.ah_monthly && DATA.ah_monthly.state) ? DATA.ah_monthly.state : {};
+  const ahVal = (DATA.ah_monthly && DATA.ah_monthly.validation) ? DATA.ah_monthly.validation : {};
+  const ahTop6 = (ah.signals || []).filter(s => Number(s.target_weight || 0) >= 0.01);
+  const aw = DATA.all_weather || {};
+  const dw = aw.models && aw.winners ? aw.models.daily[aw.winners.daily.family] : null;
+  const ww = aw.models && aw.winners ? aw.models.weekly[aw.winners.weekly.family] : null;
+  const cd = DATA.csi_dividend || {};
+  const s15Full = (cd.strategies && cd.strategies.s15) ? cd.strategies.s15.metrics_close.full : null;
+  const s15Oos = (cd.strategies && cd.strategies.s15) ? cd.strategies.s15.metrics_close.oos : null;
+  const ahFull = (ahVal.portfolio && ahVal.portfolio.full_strategy) ? ahVal.portfolio.full_strategy : null;
+  const ahOos = (ahVal.portfolio && ahVal.portfolio.oos_strategy) ? ahVal.portfolio.oos_strategy : null;
+
+  const fmtHold = (sid) => {
+    const a = accts[sid];
+    if (!a || !a.positions || a.positions.length === 0) return "100% 现金";
+    const parts = a.positions.map(p => `${p.name}(${p.code.slice(2)}) ${p.weight_pct.toFixed(0)}%`);
+    const cashPct = a.equity > 0 ? Math.max(0, a.cash / a.equity * 100) : 0;
+    if (cashPct >= 2) parts.push(`现金 ${cashPct.toFixed(0)}%`);
+    return parts.join(" + ");
+  };
+  const ahHoldTxt = ahTop6.length
+    ? ahTop6.map(s => `${s.name} ${(Number(s.target_weight)*100).toFixed(0)}%`).join(" + ")
+    : "待初始化";
+
+  const ovRows = [
+    [
+      "① 日频冠军 M1",
+      "全球多资产动量进攻 + 溢价套利",
+      "多只宽基/美股/黄金/短融 ETF",
+      "每天尾盘检查（平均约4天动1次）",
+      dw ? `${fmtPct(dw.full.cagr)} / ${(dw.full.max_drawdown*100).toFixed(1)}% (OOS ${fmtPct(dw.oos.cagr)})` : "+19.0% / -19.1%",
+      "1万起（低门槛）",
+      fmtHold("m1_daily"),
+    ],
+    [
+      "② 周频冠军 M4",
+      "省心核卫配置 + 平滑降波动",
+      "同上（核心仓位 + 卫星轮动）",
+      "每周检查1次（平均约7天动1次）",
+      ww ? `${fmtPct(ww.full.cagr)} / ${(ww.full.max_drawdown*100).toFixed(1)}% (OOS ${fmtPct(ww.oos.cagr)})` : "+19.3% / -16.0%",
+      "1万起（低门槛）",
+      fmtHold("m4_weekly"),
+    ],
+    [
+      "③ 红利冠军 S15",
+      "中证红利指数估值/拥挤度波段",
+      "中证红利 ETF (515180) + 现金",
+      "日频信号（平均约6天调1次）",
+      s15Full ? `${fmtPct(s15Full.cagr)} / ${(s15Full.max_drawdown*100).toFixed(1)}% (OOS ${fmtPct(s15Oos.cagr)})` : "+14.2% / -21.1%",
+      "1万起（极简单）",
+      fmtHold("s15_dividend"),
+    ],
+    [
+      "④ 高股息20龙头 (月度)",
+      "央国企蓝筹选股 + 超涨减半止盈",
+      "A股 7 行业 20 龙头中选 Top6",
+      "每20交易日(月度) + 盘中排雷/止盈",
+      ahFull ? `${fmtPct(ahFull.cagr)} / ${(ahFull.max_dd*100).toFixed(1)}% (23-26 ${fmtPct(ahOos.cagr)})` : "+18.2% / -16.0%",
+      "建议5万–10万+（个股100股门槛）",
+      ahHoldTxt,
+    ],
+  ];
+
+  document.getElementById("guide-overview-table").innerHTML = `<table style="font-size:0.79rem;">
+    <thead><tr><th>策略</th><th>核心定位</th><th>投资标的</th><th>调仓节奏</th><th>历史年化 / 最大回撤</th><th>建议资金</th><th>当前最新持仓</th></tr></thead>
+    <tbody>${ovRows.map(r => `<tr>
+      <td style="white-space:nowrap;"><b>${r[0]}</b></td>
+      <td style="white-space:normal;min-width:110px;">${r[1]}</td>
+      <td style="white-space:normal;min-width:120px;">${r[2]}</td>
+      <td style="white-space:normal;min-width:115px;">${r[3]}</td>
+      <td style="white-space:normal;min-width:130px;"><b>${r[4]}</b></td>
+      <td style="white-space:normal;min-width:95px;">${r[5]}</td>
+      <td style="white-space:normal;min-width:185px;font-size:0.76rem;color:#cbd5e1;">${r[6]}</td>
+    </tr>`).join("")}</tbody></table>`;
+
+  const cards = [
+    {
+      cls: "g-m1",
+      title: "① 日频冠军 M1（M1-SlopeR2 + 智能溢价替代）",
+      tag: "敏捷进攻 · 平均 4.1 天动 1 次",
+      plain: "每天收盘前 15 分钟快速“扫一眼”市场：<b>哪个资产涨得又稳又顺，就重仓买哪个；如果全场都在跌，就立刻躲进短融 ETF（511360）像货币基金一样稳稳收息。</b>更聪明的一点是：当你看中的纳指 ETF 被炒出高溢价（买贵了）时，它会自动改买溢价更低的标普 500 或其他同类 ETF，不给高溢价当接盘侠。",
+      rules: [
+        "<b>看趋势强弱（Slope × R²）</b>：算近 20 天对数价格斜率乘以拟合度 R²，专门挑“稳步上涨、不乱抖”的标的；同时要求站稳 40 日均线且 RSRS 择时指标不发空头警报（买入阈值 -0.35 / 卖出阈值 -0.80）。",
+        "<b>防换手抖动</b>：新标的必须比当前持仓分数高出至少 15%（switch_margin=0.15），且最短持有 3 天才允许切换。",
+        "<b>智能溢价风控</b>：当纳指 ETF 相对标普 500 的溢价差超过 3%，或绝对溢价超过 14% 时，自动切换到更便宜的替代品。",
+        "<b>波动率控仓</b>：目标年化波动率 14%（用下行波动率衡量，涨得猛不乱砍仓，跌得狠迅速降仓），多余资金放进短融 ETF（511360）防御。",
+      ],
+      pros: "牛市抓主升浪快、熊市反应极迅速、能长期跑赢静态持有纳指并显著降低回撤。",
+      cons: "相对其他三套换手更高、交易次数更多，需要愿意在工作日尾盘配合跟单（但支持 35% 概率延到次日开盘补单，依然稳健）。",
+    },
+    {
+      cls: "g-m4",
+      title: "② 周频冠军 M4（自适应核卫：风控核 + M1 卫）",
+      tag: "最省心主力 · 平均 6.8 天动 1 次",
+      plain: "如果你不想每天盯着调仓，这就是最舒服的一套：<b>把钱分成“35% 长期核心底仓 + 65% 灵活机动仓”。</b>平时只每周五（或满 5 个交易日）看一次盘：顺风时核心仓和机动仓一起享受美股/黄金等大趋势；逆风时迅速收紧风险、切回短融 ETF 躺平。可以理解成“M1 的稳重版大哥”。",
+      rules: [
+        "<b>35% 核心仓 + 65% 卫星仓</b>：核心仓位负责拿住长期复利（避免频繁卖飞），卫星仓沿用 M1 的趋势平滑打分与智能溢价替代机制。",
+        "<b>周频节奏</b>：只在每周五或距离上次评估满 5 个交易日时触发调仓检查，工作日其它时间静默持有。",
+        "<b>更平滑的参数</b>：采用 30 日均线 + 目标年化波动率 18% + 同样的智能溢价替代规则（溢价差 >3% 或绝对溢价 >14% 自动绕道）。",
+        "<b>安全底座</b>：进攻条件不成立时自动回退至短融 ETF（511360），几乎不白白浪费资金时间价值。",
+      ],
+      pros: "历史夏普比率和卡玛比率在 ETF 赛道最高，回撤（-16.0%）和修复天数（70天）远优于 M1，而且一周只看一次非常省心。",
+      cons: "遇到周中突然暴跌时，要等到周五调仓日才动作，极端急跌那几天的瞬间反应比日频 M1 慢半拍。",
+    },
+    {
+      cls: "g-s15",
+      title: "③ 红利冠军 S15（高持仓 ML 与拥挤度双核 + PE 护盾）",
+      tag: "红利指数波段 · 极简单只买 1 只 ETF",
+      plain: "专门治“买红利总怕买在抱团高点站岗”的病。它<b>只操作 1 只标的——中证红利 ETF（515180）和现金</b>。平时大部分时间安心拿着吃股息；只有当全市场资金扎堆狂买红利（交易太拥挤）或者市盈率涨得偏贵时，才阶段性把仓位降下来避险，等大家降温、价格便宜了再接回来。",
+      rules: [
+        "<b>双核打分（各占 50%）</b>：① <b>拥挤度内核</b>（监控成交额/波动率拥挤分位，高位 >82% 减仓避险，低位 <30% 放心加仓）；② <b>正则化线性模型（Ridge）</b>结合过去 900 天量价与估值特征动态调仓。",
+        "<b>PE 估值护盾</b>：当红利指数整体 PE-TTM 超过 10.5 倍时自动启动仓位保护，防止在高估值区域硬扛下跌。",
+        "<b>实盘映射</b>：研究回测基于中证红利全收益指数（H00922，含分红再投资），实盘模拟盘对应流动性最好的场内中证红利 ETF（515180）。",
+      ],
+      pros: "标的极致简单（只有 1 只 ETF），与美股/纳指相关性低，能给整个组合提供很好的分散缓冲；长期大幅跑赢静态死拿中证红利指数。",
+      cons: "本质仍是单市场 A 股红利策略，没有短融/美股替代选项；遇到 A 股系统性下跌时仍会有回撤（历史最大约 -21%）。",
+    },
+    {
+      cls: "g-ah",
+      title: "④ 高股息 20 龙头月度版（V5 + 鳄鱼两精华 · 20 交易日）",
+      tag: "蓝筹收息选股 · 月度低频 + 超涨止盈",
+      plain: "从 A 股 7 个最稳的赚钱行业（水电、银行、煤炭、油气、电信、高速铁路、白电牛奶）里挑出 <b>20 只大龙头</b>，像严格体检一样先踢掉业绩下滑或砍分红的雷股，然后<b>每月（20 交易日）选出最值得买的 6 只</b>，且同一行业最多买 2 只。最妙的是融合了“鳄鱼派”两条真金白银验证有效的纪律：<b>① 不仅比谁股息率高，还看它自己过去 3 年里现在是不是真的便宜；② 哪只股短期疯涨 ≥30% 把股息率涨没了，不等月底立刻先卖一半止盈，换到更便宜的持仓里去。</b>",
+      rules: [
+        "<b>排雷硬门（财报按公告日生效，零未来函数）</b>：股息率 ≥2.0% 且分红同比 >-40%；非银行要求 ROE >5%、经营现金流/净利 >0.5、净利同比 >-30%；银行要求 ROE >6%、净利同比 >-18%。持仓一旦爆雷不等调仓日立即清仓。",
+        "<b>三支柱等权打分（1/3 + 1/3 + 1/3，零权重拟合）</b>：① <b>价值安全垫</b>（股息-10Y国债利差 + ROE/PB + <b>【鳄鱼精华①】自身 3 年股息率历史分位</b>）；② <b>质量与成长</b>（ROE + 1年分红增速）；③ <b>机构平滑趋势</b>（120日 Slope×R² + 120/250日均线健康度，防接飞刀）。",
+        "<b>月度轮换 + 行业上限 + 波动配权</b>：每 20 个交易日调仓，买 Top6、原持仓仍在 Top9 缓冲带内则保留，单行业最多 2 只，按 1/60日波动率 配权（单股上限 30%）。",
+        "<b>【鳄鱼精华②】超涨失光环止盈</b>：近 90 日涨幅 ≥30% 且股息率跌入自身 3 年最低 20% 分位时——绝不新开仓；若已持有则<b>立即减半仓</b>（留一半底仓吃股息），腾出的资金切给组合里未过热、更便宜的持仓。",
+      ],
+      pros: "2019–2026 连续 8 年全部正收益（5组起始日平均年化约 +18.2%、夏普 1.26、23–26 样本外 +21.6%），双倍成本 30bps 下仍达 +16.45%；一月才调一次非常省心。",
+      cons: "① 满仓权益属性，极端熊市仍可能跌 -15%~-17%；② 20 龙头池天然带有一点幸存者红利，实盘预期看“稳步跑赢中证红利 +4%~+6%/年”更理性；③ 个股需满足 100 股/手，小资金不如前 3 套 ETF 好跟，且持股未满 1 年需扣红利税。",
+    },
+  ];
+
+  document.getElementById("guide-cards").innerHTML = cards.map(c => `
+    <div class="guide-card ${c.cls}">
+      <div class="guide-title">
+        <span>${c.title}</span>
+        <span class="guide-tag">${c.tag}</span>
+      </div>
+      <div class="guide-sec">
+        <div class="guide-sec-lbl">🗣️ 用人话讲（30 秒听懂）</div>
+        <div class="guide-plain">${c.plain}</div>
+      </div>
+      <div class="guide-sec">
+        <div class="guide-sec-lbl">⚙️ 具体操作规则与参数（透明可核查）</div>
+        <ul class="guide-list">${c.rules.map(x => `<li>${x}</li>`).join("")}</ul>
+      </div>
+      <div class="guide-proscons">
+        <div class="guide-pc-box pro"><b style="color:#86efac;">✅ 核心优势</b><div style="margin-top:3px;color:#cbd5e1;">${c.pros}</div></div>
+        <div class="guide-pc-box con"><b style="color:#fcd34d;">⚠️ 诚实局限 / 注意事项</b><div style="margin-top:3px;color:#cbd5e1;">${c.cons}</div></div>
+      </div>
+    </div>
+  `).join("");
+}
+
+function renderAhSection() {
+  const ah = (DATA.ah_monthly && DATA.ah_monthly.state) ? DATA.ah_monthly.state : {};
+  const val = (DATA.ah_monthly && DATA.ah_monthly.validation) ? DATA.ah_monthly.validation : {};
+  const sigs = ah.signals || [];
+  const top6 = sigs.filter(s => Number(s.target_weight || 0) >= 0.01);
+  const macro = ah.macro || {};
+  const cn10y = Number(macro.cn10y || 0);
+  const avgDy = top6.length ? (top6.reduce((a, x) => a + Number(x.dy_pct || 0), 0) / top6.length) : 0;
+  const nSec = new Set(top6.map(x => x.sector)).size;
+
+  document.getElementById("ah-kpis").innerHTML = [
+    [`10年期中国国债 (${macro.bond_date || "-"})`, `${cn10y.toFixed(2)}%`, "无风险利率锚（计算股债利差）"],
+    ["当前 Top6 平均股息率", `${avgDy.toFixed(2)}%`, `相对国债利差 +${(avgDy - cn10y).toFixed(2)}%`],
+    ["行业分散度 (硬顶≤2只/行业)", `覆盖 ${nSec} / 7 行业`, "防单一板块黑天鹅集中暴露"],
+    [`月度调仓倒计时 (20交易日)`, `距下次 ${ah.days_to_next_rebal ?? "-"} 天`, `上次调仓: ${ah.last_rebal_date || "-"}`],
+  ].map(([l, v, s]) => `<div class="card" style="margin-bottom:0"><div class="kpi-label">${l}</div><div class="kpi-val" style="font-size:1.25rem">${v}</div><div class="kpi-sub">${s}</div></div>`).join("");
+
+  document.getElementById("ah-summary-box").innerHTML =
+    `<b>模型名称：</b>${ah.model_name || "V5 + 鳄鱼两精华 · 月度版 (20交易日)"} &nbsp;|&nbsp; ` +
+    `<b>信号日期：</b>${ah.last_signal_date || "-"} &nbsp;|&nbsp; <b>更新时间：</b>${ah.updated_at_bjt || "-"} BJT<br/>` +
+    `<span style="color:var(--muted)">核心组合: 1/3价值安全垫(含自身3年股息率分位) + 1/3分红质量 + 1/3平滑趋势 | 超涨失光环(90日涨≥30%且3年分位≤20%)自动减半轮换 | 财报严格按公告日生效。</span>`;
+
+  if (!sigs.length) {
+    document.getElementById("ah-signals-table").innerHTML = `<div class="empty-msg">尚未生成高股息20龙头实时信号（请运行 scripts/run_ah_signals.py）。</div>`;
+  } else {
+    document.getElementById("ah-signals-table").innerHTML = `<table style="font-size:0.78rem;">
+      <thead><tr>
+        <th style="padding:6px 6px;">#</th>
+        <th style="padding:6px 6px;">标的 / 行业</th>
+        <th class="num" style="padding:6px 6px;">现价</th>
+        <th style="padding:6px 6px;">状态</th>
+        <th class="num" style="padding:6px 6px;">权重</th>
+        <th class="num" style="padding:6px 6px;">10万/1万</th>
+        <th class="num" style="padding:6px 6px;">股息(分位)</th>
+        <th class="num" style="padding:6px 6px;">90日</th>
+        <th style="padding:6px 6px;text-align:center;">价/质/趋</th>
+        <th style="padding:6px 6px;">拆解与排雷</th>
+      </tr></thead>
+      <tbody>${sigs.map(s => {
+        const w = Number(s.target_weight || 0);
+        const bg = w >= 0.01 ? "background:rgba(239,68,68,0.08);" : (!s.fund_ok ? "background:rgba(153,27,27,0.12);" : "");
+        return `<tr style="${bg}">
+          <td style="padding:6px 6px;"><b>${s.rank}</b></td>
+          <td style="padding:6px 6px;white-space:normal;min-width:96px;"><b>${s.name}</b><br/><span style="color:var(--muted);font-size:0.71rem">${s.symbol}·${s.sector}</span></td>
+          <td class="num" style="padding:6px 6px;">${Number(s.price).toFixed(2)}<br/><span class="${clsColor(s.chg_pct)}" style="font-size:0.71rem">${s.chg_pct >= 0 ? "+" : ""}${Number(s.chg_pct).toFixed(2)}%</span></td>
+          <td style="padding:6px 6px;"><span class="pill-sm" style="background:${s.color || '#64748b'};">${s.tier_cn}</span></td>
+          <td class="num" style="padding:6px 6px;"><b>${(w*100).toFixed(1)}%</b></td>
+          <td class="num" style="padding:6px 6px;font-size:0.72rem;">${w >= 0.01 ? `${(w*100000).toFixed(0)}<br/><span style="color:var(--muted)">${(w*10000).toFixed(0)}</span>` : "-"}</td>
+          <td class="num" style="padding:6px 6px;">${Number(s.dy_pct).toFixed(2)}%<br/><span style="color:var(--muted);font-size:0.71rem">分位${s.dy_pct_rank_3y_pct ?? 50}%</span></td>
+          <td class="num ${clsColor(s.ret90_pct)}" style="padding:6px 6px;">${s.ret90_pct >= 0 ? "+" : ""}${Number(s.ret90_pct ?? 0).toFixed(1)}%</td>
+          <td style="padding:6px 6px;text-align:center;font-size:0.73rem;">${s.p_value_pct}/${s.p_qual_pct}/${s.p_trend_pct}</td>
+          <td style="padding:6px 6px;white-space:normal;min-width:210px;font-size:0.72rem;color:#cbd5e1;line-height:1.4;">${s.reason}</td>
+        </tr>`;
+      }).join("")}</tbody></table>`;
+  }
+
+  if (val && val.portfolio) {
+    const p = val.portfolio;
+    const csi = val.csi_dividend_bench || {};
+    const segs = [["full", "全样本 2019–2026"], ["early", "前半段 2019–2022"], ["oos", "样本外 2023–2026"]];
+    document.getElementById("ah-perf-table").innerHTML = `<table>
+      <thead><tr><th>区间</th><th class="num">融合月度年化</th><th class="num">20股等权</th><th class="num">中证红利(H00922)</th><th class="num">策略夏普</th><th class="num">20股夏普</th><th class="num">红利夏普</th><th class="num">策略回撤</th><th class="num">20股回撤</th><th class="num">红利回撤</th></tr></thead>
+      <tbody>${segs.map(([k, lbl]) => {
+        const ms = p[k + "_strategy"], mb = p[k + "_buy_hold"], mc = csi[k] || {};
+        return `<tr>
+          <td><b>${lbl}</b></td>
+          <td class="num ${clsColor(ms.cagr)}"><b>${fmtPct(ms.cagr)}</b></td>
+          <td class="num">${fmtPct(mb.cagr)}</td>
+          <td class="num">${mc.cagr !== undefined ? fmtPct(mc.cagr) : "-"}</td>
+          <td class="num"><b>${Number(ms.sharpe).toFixed(2)}</b></td>
+          <td class="num">${Number(mb.sharpe).toFixed(2)}</td>
+          <td class="num">${mc.sharpe !== undefined ? Number(mc.sharpe).toFixed(2) : "-"}</td>
+          <td class="num neg"><b>${(ms.max_dd*100).toFixed(2)}%</b></td>
+          <td class="num neg">${(mb.max_dd*100).toFixed(2)}%</td>
+          <td class="num neg">${mc.max_dd !== undefined ? (mc.max_dd*100).toFixed(2) + "%" : "-"}</td>
+        </tr>`;
+      }).join("")}</tbody></table>`;
+
+    const yrs = p.years || {};
+    const csiYrs = csi.years || {};
+    const yKeys = Object.keys(yrs).sort();
+    if (yKeys.length) {
+      document.getElementById("ah-years-wrap").innerHTML = `<div style="font-size:0.84rem;font-weight:600;margin-bottom:6px;">分年度收益率对比（2019–2026，5 偏移均值）</div>
+      <div class="table-wrap"><table><thead><tr><th>标的</th>${yKeys.map(y => `<th class="num">${y}</th>`).join("")}</tr></thead>
+      <tbody>
+        <tr><td><b>V5+鳄鱼两精华(20d)</b></td>${yKeys.map(y => `<td class="num ${clsColor(yrs[y])}"><b>${fmtPct(yrs[y], 1)}</b></td>`).join("")}</tr>
+        <tr><td>中证红利(H00922)</td>${yKeys.map(y => `<td class="num ${clsColor(csiYrs[y])}">${csiYrs[y] !== undefined ? fmtPct(csiYrs[y], 1) : "-"}</td>`).join("")}</tr>
+      </tbody></table></div>`;
+    }
+
+    const offs = val.rebal_offsets || [];
+    document.getElementById("ah-offset-box").innerHTML =
+      `<b>防日历运气测试（月度调仓起始日偏移 0/4/8/12/16 交易日）：</b>` +
+      offs.map(x => `+${x.offset}日: <b>${fmtPct(x.cagr)}</b> (夏普 ${Number(x.sharpe).toFixed(2)})`).join(" · ");
+
+    document.getElementById("ah-stress-table").innerHTML = `<table>
+      <thead><tr><th>压力场景</th><th class="num">年化</th><th class="num">夏普</th><th class="num">回撤</th><th class="num">换手</th><th class="num">23–26 OOS</th></tr></thead>
+      <tbody>${(val.stress_tests || []).map(r => `<tr>
+        <td>${r.scenario}</td>
+        <td class="num ${clsColor(r.cagr)}">${fmtPct(r.cagr)}</td>
+        <td class="num">${Number(r.sharpe).toFixed(2)}</td>
+        <td class="num neg">${(r.max_dd*100).toFixed(2)}%</td>
+        <td class="num">${Number(r.turnover_yr).toFixed(1)}x</td>
+        <td class="num ${clsColor(r.oos_cagr)}">${fmtPct(r.oos_cagr)}</td>
+      </tr>`).join("")}</tbody></table>`;
+
+    document.getElementById("ah-jk-table").innerHTML = `<table>
+      <thead><tr><th>剔除行业</th><th class="num">策略年化</th><th class="num">剩余等权</th><th class="num">策略夏普</th><th class="num">剩余夏普</th></tr></thead>
+      <tbody>${(val.sector_jackknife || []).map(x => `<tr>
+        <td>剔除 ${x.dropped_sector}</td>
+        <td class="num ${clsColor(x.strat_cagr)}"><b>${fmtPct(x.strat_cagr)}</b></td>
+        <td class="num">${fmtPct(x.bh_cagr)}</td>
+        <td class="num">${Number(x.strat_sharpe).toFixed(2)}</td>
+        <td class="num">${Number(x.bh_sharpe).toFixed(2)}</td>
+      </tr>`).join("")}</tbody></table>`;
+  }
+}
+
 renderHeaderAndKpis();
 renderPaperSection();
+renderGuideSection();
+renderAhSection();
 renderBacktestSection();
 renderDividendSection();
 renderAllWeatherSection();
+(function() {
+  const h = (location.hash || "").replace("#", "");
+  if (["paper", "guide", "ah", "backtest", "dividend", "allweather"].includes(h)) {
+    switchTab(h);
+  }
+})();
 </script>
 </body>
 </html>
