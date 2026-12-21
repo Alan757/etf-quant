@@ -1,9 +1,10 @@
-"""100,000 RMB 3-strategy live tail-session paper trading engine + pure SMTP email alerts.
+"""100,000 RMB 4-strategy live tail-session paper trading engine + pure SMTP email alerts.
 
-Tracks the 3 core champion strategies (100,000 RMB each) against 5 live benchmarks:
+Tracks the 4 core champion strategies (100,000 RMB each) against 5 live benchmarks:
   1. m1_daily     - 日频冠军 (M1-SlopeR2+智能溢价替代)
   2. m4_weekly    - 周频冠军 (M4-自适应核卫, 仅周五或满5交易日调仓)
   3. s15_dividend - 中证红利冠军 (S15, 映射场内 515180 中证红利ETF)
+  4. ah_div20     - 高股息20龙头 (V5+鳄鱼两精华, 20交易日月度调仓, 含印花税与除息分红入账)
 
 Benchmarks normalized to 100,000 RMB on Day 1:
   bench_513100 (纳指ETF 513100), bench_ixic (纳斯达克综指 IXIC),
@@ -27,6 +28,7 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from etf_quant.ah_data_fetcher import AH_CACHE_DIR, ASSET_MAP
 from etf_quant.all_weather import BEST_ALL_WEATHER_PATH, generate_all_weather_strategy
 from etf_quant.config import (
     COMMISSION_RATE,
@@ -66,11 +68,13 @@ MULTI_DECISIONS_PATH = PAPER_DIR / "multi_decisions.csv"
 MULTI_TRADES_PATH = PAPER_DIR / "multi_trades.csv"
 
 BEST_CSI_DIV_PATH = CONFIG_DIR / "best_csi_dividend.json"
+STOCK_STAMP_DUTY_RATE = 0.0005  # A-share sell-side stamp duty (0.05%); ETFs are exempt
 
 STRATEGY_SPECS: list[tuple[str, str]] = [
     ("m1_daily", "日频冠军 M1"),
     ("m4_weekly", "周频冠军 M4"),
     ("s15_dividend", "红利冠军 S15"),
+    ("ah_div20", "高股息20龙头"),
 ]
 
 BENCH_SPECS: list[tuple[str, str, str]] = [
@@ -94,7 +98,45 @@ def _etf_name(code: str) -> str:
         return "中证红利ETF"
     if code in ETF_MAP:
         return ETF_MAP[code].name
+    if code in ASSET_MAP:
+        return ASSET_MAP[code].name
     return code
+
+
+def _credit_stock_dividends(
+    acct: dict[str, Any],
+    trade_date: str,
+    prev_run_date: str,
+) -> list[str]:
+    """Automatically credit cash dividends for held A-share stocks on ex-dividend dates."""
+    credited_keys: list[str] = acct.setdefault("credited_dividends", [])
+    notes: list[str] = []
+    for code, pos in list(acct.get("positions", {}).items()):
+        shares = int(pos.get("shares", 0))
+        if shares <= 0 or len(code) < 8:
+            continue
+        div_path = AH_CACHE_DIR / f"div_{code[2:]}.csv"
+        if not div_path.exists():
+            continue
+        try:
+            ddf = pd.read_csv(div_path)
+            if ddf.empty or "ex_date" not in ddf.columns or "dps_rmb" not in ddf.columns:
+                continue
+            for _, row in ddf.iterrows():
+                ex_dt = str(row["ex_date"])[:10]
+                dps = float(row["dps_rmb"] or 0.0)
+                if dps <= 0 or len(ex_dt) != 10:
+                    continue
+                in_win = (prev_run_date < ex_dt <= trade_date) if prev_run_date else (ex_dt == trade_date)
+                dkey = f"{code}:{ex_dt}"
+                if in_win and dkey not in credited_keys:
+                    amt = round(shares * dps, 2)
+                    acct["cash"] = round(float(acct["cash"]) + amt, 2)
+                    credited_keys.append(dkey)
+                    notes.append(f"{_etf_name(code)}分红+{amt:.2f}元({ex_dt})")
+        except Exception as exc:
+            print(f"Warning: dividend credit check failed for {code}: {exc}")
+    return notes
 
 
 def _calc_commission(amount: float) -> float:
@@ -258,6 +300,8 @@ def _rebalance_account(
     trade_date: str,
     time_bjt: str,
     reason: str,
+    is_stock: bool = False,
+    allow_trade: bool = True,
 ) -> tuple[list[dict[str, Any]], float, float, dict[str, Any], list[str]]:
     """Execute realistic order-book rebalance (SELL at bid1 first, then BUY at ask1, 100-share lots)."""
     positions: dict[str, dict[str, Any]] = acct["positions"]
@@ -277,6 +321,11 @@ def _rebalance_account(
         "holding_short": _format_actual_holdings(positions, cash, equity_pre),
         "holding_detail": _format_actual_holdings_detail(positions, cash, equity_pre),
     }
+
+    if not allow_trade:
+        acct["cash"] = round(cash, 2)
+        acct["positions"] = positions
+        return [], equity_pre, round(mv_pre, 2), before_snap, []
 
     # Determine desired shares per code (exact 100-share lots)
     all_codes = sorted(set(positions.keys()) | {c for c, w in target_weights.items() if w >= 0.005})
@@ -320,10 +369,12 @@ def _rebalance_account(
             continue
         amount = round(sell_sh * exec_px, 2)
         comm = _calc_commission(amount)
+        stamp = round(amount * STOCK_STAMP_DUTY_RATE, 2) if is_stock else 0.0
+        total_fee = round(comm + stamp, 2)
         avg_cost = float(positions[code]["avg_cost"])
-        realized_pnl = round((exec_px - avg_cost) * sell_sh - comm, 2)
+        realized_pnl = round((exec_px - avg_cost) * sell_sh - total_fee, 2)
 
-        cash = round(cash + amount - comm, 2)
+        cash = round(cash + amount - total_fee, 2)
         rem_sh = cur_sh - sell_sh
         if rem_sh <= 0:
             positions.pop(code, None)
@@ -343,7 +394,7 @@ def _rebalance_account(
                 "shares": sell_sh,
                 "exec_price": round(exec_px, 4),
                 "amount": amount,
-                "commission": comm,
+                "commission": total_fee,
                 "realized_pnl": realized_pnl,
                 "reason": reason,
             }
@@ -522,17 +573,70 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
     prem_513500 = round(float(quotes.get("sh513500", {}).get("premium_pct", 0.0)), 2)
     prem_spread = round(prem_513100 - prem_513500, 2)
 
+    # Fault-isolated 4th strategy: A-share High-Dividend 20-Leader Monthly (V5+Gator2-20d)
+    prev_run_date = str(state.get("last_run_date", ""))
+    ah_acct = state["accounts"].setdefault("ah_div20", _init_account(INITIAL_PAPER_CAPITAL))
+    ah_result: dict[str, Any] | None = None
+    all_exec_quotes: dict[str, dict[str, Any]] = dict(quotes)
+    ah_allow_trade = False
+    w_ah: dict[str, float] = dict(ah_acct.get("last_target_weights") or {})
+    ah_reg = str(ah_acct.get("last_regime", "HOLD"))
+    ah_reason = str(ah_acct.get("last_reason", ""))
+    try:
+        from etf_quant.ah_signal_model import run_ah_signal_cycle  # lazy import to avoid circularity
+
+        ah_result = run_ah_signal_cycle(force=force, send_email=False)
+        ah_live = ah_result.get("live") or {}
+        ah_events = ah_result.get("events") or {}
+        ah_sigs = list(ah_live.get("signals") or [])
+        for s in ah_sigs:
+            px = float(s.get("price", 0.0))
+            if px > 0:
+                all_exec_quotes[s["code"]] = {
+                    "price": px,
+                    "bid1": px,
+                    "ask1": px,
+                    "up_limit": 0.0,
+                    "down_limit": 0.0,
+                }
+        div_notes = _credit_stock_dividends(ah_acct, trade_date, prev_run_date)
+        ah_top6 = [s for s in ah_sigs if float(s.get("target_weight", 0.0)) >= 0.01]
+        w_ah = {s["code"]: round(float(s["target_weight"]), 4) for s in ah_top6}
+        ev_list = list(ah_events.get("triggered") or [])
+        is_rebal_day = str(ah_live.get("signal_date", "")) == str(ah_live.get("last_rebal_date", ""))
+        ah_allow_trade = (not ah_acct.get("positions")) or bool(ev_list) or is_rebal_day
+        if any("排雷" in x.get("event_type", "") for x in ev_list):
+            ah_reg = "TRAP"
+        elif any("超涨" in x.get("event_type", "") for x in ev_list):
+            ah_reg = "TRIM"
+        elif ev_list or is_rebal_day or not ah_acct.get("positions"):
+            ah_reg = "REBAL"
+        else:
+            ah_reg = "HOLD"
+        avg_dy = float(np.mean([s["dy_pct"] for s in ah_top6])) if ah_top6 else 0.0
+        cn10y = float((ah_live.get("macro") or {}).get("cn10y", 0.0))
+        nxt_d = ah_live.get("days_to_next_rebal", "-")
+        ah_reason = f"V5+鳄鱼两精华[20d] Top{len(ah_top6)}均息={avg_dy:.2f}% | 中债10Y={cn10y:.2f}% | 距下次月度调仓{nxt_d}天"
+        if div_notes:
+            ah_reason += " | " + "、".join(div_notes)
+    except Exception as ah_exc:
+        print(f"Warning: AH monthly model failed (isolated): {ah_exc}")
+        ah_result = {"status": "ERROR", "error": str(ah_exc), "events": {"triggered": []}}
+        ah_allow_trade = False
+        ah_reason = f"高股息数据异常已隔离(维持原仓位估值): {str(ah_exc)[:80]}"
+
     targets: dict[str, tuple[dict[str, float], str, str]] = {
         "m1_daily": (w_m1, str(res_m1.regime.iloc[-1]), str(res_m1.reasons.iloc[-1])),
         "m4_weekly": (w_m4, str(res_m4.regime.iloc[-1]), str(res_m4.reasons.iloc[-1])),
         "s15_dividend": (w_s15, s15_reg, s15_note),
+        "ah_div20": (w_ah, ah_reg, ah_reason),
     }
 
     if not state.get("start_date"):
         state["start_date"] = trade_date
     bench_state: dict[str, dict[str, float]] = state.setdefault("bench_state", {})
 
-    # Execute rebalances across the 3 core accounts
+    # Execute rebalances across all 4 core accounts (3 ETF + 1 AH stock monthly)
     all_trades: list[dict[str, Any]] = []
     decision_rows: list[dict[str, Any]] = []
     eq_row: dict[str, Any] = {"date": trade_date}
@@ -546,12 +650,14 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         trades, eq_now, mv_now, before_snap, skipped_limits = _rebalance_account(
             acct,
             t_w,
-            quotes,
+            all_exec_quotes,
             sid=sid,
             sname=sname,
             trade_date=trade_date,
             time_bjt=time_str,
             reason=reason,
+            is_stock=(sid == "ah_div20"),
+            allow_trade=(ah_allow_trade if sid == "ah_div20" else True),
         )
         all_trades.extend(trades)
 
@@ -699,6 +805,7 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         "prem_513100": prem_513100,
         "prem_513500": prem_513500,
         "prem_spread": prem_spread,
+        "ah_result": ah_result,
         "state": state,
     }
 
@@ -790,7 +897,7 @@ def build_notification_email(
         t_lines.append(f"在线看板(含四策略白话详解): {dash_url}")
     t_lines.append("")
     if moved_sids:
-        t_lines.append("=== 一、ETF 三策略今日调仓前后对比 ===")
+        t_lines.append("=== 一、四大策略今日调仓前后对比 ===")
         for sid in moved_sids:
             si = smap[sid]
             t_lines.append(f"\n[{si['name']}]")
@@ -799,16 +906,16 @@ def build_notification_email(
                 pnl_txt = f" | 已实现 {tr['realized_pnl']:+.2f}元" if tr["action"] == "SELL" else ""
                 t_lines.append(
                     f"  指令: {tr['action']} {tr['name']}({tr['code'][2:]}) {tr['shares']}股 @ {tr['exec_price']:.4f} "
-                    f"(金额 {tr['amount']:.2f}元, 1万参考 {tr['amount']/10:.0f}元, 佣金 {tr['commission']:.2f}元{pnl_txt})"
+                    f"(金额 {tr['amount']:.2f}元, 1万参考 {tr['amount']/10:.0f}元, 费用 {tr['commission']:.2f}元{pnl_txt})"
                 )
             for sk in si.get("skipped_limits", []):
                 t_lines.append(f"  ⚠️ 涨跌停未成交: {sk}")
             t_lines.append(f"  调仓后: {si.get('actual_detail', si.get('actual_holding', '-'))}")
             t_lines.append(f"  原因: {si.get('reason', '-')}")
     else:
-        t_lines.append("今日三套 ETF 策略均无买卖操作，保持原仓位。")
+        t_lines.append("今日四大核心策略均无买卖操作，保持原仓位。")
 
-    t_lines.append("\n=== 二、三大 ETF 策略 vs 纳指/沪深300 实时收益率 (初始100,000元) ===")
+    t_lines.append("\n=== 二、四大核心策略 vs 纳指/沪深300 实时收益率 (同起点100,000元) ===")
     for sid, _ in STRATEGY_SPECS:
         si = smap.get(sid)
         if not si:
@@ -948,7 +1055,7 @@ def build_notification_email(
     else:
         cards_html = (
             '<div style="border:1px solid #e2e8f0;border-radius:8px;padding:12px 14px;margin-bottom:12px;background:#f8fafc;color:#334155;font-size:13px;">'
-            "今日三套核心策略（<b>M1 日频 / M4 周频 / S15 红利</b>）均无买卖操作，保持原有持仓。"
+            "今日四大核心策略（<b>M1 日频 / M4 周频 / S15 红利 / 高股息20龙头</b>）均无买卖操作，保持原有持仓。"
             "</div>"
         )
 
@@ -1100,10 +1207,10 @@ def build_notification_email(
       {banner_txt}
     </div>
 
-    <div style="font-size:14px;font-weight:700;color:#0f172a;margin-bottom:8px;">一、ETF 三策略调仓前后仓位与操作指令（按 10 万元模拟盘，附 1 万元参考）</div>
+    <div style="font-size:14px;font-weight:700;color:#0f172a;margin-bottom:8px;">一、四大策略调仓前后仓位与操作指令（各 10 万元模拟盘，附 1 万元参考）</div>
     {cards_html}
 
-    <div style="font-size:14px;font-weight:700;color:#0f172a;margin:14px 0 8px 0;">二、三大 ETF 策略 vs 静态持有纳指 / 沪深300 实时收益率对比（同起点 100,000 元）</div>
+    <div style="font-size:14px;font-weight:700;color:#0f172a;margin:14px 0 8px 0;">二、四大核心策略 vs 静态持有纳指 / 沪深300 实时收益率对比（同起点 100,000 元）</div>
     <div style="overflow-x:auto;">
       <table style="width:100%;border-collapse:collapse;font-size:12px;">
         <thead>
@@ -1186,10 +1293,13 @@ def send_trade_notification(
     *,
     ah_result: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Trigger unified 4-strategy SMTP email on ETF trades, AH monthly events, always mode, or Friday heartbeat."""
+    """Trigger unified 4-strategy SMTP email on ETF/stock trades, AH monthly events, always mode, or Friday heartbeat."""
     status = result.get("status")
     if status != "EXECUTED":
         return {"sent": False, "reason": f"status={status}"}
+
+    if ah_result is None:
+        ah_result = result.get("ah_result")
 
     notify_mode = os.environ.get("NOTIFY_MODE", "trades_only").strip().lower()
     weekly_hb = os.environ.get("WEEKLY_HEARTBEAT", "true").strip().lower() in ("1", "true", "yes")

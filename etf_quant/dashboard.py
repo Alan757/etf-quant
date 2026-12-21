@@ -136,6 +136,9 @@ def generate_dashboard() -> str:
     )
 
     price_map = {r["code"]: float(r["price"]) for r in latest_snaps}
+    for s in (ah_state.get("signals") or []):
+        if float(s.get("price", 0.0)) > 0:
+            price_map[s["code"]] = float(s["price"])
     holdings_rows = []
     for code, pos in state.get("positions", {}).items():
         shares = int(pos["shares"])
@@ -404,7 +407,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
 
     <div class="card">
       <div class="card-head">
-        <div class="card-title">三大核心策略实盘收益曲线（初始各 100,000 元 vs 纳指ETF / 标普 / 沪深300 / 红利 / IXIC）</div>
+        <div class="card-title">四大核心策略实盘收益曲线（同起点各 100,000 元 vs 纳指ETF / 标普 / 沪深300 / 红利 / IXIC）</div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <div class="legend" id="multi-legend"></div>
           <button class="small-btn active" id="mp-btn-bench" onclick="toggleMpBench()">显示/隐藏基准</button>
@@ -422,10 +425,11 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
         <div>
           <label style="font-size:0.8rem;color:var(--muted);margin-right:6px;">筛选策略:</label>
           <select id="mp-hold-filter" onchange="renderMpHoldings()" style="background:var(--card-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:0.82rem;">
-            <option value="all">全部 3 个策略</option>
+            <option value="all">全部 4 个策略</option>
             <option value="m1_daily">日频冠军 M1</option>
             <option value="m4_weekly">周频冠军 M4</option>
             <option value="s15_dividend">红利冠军 S15</option>
+            <option value="ah_div20">高股息20龙头</option>
           </select>
         </div>
       </div>
@@ -437,10 +441,11 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
         <div class="card-title">每次操作记录（买卖明细、成交价、佣金与已实现盈亏）</div>
         <div>
           <select id="mp-trade-filter" onchange="renderMpTrades()" style="background:var(--card-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:0.82rem;">
-            <option value="all">全部策略</option>
+            <option value="all">全部 4 个策略</option>
             <option value="m1_daily">日频冠军 M1</option>
             <option value="m4_weekly">周频冠军 M4</option>
             <option value="s15_dividend">红利冠军 S15</option>
+            <option value="ah_div20">高股息20龙头</option>
           </select>
         </div>
       </div>
@@ -452,10 +457,11 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
         <div class="card-title">每日策略判定档案（目标仓位、实际仓位、溢价差与信号理由）</div>
         <div>
           <select id="mp-dec-filter" onchange="renderMpDecisions()" style="background:var(--card-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:0.82rem;">
-            <option value="all">全部策略</option>
+            <option value="all">全部 4 个策略</option>
             <option value="m1_daily">日频冠军 M1</option>
             <option value="m4_weekly">周频冠军 M4</option>
             <option value="s15_dividend">红利冠军 S15</option>
+            <option value="ah_div20">高股息20龙头</option>
           </select>
         </div>
       </div>
@@ -477,7 +483,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
   <div id="tab-guide" class="hidden">
     <div class="signal-box" style="border-left-color:#f59e0b;">
       <b>先用一句话看懂这四套策略的分工：</b>
-      前 3 套是 <b>ETF 场内组合</b>（100,000 元独立模拟盘，适合 1 万起等比跟单），第 4 套是 <b>A股 20 只高股息龙头个股组合</b>（月度调仓，信号独立推入同一封邮件）。
+      四套策略全部配有<b>独立 100,000 元模拟盘（统一自 2026-12-18 同台起步）</b>，其中前 3 套是 <b>ETF 场内组合</b>（适合 1 万起等比跟单），第 4 套是 <b>A股 20 只高股息龙头个股组合</b>（月度调仓，已计入卖出万 5 印花税与除息日分红自动入账）。
       <b>M1 管敏捷进攻与溢价避坑</b>，<b>M4 管省心核卫低回撤</b>，<b>S15 管中证红利指数波段防抱团</b>，<b>V5+鳄鱼两精华(20d) 管优质蓝筹吃股息+超涨止盈</b>。
     </div>
 
@@ -789,28 +795,27 @@ function renderHeaderAndKpis() {
   const ahTop6 = ahSigs.filter(s => Number(s.target_weight || 0) >= 0.01);
   if (!mp || !mp.strategies) return;
   document.getElementById("sub-meta").textContent =
-    `三套 ETF 模拟盘 (M1 / M4 / S15，各10万) + 高股息20龙头月度版 (V5+鳄鱼两精华) | 启动: ${mp.start_date || "待启动"} | ETF最新: ${mp.last_run_date || "待运行"} | 高股息最新: ${ah.last_signal_date || "待运行"} | 看板更新: ${DATA.updated_at_bjt} BJT`;
-  document.getElementById("regime-badge").innerHTML = `<span class="badge badge-base">GitHub 尾盘自动记账 · 统一 SMTP 邮件推送</span>`;
+    `四大策略独立 10 万元实盘模拟 (M1 / M4 / S15 / 高股息20龙头，统一自 ${mp.start_date || "待启动"} 同台起步) | 最新日期: ${mp.last_run_date || "待运行"} | 看板更新: ${DATA.updated_at_bjt} BJT`;
+  document.getElementById("regime-badge").innerHTML = `<span class="badge badge-base">4×100,000元 尾盘自动记账 · 统一 SMTP 邮件推送</span>`;
 
+  const ahAvgDy = ahTop6.length > 0 ? (ahTop6.reduce((acc, x) => acc + Number(x.dy_pct || 0), 0) / ahTop6.length) : 0;
   const kpis = mp.strategies.map(s => {
     const a = mp.accounts[s.id] || { equity: 100000, cum_ret: 0, dd: 0, cash: 100000, regime: "CASH", positions: [] };
-    const topH = (a.positions || []).map(p => `${p.name}(${p.code.slice(2)}) ${p.weight_pct.toFixed(0)}%`).join(" + ") || "100% 现金";
+    let topH = "";
+    if (s.id === "ah_div20") {
+      const cnt = (a.positions || []).length;
+      const top3 = (a.positions || []).slice().sort((x, y) => y.weight_pct - x.weight_pct).slice(0, 3)
+        .map(p => `${p.name} ${p.weight_pct.toFixed(0)}%`).join(" / ");
+      topH = `持仓${cnt}只(${top3}${cnt > 3 ? "…" : ""})<br/>Top6息 ${ahAvgDy.toFixed(2)}% · 距月度调仓 ${ah.days_to_next_rebal ?? "-"} 天`;
+    } else {
+      topH = "持仓: " + ((a.positions || []).map(p => `${p.name}(${p.code.slice(2)}) ${p.weight_pct.toFixed(0)}%`).join(" + ") || "100% 现金");
+    }
     return {
       label: s.name,
       val: `${Number(a.equity).toFixed(0)} 元`,
-      sub: `累计 ${fmtPct(a.cum_ret)} | 回撤 ${(Number(a.dd)*100).toFixed(2)}%<br/>持仓: ${topH}`,
+      sub: `累计 ${fmtPct(a.cum_ret)} | 回撤 ${(Number(a.dd)*100).toFixed(2)}%<br/>${topH}`,
       cls: clsColor(Number(a.cum_ret || 0)),
     };
-  });
-  const ahAvgDy = ahTop6.length > 0 ? (ahTop6.reduce((acc, x) => acc + Number(x.dy_pct || 0), 0) / ahTop6.length) : 0;
-  const ahTopTxt = ahTop6.slice(0, 3).map(x => `${x.name} ${(Number(x.target_weight)*100).toFixed(0)}%`).join(" / ") + (ahTop6.length > 3 ? ` 等${ahTop6.length}只` : "");
-  kpis.push({
-    label: "高股息20龙头 (月度版)",
-    val: ahTop6.length ? `Top${ahTop6.length} · 息 ${ahAvgDy.toFixed(2)}%` : "待初始化",
-    sub: ah.last_signal_date
-      ? `距下次月度调仓 ${ah.days_to_next_rebal ?? "-"} 交易日<br/>核心: ${ahTopTxt}`
-      : "等待首个交易日计算",
-    cls: "",
   });
   document.getElementById("paper-kpis").innerHTML = kpis.map(k => `
     <div class="card" style="margin-bottom:0">
@@ -936,6 +941,7 @@ function renderMpChart() {
     { name: "日频 M1", color: "#ef4444", width: 2.4, values: rows.map(r => Number(r.m1_daily_equity)) },
     { name: "周频 M4", color: "#0ea5e9", width: 2.4, values: rows.map(r => Number(r.m4_weekly_equity)) },
     { name: "红利 S15", color: "#10b981", width: 2.3, values: rows.map(r => Number(r.s15_dividend_equity)) },
+    { name: "高股息20龙头", color: "#f59e0b", width: 2.3, values: rows.map(r => Number(r.ah_div20_equity || 100000)) },
   ];
   const benchSeries = showMpBench ? [
     { name: "纳指ETF(513100)", color: "#8b5cf6", width: 1.6, dash: "3,2", values: rows.map(r => Number(r.bench_513100)) },

@@ -18,11 +18,7 @@ on:
         required: false
         default: "false"
       test_email:
-        description: "Send SMTP test email without modifying ledgers"
-        required: false
-        default: "false"
-      test_ah_email:
-        description: "Send standalone A-share High-Dividend Top-6 test email"
+        description: "Send unified 4-strategy SMTP test email without modifying ledgers"
         required: false
         default: "false"
 
@@ -40,10 +36,10 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: "3.11"
           cache: "pip"
@@ -51,8 +47,7 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Run 4-strategy live paper trade (3 ETF + AH monthly) & unified SMTP alert
-        if: ${{ github.event.inputs.test_ah_email != 'true' }}
+      - name: Run 4-strategy live paper trade (4x100k RMB) & unified SMTP alert
         env:
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
           SMTP_PORT: ${{ secrets.SMTP_PORT }}
@@ -71,20 +66,8 @@ jobs:
             python scripts/run_daily_paper.py
           fi
 
-      - name: Send standalone A-Share High-Dividend test email (manual dispatch only)
-        if: ${{ github.event.inputs.test_ah_email == 'true' }}
-        continue-on-error: true
-        env:
-          SMTP_HOST: ${{ secrets.SMTP_HOST }}
-          SMTP_PORT: ${{ secrets.SMTP_PORT }}
-          SMTP_USER: ${{ secrets.SMTP_USER }}
-          SMTP_PASS: ${{ secrets.SMTP_PASS }}
-          SMTP_TO: ${{ secrets.SMTP_TO }}
-          DASHBOARD_URL: ${{ secrets.DASHBOARD_URL }}
-        run: python scripts/run_ah_signals.py --test-email
-
       - name: Commit updated ledger, cache, reports, and dashboard
-        if: ${{ github.event.inputs.test_email != 'true' && github.event.inputs.test_ah_email != 'true' }}
+        if: ${{ github.event.inputs.test_email != 'true' }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

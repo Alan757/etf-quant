@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from etf_quant.ah_signal_model import AH_STATE_PATH, run_ah_signal_cycle
+from etf_quant.ah_signal_model import AH_STATE_PATH
 from etf_quant.dashboard import generate_dashboard
 from etf_quant.data_fetcher import fetch_realtime_quotes
 from etf_quant.paper_trader import (
@@ -228,18 +228,12 @@ def main() -> None:
                 f"510300={eq['bench_510300']:.2f} | 515180={eq['bench_515180']:.2f} | 513500={eq['bench_513500']:.2f}"
             )
 
-        ah_res = None
-        if status == "EXECUTED" or args.force:
-            # Fault-isolated: AH data issues NEVER block ETF ledger, dashboard, or SMTP alerts
-            try:
-                ah_res = run_ah_signal_cycle(force=args.force, send_email=False)
-                print(
-                    f"[AH:{ah_res['status']}] date={ah_res['signal_date']} | "
-                    f"triggered={ah_res.get('triggered_count', 0)}"
-                )
-            except Exception as ah_exc:
-                print(f"Warning: AH monthly model failed (isolated): {ah_exc}", file=sys.stderr)
-                ah_res = {"status": "ERROR", "error": str(ah_exc), "events": {"triggered": []}}
+        ah_res = res.get("ah_result")
+        if ah_res:
+            print(
+                f"[AH:{ah_res['status']}] date={ah_res.get('signal_date', '')} | "
+                f"triggered={ah_res.get('triggered_count', 0)}"
+            )
 
         dash_path = generate_dashboard()
         print(f"Dashboard updated: {dash_path}")
