@@ -19,7 +19,7 @@ Register-ScheduledTask `
     -Action $Action `
     -Trigger $Trigger `
     -Settings $Settings `
-    -Description "Run A-share ETF 10k RMB paper trading strategy every trading day at 14:45 BJT" `
+    -Description "Run 4-strategy (3x100k ETF + AH monthly) quant paper trading every trading day at 14:45 BJT" `
     -Force
 
 Write-Host "Registered Windows Scheduled Task '$TaskName' at 14:45 Mon-Fri."

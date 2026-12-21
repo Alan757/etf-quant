@@ -1,4 +1,4 @@
-"""Generate zero-dependency self-contained HTML dashboard (docs/index.html) for V1-V5 & 10k paper account."""
+"""Generate zero-dependency self-contained HTML dashboard (docs/index.html) for 4-strategy (3x100k ETF + AH monthly)."""
 
 from __future__ import annotations
 
@@ -509,7 +509,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
             <li><b>绿色横幅（15:00 前收到）</b>：尾盘准时信号，15:00 收盘前按接近买一 / 卖一限价单挂单即可。</li>
             <li><b>红色横幅（15:00 后收到，GitHub 定时偶发延迟）</b>：不要急！下一交易日 <b>09:30 开盘集合竞价或开盘后 5 分钟内</b>补单，切勿盘中追高。</li>
             <li><b>资金门槛提醒</b>：3 套 ETF 策略 100 份门槛低（<b>1 万元即可等比跟单</b>）；第 4 套高股息含 6 只龙头个股（如美的、长江电力等），按 A 股 100 股/手规则建议 <b>5 万–10 万元以上</b>跟单，且注意个股持股未满 1 年需按梯度缴纳红利税。</li>
-            <li><b>故障隔离机制</b>：高股息 20 龙头的数据源与前 3 套 ETF 完全隔离；即使哪天东财接口超时，也不影响 ETF 记账与发信。</li>
+            <li><b>多源容灾 + 故障隔离</b>：高股息 20 龙头已接入 <b>ChinaMoney / 新浪 / Yahoo / 东财 F10</b> 多级备用接口 + 缓存兜底，并与前 3 套 ETF 完全隔离；即使接口极端异常，也不影响 ETF 记账与发信。</li>
           </ul>
         </div>
       </div>
