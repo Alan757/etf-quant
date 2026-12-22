@@ -596,7 +596,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
           <ul class="guide-list">
             <li><b>ETF 发生买卖调仓</b>（M1 / M4 / S15 任一有成交）：当天立即发信，含操作前后仓位与 10万 / 1万参考金额。</li>
             <li><b>高股息 Top4 触发风控或月度信号</b>（每 20 交易日月度换股、<b>MA120 广度护盾切换</b>、<b>20股池下行波动急杀熔断切换</b>、持仓<b>超涨减半</b>、或<b>基本面排雷清仓</b>）：当天立即发信。</li>
-            <li><b>双核 50/50 仓位失衡预警（偏离 ≥ 60/40）</b>：当 ② M4 与 ④ 高股息市值占比偏离超过 <b>60/40（±10%）</b>时，邮件标题头部与顶部横幅自动提示调回 50/50（带 58/42 迟滞防刷屏；12.5 年实测仅触发 2 次）。</li>
+            <li><b>双核 50/50 仓位失衡预警（55/45 温和提示 + 60/40 硬预警）</b>：当 ② M4 与 ④ 高股息配比处于 <b>55/45～60/40</b> 区间时，随周五周报或调仓邮件在正文最顶部顺带提示「接近 60/40，如有新资金可优先补弱腿」（不改标题、不额外发信）；突破 <b>60/40（±10%）</b>时邮件标题头与顶部横幅自动告警并建议调回 50/50（12.5 年实测仅触发 2 次）。</li>
             <li><b>每周五存活心跳</b>：即使本周没任何交易，周五也会发一封周报确认系统正常运行、汇总五策略（含双核 50/50 合成曲线）最新收益。</li>
             <li><b>系统异常报警</b>：若脚本出现未预期报错，发送红色异常邮件提醒查看 GitHub Actions 日志。</li>
           </ul>
@@ -938,6 +938,7 @@ function renderHeaderAndKpis() {
   const wM4 = totEq > 0 ? (m4Leg / totEq * 100) : 50;
   const wAh = 100 - wM4;
   const isImb = Math.abs(wM4 - 50) >= 10;
+  const isNearImb = !isImb && Math.abs(wM4 - 50) >= 5;
   const rebalToday = Boolean(eqLast && cState.last_rebal_date && cState.last_rebal_date === eqLast.date);
   const heavyName = wM4 >= 50 ? "②M4" : "④高股息";
   const lightName = wM4 >= 50 ? "④高股息" : "②M4";
@@ -946,7 +947,9 @@ function renderHeaderAndKpis() {
     ? `<span style="color:#fbbf24;font-weight:700;">⚖️ 今日触发60/40再平衡 (${cState.last_rebal_ratio || ""} → 50/50)</span>`
     : (isImb
       ? `<span style="color:#fbbf24;font-weight:700;">⚖️ 仓位失衡 M4 ${wM4.toFixed(1)}% / 高股息 ${wAh.toFixed(1)}%（建议调回50/50）</span>`
-      : `配比 M4 ${wM4.toFixed(1)}% / 高股息 ${wAh.toFixed(1)}% (🟢平衡 · 偏离≥60/40预警)`);
+      : (isNearImb
+        ? `<span style="color:#fcd34d;font-weight:600;">💡 M4 ${wM4.toFixed(1)}% / 高股息 ${wAh.toFixed(1)}%（接近60/40，新资金优先补${lightName}）</span>`
+        : `配比 M4 ${wM4.toFixed(1)}% / 高股息 ${wAh.toFixed(1)}% (🟢平衡 · 55/45提示·60/40预警)`));
   kpis.push({
     label: `⭐ ${cSpec.name}`,
     val: `${cEq.toFixed(0)} 元`,
@@ -970,7 +973,9 @@ function renderHeaderAndKpis() {
       ? `<span style="display:inline-block;margin-right:8px;padding:1px 6px;border-radius:4px;background:rgba(245,158,11,0.2);border:1px solid #f59e0b;color:#fcd34d;font-weight:700;">⚖️ 今日触发60/40再平衡 (${cState.last_rebal_ratio || ""} → 50/50)</span>`
       : (isImb
         ? `<span style="display:inline-block;margin-right:8px;padding:1px 6px;border-radius:4px;background:rgba(245,158,11,0.2);border:1px solid #f59e0b;color:#fcd34d;font-weight:700;">⚖️ 双核仓位失衡(${wM4.toFixed(1)}/${wAh.toFixed(1)})：建议将 ${heavyName} 约 ${driftPct}% 总资金移向 ${lightName}</span>`
-        : "");
+        : (isNearImb
+          ? `<span style="display:inline-block;margin-right:8px;padding:1px 6px;border-radius:4px;background:rgba(245,158,11,0.14);border:1px solid rgba(245,158,11,0.6);color:#fde68a;font-weight:600;">💡 双核接近60/40(${wM4.toFixed(1)}/${wAh.toFixed(1)})：如有新资金可优先补${lightName}</span>`
+          : ""));
     document.getElementById("signal-box").innerHTML =
       imbBanner +
       `<b>基准对比 (${eqLast.date}, 初始100,000元):</b> ` +

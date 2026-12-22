@@ -84,6 +84,7 @@ COMBO_SPEC: tuple[str, str, str] = (
     "双核组合 50/50",
     "50% 周频冠军M4 + 50% 高股息Top4(双护盾)",
 )
+COMBO_REBAL_NEAR_BAND = 0.05   # Soft top-banner hint on existing emails when >= 55/45 (< 60/40); no subject change, no extra email
 COMBO_REBAL_BAND = 0.10        # Alert when |w_m4 - 0.50| >= 10% (i.e. >= 60/40 or <= 40/60)
 COMBO_REBAL_CLEAR_BAND = 0.08  # Clear hysteresis latch once ratio returns inside 58/42
 
@@ -1103,10 +1104,11 @@ def compute_combo_balance(
     ah_equity: float,
     *,
     prev_active: bool = False,
+    near_band: float = COMBO_REBAL_NEAR_BAND,
     band: float = COMBO_REBAL_BAND,
     clear_band: float = COMBO_REBAL_CLEAR_BAND,
 ) -> dict[str, Any]:
-    """Compute live M4 vs AH High-Dividend ratio and 60/40 (±10%) imbalance alert with 58/42 hysteresis."""
+    """Compute live M4 vs AH High-Dividend ratio, 55/45 soft hint, and 60/40 (±10%) imbalance alert."""
     m4_val = max(0.0, float(m4_equity))
     ah_val = max(0.0, float(ah_equity))
     total = m4_val + ah_val
@@ -1117,6 +1119,7 @@ def compute_combo_balance(
             "w_m4_pct": 50.0,
             "w_ah_pct": 50.0,
             "drift_pct": 0.0,
+            "near_imbalance": False,
             "imbalanced": False,
             "severe": False,
             "prev_active": bool(prev_active),
@@ -1132,6 +1135,7 @@ def compute_combo_balance(
     w_ah = 1.0 - w_m4
     drift = abs(w_m4 - 0.50)
     imbalanced = drift >= band
+    near_imbalance = (not imbalanced) and (drift >= near_band)
     severe = drift >= 0.15
     next_active = True if imbalanced else (False if drift < clear_band else bool(prev_active))
     urgent_send = bool(imbalanced and (not prev_active))
@@ -1145,6 +1149,7 @@ def compute_combo_balance(
         "w_m4_pct": w_m4_pct,
         "w_ah_pct": w_ah_pct,
         "drift_pct": round(drift * 100.0, 1),
+        "near_imbalance": near_imbalance,
         "imbalanced": imbalanced,
         "severe": severe,
         "prev_active": bool(prev_active),
@@ -1190,6 +1195,7 @@ def build_notification_email(
             float(smap.get("m4_weekly", {}).get("equity", INITIAL_PAPER_CAPITAL)),
             float(smap.get("ah_div20", {}).get("equity", INITIAL_PAPER_CAPITAL)),
         )
+    imb_near = bool(c_bal.get("near_imbalance", False))
     imb_warn = bool(c_bal.get("imbalanced", False))
     imb_severe = bool(c_bal.get("severe", False))
     imb_w_m4 = float(c_bal.get("w_m4_pct", 50.0))
@@ -1285,6 +1291,10 @@ def build_notification_email(
         t_lines.append(
             f"⚖️ 双核 50/50 仓位失衡提醒: 当前实时配比 ② M4 {imb_w_m4:.1f}% / ④ 高股息 {imb_w_ah:.1f}%（已偏离 60/40 边界）。"
             f"建议将超配的 {c_bal['heavy_side']} 约 {c_bal['transfer_pct']:.1f}% 总资金划转至 {c_bal['light_side']}（或用新增资金优先补仓 {c_bal['light_side']}），恢复 50/50 平衡。"
+        )
+    elif imb_near:
+        t_lines.append(
+            f"💡 双核 50/50 配比接近 60/40（当前 ② M4 {imb_w_m4:.1f}% / ④ 高股息 {imb_w_ah:.1f}%）：暂未触发硬再平衡，如有新资金可优先补弱腿（{c_bal['light_side']}）。"
         )
     if dash_url:
         t_lines.append(f"在线看板(含四策略白话详解): {dash_url}")
@@ -1436,9 +1446,13 @@ def build_notification_email(
             f'</td>'
         )
     if combo_sum:
-        imb_pill_bg = "#fef2f2" if imb_severe else ("#fffbeb" if imb_warn else "#fce7f3")
-        imb_pill_fg = "#b91c1c" if imb_severe else ("#b45309" if imb_warn else "#9d174d")
-        imb_pill_txt = f"⚖️ 失衡 {imb_short}" if imb_warn else f"配比 {imb_w_m4:.0f}/{imb_w_ah:.0f}"
+        imb_pill_bg = "#fef2f2" if imb_severe else ("#fffbeb" if (imb_warn or imb_near) else "#fce7f3")
+        imb_pill_fg = "#b91c1c" if imb_severe else ("#b45309" if (imb_warn or imb_near) else "#9d174d")
+        imb_pill_txt = (
+            f"⚖️ 失衡 {imb_short}"
+            if imb_warn
+            else (f"💡 接近60/40 ({imb_short})" if imb_near else f"配比 {imb_w_m4:.0f}/{imb_w_ah:.0f}")
+        )
         strip_cells.append(
             f'<td style="width:20%;padding:7px 6px;border:1px solid #fbcfe8;border-top:3px solid #ec4899;background:#fdf2f8;vertical-align:top;">'
             f'<div style="font-size:11.5px;font-weight:700;color:#9d174d;white-space:nowrap;">⭐ 双核50/50</div>'
@@ -1764,8 +1778,22 @@ def build_notification_email(
             f'</div>'
         )
 
+    elif imb_near:
+        combo_imb_banner_html = (
+            f'<div style="background:#fffbeb;border:1px solid #f59e0b;border-left:4px solid #f59e0b;'
+            f'border-radius:6px;padding:9px 12px;font-size:12.5px;color:#92400e;margin-bottom:14px;">'
+            f'<b>💡 双核 50/50 接近 60/40（当前 ② M4 {imb_w_m4:.1f}% / ④ 高股息 {imb_w_ah:.1f}%）：</b>'
+            f'暂未超线、无需硬调仓；<b>如有新资金可优先补弱腿（{html.escape(c_bal["light_side"])}）</b>，零摩擦顺手拉回 50/50。'
+            f'</div>'
+        )
+
+    hb_combo_status = (
+        "⚠️已超60/40阈值"
+        if imb_warn
+        else ("💡接近60/40，如有新资金可优先补弱腿" if imb_near else "正常，偏离≥60/40自动预警")
+    )
     hb_combo_txt = (
-        f" 双核实时配比 M4 {imb_w_m4:.1f}% / 高股息 {imb_w_ah:.1f}%（{'⚠️已超60/40阈值' if imb_warn else '正常，偏离≥60/40自动预警'}）。"
+        f" 双核实时配比 M4 {imb_w_m4:.1f}% / 高股息 {imb_w_ah:.1f}%（{hb_combo_status}）。"
     )
     hb_note = (
         '<div style="margin-top:10px;font-size:11px;color:#64748b;">'
