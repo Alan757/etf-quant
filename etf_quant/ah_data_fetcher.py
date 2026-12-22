@@ -18,7 +18,7 @@ import json
 import re
 import time
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -147,6 +147,32 @@ HK_BIG3_UNIVERSE: list[AssetSpec] = []
 ALL_AH_ASSETS: list[AssetSpec] = A_DIV_UNIVERSE
 ASSET_MAP: dict[str, AssetSpec] = {a.code: a for a in ALL_AH_ASSETS}
 
+# Deterministic weekday staggering: 20 leaders / 5 weekdays = at most 4 stocks refresh per trading day
+_SYMBOL_WEEKDAY_BUCKET: dict[str, int] = {sp.symbol: idx % 5 for idx, sp in enumerate(A_DIV_UNIVERSE)}
+
+# Per-host circuit breaker: after 2 consecutive failures in a run, short-circuit remaining calls
+CIRCUIT_BREAKER_THRESHOLD = 2
+_HOST_CONSEC_FAILS: dict[str, int] = {}
+
+
+def reset_circuit_breakers() -> None:
+    """Clear per-host consecutive failure counters (call at start of a fresh sync cycle)."""
+    _HOST_CONSEC_FAILS.clear()
+
+
+def _circuit_open(host: str) -> bool:
+    return _HOST_CONSEC_FAILS.get(host, 0) >= CIRCUIT_BREAKER_THRESHOLD
+
+
+def _record_host_ok(host: str) -> None:
+    _HOST_CONSEC_FAILS[host] = 0
+
+
+def _record_host_fail(host: str) -> None:
+    _HOST_CONSEC_FAILS[host] = _HOST_CONSEC_FAILS.get(host, 0) + 1
+    if _HOST_CONSEC_FAILS[host] == CIRCUIT_BREAKER_THRESHOLD:
+        print(f"Warning: circuit breaker OPENED for host '{host}' after {CIRCUIT_BREAKER_THRESHOLD} consecutive failures.")
+
 
 def ensure_ah_dirs() -> None:
     ensure_dirs()
@@ -170,8 +196,21 @@ def _save_fund_meta(key: str, date_str: str | None = None) -> None:
     FUND_META_PATH.write_text(json.dumps(meta, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
 
 
-def _is_fund_cache_fresh(key: str, max_age_days: int = 7) -> bool:
-    """Date-metadata freshness check immune to git checkout resetting file mtime in CI."""
+def _extract_symbol_from_meta_key(key: str) -> str:
+    if key.startswith("div_"):
+        return key[4:]
+    if key.startswith("fin_a_"):
+        return key[6:]
+    return ""
+
+
+def _is_fund_cache_fresh(
+    key: str,
+    max_age_days: int = 7,
+    *,
+    today: date | None = None,
+) -> bool:
+    """Date-metadata freshness check with 7-day weekday staggering (immune to git mtime reset)."""
     meta = _load_fund_meta()
     last_s = str(meta.get(key, ""))[:10]
     if len(last_s) != 10:
@@ -180,8 +219,18 @@ def _is_fund_cache_fresh(key: str, max_age_days: int = 7) -> bool:
         last_dt = datetime.strptime(last_s, "%Y-%m-%d").date()
     except ValueError:
         return False
-    today_dt = datetime.now(BJT).date()
-    return (today_dt - last_dt).days < max_age_days
+    today_dt = today if today is not None else datetime.now(BJT).date()
+    age_days = (today_dt - last_dt).days
+    if age_days < max_age_days:
+        return True
+    # Hard upper bound so caches never stay stale indefinitely even if a weekday is repeatedly skipped
+    if age_days >= max_age_days + 5:
+        return False
+    sym = _extract_symbol_from_meta_key(key)
+    bucket = _SYMBOL_WEEKDAY_BUCKET.get(sym)
+    if bucket is not None and today_dt.weekday() != bucket:
+        return True
+    return False
 
 
 def _expected_prev_biz_date(now_dt: datetime | None = None) -> str:
@@ -191,17 +240,22 @@ def _expected_prev_biz_date(now_dt: datetime | None = None) -> str:
     return d.strftime("%Y-%m-%d")
 
 
-def _em_get_json(url: str, timeout: int = 12, retries: int = 3) -> dict[str, Any]:
+def _em_get_json(url: str, timeout: int = 8, retries: int = 2) -> dict[str, Any]:
+    if _circuit_open("em_datacenter"):
+        raise RuntimeError("Circuit open for em_datacenter")
     last_err: Exception | None = None
     for attempt in range(retries):
         try:
             r = requests.get(url, headers=EM_HEADERS, timeout=timeout)
             r.raise_for_status()
-            return r.json()
+            payload = r.json()
+            _record_host_ok("em_datacenter")
+            return payload
         except Exception as exc:
             last_err = exc
             if attempt < retries - 1:
-                time.sleep(1.2 * (attempt + 1))
+                time.sleep(0.8 * (attempt + 1))
+    _record_host_fail("em_datacenter")
     raise RuntimeError(f"Eastmoney request failed: {url}") from last_err
 
 
@@ -612,9 +666,16 @@ def fetch_stock_kline(code: str, use_cache: bool = True, start_date: str = "2017
 
 def _fetch_a_dividends_sina(symbol: str) -> pd.DataFrame:
     """Backup 1: Sina Finance ShareBonus HTML table (per-10-shares cash dividend)."""
+    if _circuit_open("sina"):
+        raise RuntimeError("Circuit open for sina")
     url = f"https://vip.stock.finance.sina.com.cn/corp/go.php/vISSUE_ShareBonus/stockid/{symbol}.phtml"
-    r = requests.get(url, headers=SINA_HEADERS, timeout=12)
-    r.raise_for_status()
+    try:
+        r = requests.get(url, headers=SINA_HEADERS, timeout=8)
+        r.raise_for_status()
+        _record_host_ok("sina")
+    except Exception:
+        _record_host_fail("sina")
+        raise
     r.encoding = "gbk"
     m = re.search(r'id="sharebonus_1".*?<tbody>(.*?)</tbody>', r.text, re.S)
     if not m:
@@ -645,10 +706,17 @@ def _fetch_a_dividends_sina(symbol: str) -> pd.DataFrame:
 
 def _fetch_a_dividends_yahoo(symbol: str) -> pd.DataFrame:
     """Backup 2: Yahoo Finance US-hosted JSON dividend events (.SS / .SZ)."""
+    if _circuit_open("yahoo"):
+        raise RuntimeError("Circuit open for yahoo")
     ysym = _symbol_to_yahoo(symbol)
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ysym}?range=10y&interval=1d&events=div"
-    r = requests.get(url, headers={"User-Agent": TX_HEADERS["User-Agent"]}, timeout=12)
-    r.raise_for_status()
+    try:
+        r = requests.get(url, headers={"User-Agent": TX_HEADERS["User-Agent"]}, timeout=8)
+        r.raise_for_status()
+        _record_host_ok("yahoo")
+    except Exception:
+        _record_host_fail("yahoo")
+        raise
     res = ((r.json().get("chart") or {}).get("result")) or []
     if not res:
         raise ValueError(f"Yahoo chart result empty for {ysym}")
@@ -760,10 +828,17 @@ def fetch_a_dividends(symbol: str, use_cache: bool = True) -> pd.DataFrame:
 
 def _fetch_a_financials_em_f10(symbol: str) -> pd.DataFrame:
     """Backup 1: Eastmoney F10 alternate host (includes exact NOTICE_DATE)."""
+    if _circuit_open("em_f10"):
+        raise RuntimeError("Circuit open for em_f10")
     secucode = _symbol_to_em_secucode(symbol)
     url = f"https://emweb.securities.eastmoney.com/PC_HSF10/NewFinanceAnalysis/ZYZBAjaxNew?type=0&code={secucode}"
-    r = requests.get(url, headers=EM_F10_HEADERS, timeout=12)
-    r.raise_for_status()
+    try:
+        r = requests.get(url, headers=EM_F10_HEADERS, timeout=8)
+        r.raise_for_status()
+        _record_host_ok("em_f10")
+    except Exception:
+        _record_host_fail("em_f10")
+        raise
     data = r.json().get("data") or []
     rows = []
     for item in data:
@@ -798,9 +873,16 @@ def _fetch_a_financials_em_f10(symbol: str) -> pd.DataFrame:
 
 def _fetch_a_financials_sina(symbol: str) -> pd.DataFrame:
     """Backup 2: Sina Finance FinancialGuideLine HTML (conservative rep + 60d notice_date)."""
+    if _circuit_open("sina"):
+        raise RuntimeError("Circuit open for sina")
     url = f"https://vip.stock.finance.sina.com.cn/corp/go.php/vFD_FinancialGuideLine/stockid/{symbol}/displaytype/4.phtml"
-    r = requests.get(url, headers=SINA_HEADERS, timeout=12)
-    r.raise_for_status()
+    try:
+        r = requests.get(url, headers=SINA_HEADERS, timeout=8)
+        r.raise_for_status()
+        _record_host_ok("sina")
+    except Exception:
+        _record_host_fail("sina")
+        raise
     r.encoding = "gbk"
     m = re.search(r'id="BalanceSheetNewTable0".*?<tbody>(.*?)</tbody>', r.text, re.S)
     if not m:
@@ -1132,6 +1214,7 @@ def fetch_ah_live_quotes(codes: list[str] | None = None) -> dict[str, dict[str, 
 def load_all_ah_datasets(use_cache: bool = True) -> dict[str, Any]:
     """Load complete cached/refreshed datasets needed for the 20-stock A-share high-dividend model."""
     ensure_ah_dirs()
+    reset_circuit_breakers()
     bonds = fetch_bond_yields(use_cache=use_cache)
 
     assets: dict[str, dict[str, Any]] = {}
