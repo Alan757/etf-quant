@@ -75,14 +75,14 @@ STRATEGY_SPECS: list[tuple[str, str]] = [
     ("m1_daily", "日频冠军 M1"),
     ("m4_weekly", "周频冠军 M4"),
     ("s15_dividend", "红利冠军 S15"),
-    ("ah_div20", "高股息 Top4(广度护盾)"),
+    ("ah_div20", "高股息 Top4(双护盾)"),
 ]
 
 # Pure weighted composite curve (NO separate holdings/trades/decisions)
 COMBO_SPEC: tuple[str, str, str] = (
     "combo_m4_ah",
     "双核组合 50/50",
-    "50% 周频冠军M4 + 50% 高股息Top4(广度护盾)",
+    "50% 周频冠军M4 + 50% 高股息Top4(双护盾)",
 )
 
 BENCH_SPECS: list[tuple[str, str, str]] = [
@@ -1138,7 +1138,7 @@ def build_notification_email(
         else:
             subject = f"[高股息月度调仓指令] {trade_date} | {ah_hl} 共{len(ah_triggered)}项"
     elif is_heartbeat:
-        subject = f"[五策略周报·系统正常] {trade_date} | 三ETF + 高股息Top4护盾 + 双核50/50"
+        subject = f"[五策略周报·系统正常] {trade_date} | 三ETF + 高股息Top4双护盾 + 双核50/50"
     elif inact_warn:
         subject = f"[⏰GitHub 60天续期提醒] {trade_date} | 距停用仅剩 {inact_left} 天，请登录提交一次"
     elif pat_warn:
@@ -1265,7 +1265,7 @@ def build_notification_email(
                         f"({pw*100:.1f}%→{cw*100:.1f}%) | 现价 {ev['price']:.2f} | 股息 {ev['dy_pct']:.2f}%(分位{ev.get('dy_pct_rank_3y_pct',50)}%)"
                     )
         else:
-            t_lines.append("  * 本月持仓期稳态持有，今日无轮换、广度护盾切换、超涨减半或基本面排雷。")
+            t_lines.append("  * 本月持仓期稳态持有，今日无轮换、双护盾(广度半仓/急杀熔断)切换、超涨减半或基本面排雷。")
         t_lines.append("  当前 Top4 核心持仓:")
         for s in ah_top:
             w = float(s["target_weight"])
@@ -1314,7 +1314,7 @@ def build_notification_email(
             continue
         col = _scol.get(sid, "#2563eb")
         tc = int(si.get("trades_count", 0))
-        act_tag = f"调仓 {tc} 笔" if tc > 0 else ("护盾切换" if (sid == "ah_div20" and ah_has_real_action) else "稳态持有")
+        act_tag = f"调仓 {tc} 笔" if tc > 0 else ("双护盾切换" if (sid == "ah_div20" and ah_has_real_action) else "稳态持有")
         act_bg = "#fef2f2" if tc > 0 else "#f1f5f9"
         act_fg = "#b91c1c" if tc > 0 else "#475569"
         strip_cells.append(
@@ -1416,7 +1416,7 @@ def build_notification_email(
     else:
         cards_html = (
             '<div style="border:1px solid #e2e8f0;border-radius:8px;padding:12px 14px;margin-bottom:12px;background:#f8fafc;color:#334155;font-size:13px;">'
-            "今日四个独立交易账户（<b>M1 日频 / M4 周频 / S15 红利 / 高股息 Top4 广度护盾</b>）均无买卖操作，保持原有持仓；策略⑤为纯加权合成曲线，无独立持仓。"
+            "今日四个独立交易账户（<b>M1 日频 / M4 周频 / S15 红利 / 高股息 Top4 双护盾</b>）均无买卖操作，保持原有持仓；策略⑤为纯加权合成曲线，无独立持仓。"
             "</div>"
         )
 
@@ -1529,7 +1529,7 @@ def build_notification_email(
         else:
             ah_action_html = (
                 f'<div style="padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;font-size:12px;color:#334155;margin-bottom:8px;">'
-                f'本日无月度换股、广度护盾切换、超涨减半或基本面排雷事件（稳态持有期）；距下次月度调仓还有 <b>{ah_live.get("days_to_next_rebal", 0)}</b> 个交易日。</div>'
+                f'本日无月度换股、双护盾(广度半仓/急杀熔断)切换、超涨减半或基本面排雷事件（稳态持有期）；距下次月度调仓还有 <b>{ah_live.get("days_to_next_rebal", 0)}</b> 个交易日。</div>'
             )
         ah_rows = []
         for s in ah_top:

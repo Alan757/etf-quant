@@ -278,7 +278,7 @@
   },
   "stress_tests": [
     {
-      "scenario": "Top4/Buf7/Cap2 + 市场广度护盾 (当前上线)",
+      "scenario": "Top4/Buf7/Cap2 + 双护盾 (当前上线)",
       "cagr": 0.1693,
       "sharpe": 1.153,
       "max_dd": -0.1563,

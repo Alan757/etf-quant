@@ -435,7 +435,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
   <div class="tabs">
     <button class="tab-btn active" data-tab="paper" onclick="switchTab('paper', this)">📈 五策略实盘总览</button>
     <button class="tab-btn" data-tab="guide" onclick="switchTab('guide', this)">📖 五大策略白话详解</button>
-    <button class="tab-btn" data-tab="ah" onclick="switchTab('ah', this)">🌏 高股息Top4(广度护盾)</button>
+    <button class="tab-btn" data-tab="ah" onclick="switchTab('ah', this)">🌏 高股息Top4(双护盾)</button>
     <button class="tab-btn" data-tab="backtest" onclick="switchTab('backtest', this)">🧪 V1–V7 多因子回测</button>
     <button class="tab-btn" data-tab="dividend" onclick="switchTab('dividend', this)">💎 中证红利 H00922</button>
     <button class="tab-btn" data-tab="allweather" onclick="switchTab('allweather', this)">🌐 全天候双频对比</button>
@@ -470,7 +470,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
             <option value="m1_daily">日频冠军 M1</option>
             <option value="m4_weekly">周频冠军 M4</option>
             <option value="s15_dividend">红利冠军 S15</option>
-            <option value="ah_div20">高股息 Top4(广度护盾)</option>
+            <option value="ah_div20">高股息 Top4(双护盾)</option>
           </select>
         </div>
       </div>
@@ -491,7 +491,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
             <option value="m1_daily">日频冠军 M1</option>
             <option value="m4_weekly">周频冠军 M4</option>
             <option value="s15_dividend">红利冠军 S15</option>
-            <option value="ah_div20">高股息 Top4(广度护盾)</option>
+            <option value="ah_div20">高股息 Top4(双护盾)</option>
           </select>
           <select id="mp-trade-size" onchange="mpTradePage=1;renderMpTrades()" style="background:var(--card-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:0.82rem;">
             <option value="10">10 条/页</option>
@@ -514,7 +514,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
             <option value="m1_daily">日频冠军 M1</option>
             <option value="m4_weekly">周频冠军 M4</option>
             <option value="s15_dividend">红利冠军 S15</option>
-            <option value="ah_div20">高股息 Top4(广度护盾)</option>
+            <option value="ah_div20">高股息 Top4(双护盾)</option>
           </select>
           <select id="mp-dec-size" onchange="mpDecPage=1;renderMpDecisions()" style="background:var(--card-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:0.82rem;">
             <option value="10">10 条/页</option>
@@ -542,8 +542,8 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
   <div id="tab-guide" class="hidden">
     <div class="signal-box" style="border-left-color:#ec4899;">
       <b>先用一句话看懂这五套策略的分工：</b>
-      前 4 套配有<b>独立 100,000 元模拟盘（统一自 2026-12-18 同台起步）</b>——其中 ①–③ 是 <b>ETF 场内组合</b>（1 万起等比跟单），④ 是 <b>A 股高股息 Top4/Cap2 + 市场广度护盾</b>（月度调仓 + 余钱贪心凑整，含卖出万 5 印花税与除息分红自动入账）；
-      第 5 套 <b>⭐ 双核组合 50/50</b> 是 <b>50% 周频冠军 M4 + 50% 高股息 Top4(广度护盾)</b> 的纯加权合成收益曲线（<b>无独立持仓</b>，靠低相关性把回撤压到 ~-11.8%）。
+      前 4 套配有<b>独立 100,000 元模拟盘（统一自 2026-12-18 同台起步）</b>——其中 ①–③ 是 <b>ETF 场内组合</b>（1 万起等比跟单），④ 是 <b>A 股高股息 Top4/Cap2 + 双护盾（MA120 慢熊半仓 + 20 股池下行波动急杀熔断）</b>（月度调仓 + 余钱贪心凑整，含卖出万 5 印花税与除息分红自动入账）；
+      第 5 套 <b>⭐ 双核组合 50/50</b> 是 <b>50% 周频冠军 M4 + 50% 高股息 Top4(双护盾)</b> 的纯加权合成收益曲线（<b>无独立持仓</b>，靠低相关性将近 8 年回撤压到 ~-11.2%～-12.0%、12.5 年与 19 年极端股灾回撤压到 ~-13.8%～-15.6%）。
     </div>
 
     <div class="picker-grid">
@@ -559,7 +559,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       </div>
       <div class="picker-box pk-div">
         <div class="picker-lbl">🧭 3 秒对号入座 · 月度蓝筹收息</div>
-        <div class="picker-val">④ 高股息 Top4(广度护盾)</div>
+        <div class="picker-val">④ 高股息 Top4(双护盾)</div>
         <div class="picker-sub">3 万–5 万+ 可跟单，贪心凑整、一月才轮换一次</div>
       </div>
     </div>
@@ -594,7 +594,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
           <div style="font-weight:700;color:#86efac;margin-bottom:5px;">📬 什么时候会给你发邮件？（统一 1 封，不刷屏）</div>
           <ul class="guide-list">
             <li><b>ETF 发生买卖调仓</b>（M1 / M4 / S15 任一有成交）：当天立即发信，含操作前后仓位与 10万 / 1万参考金额。</li>
-            <li><b>高股息 Top4 触发风控或月度信号</b>（每 20 交易日月度换股、<b>MA120 广度护盾切换</b>、持仓<b>超涨减半</b>、或<b>基本面排雷清仓</b>）：当天立即发信。</li>
+            <li><b>高股息 Top4 触发风控或月度信号</b>（每 20 交易日月度换股、<b>MA120 广度护盾切换</b>、<b>20股池下行波动急杀熔断切换</b>、持仓<b>超涨减半</b>、或<b>基本面排雷清仓</b>）：当天立即发信。</li>
             <li><b>每周五存活心跳</b>：即使本周没任何交易，周五也会发一封周报确认系统正常运行、汇总五策略（含双核 50/50 合成曲线）最新收益。</li>
             <li><b>系统异常报警</b>：若脚本出现未预期报错，发送红色异常邮件提醒查看 GitHub Actions 日志。</li>
           </ul>
@@ -612,14 +612,14 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     </div>
   </div>
 
-  <!-- TAB 3: AH / A-SHARE HIGH-DIVIDEND TOP4 + BREADTH SHIELD -->
+  <!-- TAB 3: AH / A-SHARE HIGH-DIVIDEND TOP4 + DUAL SHIELD -->
   <div id="tab-ah" class="hidden">
     <div class="kpi-grid" id="ah-kpis"></div>
     <div class="signal-box" id="ah-summary-box" style="border-left-color:#f59e0b;">加载中...</div>
 
     <div class="card">
       <div class="card-head">
-        <div class="card-title">一、A股高股息 20 龙头完整排位表（Top4 / Buf7 / Cap2 + 市场广度护盾 · 月度20交易日）</div>
+        <div class="card-title">一、A股高股息 20 龙头完整排位表（Top4 / Buf7 / Cap2 + 双护盾（MA120 广度半仓 + 20股池急杀熔断） · 月度20交易日）</div>
         <a href="ah_signals.html" class="small-btn" style="text-decoration:none;">打开独立简版页面 ↗</a>
       </div>
       <div class="table-wrap" id="ah-signals-table"></div>
@@ -922,7 +922,7 @@ function renderHeaderAndKpis() {
   });
 
   // 5th KPI card: Combo 50/50 pure weighted composite curve (no separate holdings)
-  const cSpec = mp.combo_spec || { name: "双核组合 50/50", formula: "50% 周频冠军M4 + 50% 高股息Top4(广度护盾)" };
+  const cSpec = mp.combo_spec || { name: "双核组合 50/50", formula: "50% 周频冠军M4 + 50% 高股息Top4(双护盾)" };
   const cEq = eqLast ? Number(eqLast.combo_m4_ah_equity || 100000) : 100000;
   const cCum = eqLast ? Number(eqLast.combo_m4_ah_cum_ret || 0) : 0;
   const cDay = eqLast ? Number(eqLast.combo_m4_ah_daily_ret || 0) : 0;
@@ -952,7 +952,7 @@ function renderHeaderAndKpis() {
       `沪深300 = <b>${Number(eqLast.bench_510300||100000).toFixed(0)}</b> | ` +
       `纳指IXIC = <b>${Number(eqLast.bench_ixic||100000).toFixed(0)}</b>` +
       ` &nbsp;|&nbsp; <a href="javascript:void(0)" onclick="switchTab('guide')" style="color:#60a5fa;text-decoration:none;font-weight:600;">📖 看五大策略白话详解 →</a>` +
-      ` &nbsp;|&nbsp; <a href="javascript:void(0)" onclick="switchTab('ah')" style="color:#fbbf24;text-decoration:none;font-weight:600;">🌏 看高股息Top4与广度护盾 →</a>`;
+      ` &nbsp;|&nbsp; <a href="javascript:void(0)" onclick="switchTab('ah')" style="color:#fbbf24;text-decoration:none;font-weight:600;">🌏 看高股息Top4与双护盾 →</a>`;
   } else {
     document.getElementById("signal-box").innerHTML = `等待首个交易日 14:45 BJT 实盘数据记录。`;
   }
@@ -2468,8 +2468,8 @@ function renderAhSection() {
       document.getElementById("ah-years-wrap").innerHTML = `<div style="font-size:0.84rem;font-weight:600;margin-bottom:6px;">分年度收益率对比（2019–2026，5 偏移均值）</div>
       <div class="table-wrap"><table><thead><tr><th>标的</th>${yKeys.map(y => `<th class="num">${y}</th>`).join("")}</tr></thead>
       <tbody>
-        <tr><td><b>Top4+广度护盾(真实含息)</b></td>${yKeys.map(y => `<td class="num ${clsColor(yrs[y])}"><b>${fmtPct(yrs[y], 1)}</b></td>`).join("")}</tr>
-        <tr><td>Top4+广度护盾(保守hfq)</td>${yKeys.map(y => `<td class="num ${clsColor(hfqYrs[y])}">${hfqYrs[y] !== undefined ? fmtPct(hfqYrs[y], 1) : "-"}</td>`).join("")}</tr>
+        <tr><td><b>Top4+双护盾(真实含息)</b></td>${yKeys.map(y => `<td class="num ${clsColor(yrs[y])}"><b>${fmtPct(yrs[y], 1)}</b></td>`).join("")}</tr>
+        <tr><td>Top4+双护盾(保守hfq)</td>${yKeys.map(y => `<td class="num ${clsColor(hfqYrs[y])}">${hfqYrs[y] !== undefined ? fmtPct(hfqYrs[y], 1) : "-"}</td>`).join("")}</tr>
         <tr><td>中证红利(H00922)</td>${yKeys.map(y => `<td class="num ${clsColor(csiYrs[y])}">${csiYrs[y] !== undefined ? fmtPct(csiYrs[y], 1) : "-"}</td>`).join("")}</tr>
       </tbody></table></div>`;
     }

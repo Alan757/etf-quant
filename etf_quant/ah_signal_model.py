@@ -1,4 +1,4 @@
-"""Refined, anti-overfitting 20-stock A-share High-Dividend Selection Model (V5 + 鳄鱼两精华 · Top4/Cap2 + 市场广度护盾 · 月度版).
+"""Refined, anti-overfitting 20-stock A-share High-Dividend Selection Model (V5 + 鳄鱼两精华 · Top4/Cap2 + 双护盾(广度+急杀熔断) · 月度版).
 
 Pure A-share high-dividend blue-chip architecture (HK strategy removed per user request):
   - Universe: 20 liquid A-share high-dividend leaders across 7 distinct sectors
@@ -12,12 +12,15 @@ Pure A-share high-dividend blue-chip architecture (HK strategy removed per user 
          + 1/3 Own 3Y Dividend Yield Percentile [Gator Essence #1]
       2. Dividend Quality & Growth (1/3): 50% ROE + 50% 1Y Dividend Growth (DPS YoY)
       3. Institutional Trend Smoothness (1/3): 50% Slope*R^2 (120d) + 50% MA120/MA250 Health
-  - Institutional Portfolio Construction + Gator Essence #2 + Market Breadth Shield:
+  - Institutional Portfolio Construction + Gator Essence #2 + Dual Shield (Breadth + Downside-Vol Breaker):
       * Top 4 holdings with Top 7 Rank Buffer (hysteresis band cuts turnover & noise)
       * Sector diversification cap: max 2 stocks per industry
       * Monthly (20 trading days) scheduled cadence + immediate intra-period trap exit
-      * Market Breadth Shield (drawdown defense): when <35% of the 20-stock universe closes above MA120,
-        scale target equity exposure down to 50% (remaining 50% stays in cash / money-fund yield)
+      * Dual Shield (drawdown & crash defense):
+          1) Market Breadth Shield (slow bear): when <35% of the 20-stock universe closes above MA120,
+             scale target equity exposure down to 50% (remaining 50% stays in cash / money-fund yield)
+          2) Downside-Volatility Breaker (crash): when the 20-stock pool's 20d annualized downside
+             semi-deviation exceeds 24%, cut target equity exposure to 0% cash; restore once it falls <18%
       * Overheated ("lost dividend halo"): DY in bottom 20% of own 3Y history AND 90d return >= +30%:
         never initiate fresh buys; halve existing holding (keep half base) and rotate freed half to
         non-overheated peers (both on rebalance days and intra-period).
@@ -734,7 +737,7 @@ def run_validation_suite(
     f_fast = {sp.code: build_stock_features(sp, ds, params={**DEFAULT_DIV_PARAMS, "ma_mid": 96, "ma_long": 200}) for sp in A_DIV_UNIVERSE}
     f_slow = {sp.code: build_stock_features(sp, ds, params={**DEFAULT_DIV_PARAMS, "ma_mid": 144, "ma_long": 300}) for sp in A_DIV_UNIVERSE}
     perturbs: list[tuple[str, dict[str, pd.DataFrame], dict[str, Any], float]] = [
-        ("Top4/Buf7/Cap2 + 市场广度护盾 (当前上线)", base_frames, {}, 0.0015),
+        ("Top4/Buf7/Cap2 + 双护盾 (当前上线)", base_frames, {}, 0.0015),
         ("Top4/Buf7/Cap2 无护盾 (对照)", base_frames, {"breadth_min": 0.0, "breadth_def_scale": 1.0}, 0.0015),
         ("Top6/Buf9/Cap2 无护盾 (上一版)", base_frames, {"top_k": 6, "buffer_k": 9, "max_single_weight": 0.30, "breadth_min": 0.0, "breadth_def_scale": 1.0}, 0.0015),
         ("Top3/Buf6/Cap1 + 广度护盾", base_frames, {"top_k": 3, "buffer_k": 6, "max_per_sector": 1, "max_single_weight": 0.40}, 0.0015),
@@ -848,7 +851,7 @@ def _write_validation_markdown(val: dict[str, Any]) -> None:
         "",
         f"- 生成时间: `{val['generated_at_bjt']} BJT`",
         "- 战略聚焦: 纯 **A 股 7 大行业 20 只高股息核心龙头**（电力公用 / 银行 / 煤炭 / 油气 / 通信 / 交运收租 / 消费家电）。",
-        "- 核心规则: 严格因果（`NOTICE_DATE` 公告日 + 除息日 + `T+1` 执行 + 单边 `15bps` 成本）；**1/3 价值安全垫（含鳄鱼精华①自身 3 年股息率历史分位） + 1/3 分红质量 + 1/3 平滑趋势（`Slope*R²` + 双均线）**，叠加 **Top4 持股 / Top7 缓冲 / 单行业≤2只 / 月度（20交易日）调仓 / 市场广度护盾（站上MA120占比<35%时权益降至50%） / 鳄鱼精华②超涨失光环减半轮换 + 反波动配权（单股上限35%）**。",
+        "- 核心规则: 严格因果（`NOTICE_DATE` 公告日 + 除息日 + `T+1` 执行 + 单边 `15bps` 成本）；**1/3 价值安全垫（含鳄鱼精华①自身 3 年股息率历史分位） + 1/3 分红质量 + 1/3 平滑趋势（`Slope*R²` + 双均线）**，叠加 **Top4 持股 / Top7 缓冲 / 单行业≤2只 / 月度（20交易日）调仓 / 双护盾（MA120 慢熊广度<35%降至半仓 + 20股池20日下行波动>24%急杀熔断空仓/<18%恢复） / 鳄鱼精华②超涨失光环减半轮换 + 反波动配权（单股上限35%）**。",
         "- 双口径透明度: 同时呈现 **真实含息口径（`raw_close + 除息日现金分红 + 现金 2.2% 年化`）** 与 **保守 `hfq` 复权口径**（5 组均匀错位起始日 0/4/8/12/16 平均）。",
         "",
     ]
@@ -856,7 +859,7 @@ def _write_validation_markdown(val: dict[str, Any]) -> None:
         lines.extend([
             "## 一（A）、真实含息全收益口径（`raw_close + 除息日分红 + 现金2.2%`，5偏移均值）",
             "",
-            "| 区间 | **Top4+广度护盾(含息)** | 20股等权(含息) | 中证红利(H00922) | **策略夏普** | **策略回撤** | **Calmar** | 平均权益仓位 |",
+            "| 区间 | **Top4+双护盾(含息)** | 20股等权(含息) | 中证红利(H00922) | **策略夏普** | **策略回撤** | **Calmar** | 平均权益仓位 |",
             "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
         ])
         for seg, slabel in (("full", "全样本 2019-2026"), ("early", "前半段 2019-2022"), ("oos", "样本外 2023-2026")):
@@ -872,7 +875,7 @@ def _write_validation_markdown(val: dict[str, Any]) -> None:
     lines.extend([
         "## 一（B）、保守 `hfq` 口径绩效对比（腾讯后复权，5偏移均值）",
         "",
-        "| 区间 | **Top4+广度护盾(hfq)** | 20股等权(hfq) | 中证红利(H00922) | **策略夏普** | 20股夏普 | 中证红利夏普 | **策略最大回撤** | 20股回撤 | 中证红利回撤 |",
+        "| 区间 | **Top4+双护盾(hfq)** | 20股等权(hfq) | 中证红利(H00922) | **策略夏普** | 20股夏普 | 中证红利夏普 | **策略最大回撤** | 20股回撤 | 中证红利回撤 |",
         "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ])
     for seg, slabel in (("full", "全样本 2019-2026"), ("early", "前半段 2019-2022"), ("oos", "样本外 2023-2026")):
@@ -895,8 +898,8 @@ def _write_validation_markdown(val: dict[str, Any]) -> None:
         lines.extend(["", "## 二、分年度收益率对比（2019–2026，5 偏移均值）", ""])
         hdr = "| 标的 | " + " | ".join(sorted(yrs.keys())) + " |"
         sep = "| :--- | " + " | ".join("---:" for _ in sorted(yrs.keys())) + " |"
-        row_t = "| **Top4+广度护盾(真实含息)** | " + " | ".join(f"{yrs[y]*100:+.1f}%" for y in sorted(yrs.keys())) + " |"
-        row_h = "| Top4+广度护盾(保守hfq) | " + " | ".join(f"{hfq_yrs[y]*100:+.1f}%" for y in sorted(yrs.keys())) + " |"
+        row_t = "| **Top4+双护盾(真实含息)** | " + " | ".join(f"{yrs[y]*100:+.1f}%" for y in sorted(yrs.keys())) + " |"
+        row_h = "| Top4+双护盾(保守hfq) | " + " | ".join(f"{hfq_yrs[y]*100:+.1f}%" for y in sorted(yrs.keys())) + " |"
         row_c = "| 中证红利(H00922) | " + " | ".join(
             f"{csi_yrs[y]*100:+.1f}%" if y in csi_yrs else "-" for y in sorted(yrs.keys())
         ) + " |"
@@ -1416,7 +1419,7 @@ def build_ah_signal_email(
         t_lines.append("- 本日无调仓、超涨减半或排雷预警。")
 
     t_lines.append("")
-    t_lines.append("【二、A股高股息 20 龙头排位表（V5+鳄鱼两精华 · 月度20日 · Top4/缓冲Top7/单行业≤2只 + 广度护盾）】")
+    t_lines.append("【二、A股高股息 20 龙头排位表（V5+鳄鱼两精华 · 月度20日 · Top4/缓冲Top7/单行业≤2只 + 双护盾(广度+急杀熔断)）】")
     for s in live_payload["signals"]:
         t_lines.append(
             f"- #{s['rank']:2d} {s['name']}({s['symbol']}) [{s['sector']}]: {s['tier_cn']} | "
@@ -1504,7 +1507,7 @@ def build_ah_signal_email(
     <div style="font-size:14px;font-weight:700;margin-bottom:8px;">一、本次触发信号（Top4 调仓 / 双护盾 / 超涨减半 / 排雷）</div>
     {cards_html}
 
-    <div style="font-size:14px;font-weight:700;margin:14px 0 6px 0;">二、A股高股息 20 龙头精细化排位表（Top4/Buf7/Cap2 + 市场广度护盾 · 单行业≤2只）</div>
+    <div style="font-size:14px;font-weight:700;margin:14px 0 6px 0;">二、A股高股息 20 龙头精细化排位表（Top4/Buf7/Cap2 + 双护盾(广度+急杀熔断) · 单行业≤2只）</div>
     <div style="overflow-x:auto;">
       <table style="width:100%;border-collapse:collapse;font-size:12px;">
         <thead>
@@ -1524,7 +1527,7 @@ def build_ah_signal_email(
     </div>
 
     <div style="margin-top:12px;padding-top:8px;border-top:1px solid #e2e8f0;font-size:11px;color:#94a3b8;">
-      注：仅在高股息 Top4 发生轮动调仓、市场广度护盾切换、超涨减半或排雷时触发。仅作量化研究参考，不构成投资建议。
+      注：仅在高股息 Top4 发生轮动调仓、双护盾(MA120广度/急杀熔断)切换、超涨减半或排雷时触发。仅作量化研究参考，不构成投资建议。
     </div>
   </div>
 </body>
@@ -1620,8 +1623,8 @@ def generate_ah_signals_html(
             <div style="margin-top:12px;">
               <h3 style="font-size:13.5px;margin:0 0 6px 0;">分年度收益率（2019–2026，5 偏移均值）</h3>
               <div class="table-wrap"><table><thead><tr><th>标的</th>{yr_cols}</tr></thead><tbody>
-                <tr><td><b>Top4+广度护盾(真实含息)</b></td>{yr_t}</tr>
-                <tr><td>Top4+广度护盾(保守hfq)</td>{yr_h}</tr>
+                <tr><td><b>Top4+双护盾(真实含息)</b></td>{yr_t}</tr>
+                <tr><td>Top4+双护盾(保守hfq)</td>{yr_h}</tr>
                 <tr><td>中证红利(H00922)</td>{yr_c}</tr>
               </tbody></table></div>
             </div>"""

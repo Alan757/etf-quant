@@ -156,7 +156,7 @@ def _load_ah_replay_for_test() -> dict | None:
             "status": "EXECUTED",
             "signal_date": st.get("last_signal_date", ""),
             "live": {
-                "model_name": st.get("model_name", "V5 + 鳄鱼两精华 · Top4/Cap2 + 市场广度护盾 (20交易日)"),
+                "model_name": st.get("model_name", "V5 + 鳄鱼两精华 · Top4/Cap2 + 双护盾(广度+急杀熔断 · 20交易日)"),
                 "signal_date": st.get("last_signal_date", ""),
                 "generated_at_bjt": st.get("updated_at_bjt", ""),
                 "last_rebal_date": st.get("last_rebal_date", ""),
