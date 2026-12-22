@@ -38,7 +38,7 @@
   - `run_ah_signals.py`：高股息 20 龙头独立运行/验证脚本（支持 `--validate`、`--dry-run`、`--test-email`）。
   - `setup_windows_task.ps1`：Windows 本机定时任务注册脚本（可选，无需依赖 GitHub）。
   - `build_*.py`：PDF 报告生成脚本（已导出至 `output/pdf/`）。
-- `.github/workflows/daily_paper.yml`：4 个错峰幂等 cron（公开仓库免费不限时长：`14:07 / 14:27 BJT` 提前预热至 `--wait-until 14:43` 吸收队列延迟 + `14:46 / 15:23 BJT` 兜底，工作日周一至周五）+ 手动触发调试入口。
+- `.github/workflows/daily_paper.yml`：4 个错峰幂等 cron（公开仓库免费不限时长：`13:53 / 14:23 BJT` 提前预热至 `--wait-until 14:43` 吸收最高 50 分钟队列延迟 + `14:46 / 15:23 BJT` 兜底，工作日周一至周五）+ 手动触发调试入口。
 
 ---
 

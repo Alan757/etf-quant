@@ -261,11 +261,12 @@ def main() -> None:
                 f"triggered={ah_res.get('triggered_count', 0)}"
             )
 
-        dash_path = generate_dashboard()
-        print(f"Dashboard updated: {dash_path}")
+        if status == "EXECUTED":
+            dash_path = generate_dashboard()
+            print(f"Dashboard updated: {dash_path}")
 
-        notify_res = send_trade_notification(res, ah_result=ah_res)
-        print(f"Notification status: {notify_res}")
+            notify_res = send_trade_notification(res, ah_result=ah_res)
+            print(f"Notification status: {notify_res}")
     except Exception:
         tb = traceback.format_exc()
         print(tb, file=sys.stderr)

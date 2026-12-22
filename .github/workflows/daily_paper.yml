@@ -3,10 +3,10 @@ name: Daily 5-Strategy Quant Paper Trading & Alerts
 on:
   schedule:
     # Public repo standard runners are free & unlimited; pre-warm early & wait until 14:43 BJT to absorb queue delay:
-    # UTC 06:07 Mon-Fri = 14:07 BJT (primary pre-warm, 36-min delay buffer)
-    - cron: "7 6 * * 1-5"
-    # UTC 06:27 Mon-Fri = 14:27 BJT (secondary pre-warm, 16-min buffer)
-    - cron: "27 6 * * 1-5"
+    # UTC 05:53 Mon-Fri = 13:53 BJT (primary pre-warm, 50-min delay buffer)
+    - cron: "53 5 * * 1-5"
+    # UTC 06:23 Mon-Fri = 14:23 BJT (secondary pre-warm, 20-min buffer)
+    - cron: "23 6 * * 1-5"
     # UTC 06:46 Mon-Fri = 14:46 BJT (pre-close direct run, zero wait)
     - cron: "46 6 * * 1-5"
     # UTC 07:23 Mon-Fri = 15:23 BJT (post-close safety net, zero wait)
@@ -32,12 +32,13 @@ concurrency:
 jobs:
   run-paper-trade:
     runs-on: ubuntu-latest
-    timeout-minutes: 55
+    timeout-minutes: 65
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
         with:
+          ref: main
           fetch-depth: 120
 
       - name: Set up Python
