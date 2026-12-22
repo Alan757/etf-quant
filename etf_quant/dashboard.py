@@ -365,7 +365,23 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     .guide-card.g-m4 { border-top-color: #0ea5e9; }
     .guide-card.g-s15 { border-top-color: #10b981; }
     .guide-card.g-ah { border-top-color: #f59e0b; }
-    .guide-card.g-combo { border-top-color: #ec4899; }
+    .guide-card.g-combo { border-top-color: #ec4899; grid-column: 1 / -1; }
+    .picker-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-bottom: 16px; }
+    .picker-box { background: var(--card); border: 1px solid var(--border); border-left: 3px solid var(--blue); border-radius: 10px; padding: 10px 13px; font-size: 0.82rem; }
+    .picker-box.pk-combo { border-left-color: #ec4899; background: rgba(236,72,153,0.06); }
+    .picker-box.pk-easy { border-left-color: #0ea5e9; }
+    .picker-box.pk-div { border-left-color: #f59e0b; }
+    .picker-lbl { font-size: 0.75rem; color: var(--muted); font-weight: 600; margin-bottom: 2px; }
+    .picker-val { font-size: 0.94rem; font-weight: 700; color: var(--text); }
+    .picker-sub { font-size: 0.76rem; color: #cbd5e1; margin-top: 2px; }
+    .s-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+    .grp-top td { border-top: 2px solid #334155; }
+    .tag-inline { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 0.69rem; font-weight: 700; margin-left: 4px; white-space: nowrap; }
+    .tag-bull { background: rgba(34,197,94,0.18); color: #86efac; }
+    .tag-mid { background: rgba(245,158,11,0.18); color: #fcd34d; }
+    .tag-weak { background: rgba(148,163,184,0.2); color: #cbd5e1; }
+    .tag-trap { background: rgba(220,38,38,0.24); color: #fca5a5; }
+    .tag-hot { background: rgba(234,88,12,0.24); color: #fdba74; }
     .guide-title { font-size: 1.08rem; font-weight: 700; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
     .guide-tag { font-size: 0.74rem; padding: 2px 8px; border-radius: 999px; background: var(--card-2); color: var(--muted); border: 1px solid var(--border); font-weight: 600; }
     .guide-sec { margin-top: 10px; font-size: 0.85rem; color: #dbe6f5; }
@@ -379,7 +395,12 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     .guide-pc-box.con { border-left: 3px solid #f59e0b; }
     .pill-sm { display: inline-block; padding: 2px 7px; border-radius: 999px; color: #fff; font-size: 0.73rem; font-weight: 700; white-space: nowrap; }
     @media (max-width: 720px) {
+      body { padding: 10px; }
+      .title { font-size: 1.12rem; }
+      .tab-btn { padding: 6px 11px; font-size: 0.8rem; }
+      .kpi-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
       .guide-grid { grid-template-columns: 1fr; }
+      .guide-card.g-combo { grid-column: auto; }
       .guide-proscons { grid-template-columns: 1fr; }
     }
   </style>
@@ -488,6 +509,24 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       <b>先用一句话看懂这五套策略的分工：</b>
       前 4 套配有<b>独立 100,000 元模拟盘（统一自 2026-12-18 同台起步）</b>——其中 ①–③ 是 <b>ETF 场内组合</b>（1 万起等比跟单），④ 是 <b>A 股高股息 Top4/Cap2 + 市场广度护盾</b>（月度调仓 + 余钱贪心凑整，含卖出万 5 印花税与除息分红自动入账）；
       第 5 套 <b>⭐ 双核组合 50/50</b> 是 <b>50% 周频冠军 M4 + 50% 高股息 Top4(广度护盾)</b> 的纯加权合成收益曲线（<b>无独立持仓</b>，靠低相关性把回撤压到 ~-11.8%）。
+    </div>
+
+    <div class="picker-grid">
+      <div class="picker-box pk-combo">
+        <div class="picker-lbl">🧭 3 秒对号入座 · 稳健低回撤主力</div>
+        <div class="picker-val">⭐⑤ 双核组合 50/50</div>
+        <div class="picker-sub">总资金对半跟 ② M4 + ④ 高股息Top4（低相关 r=0.26）</div>
+      </div>
+      <div class="picker-box pk-easy">
+        <div class="picker-lbl">🧭 3 秒对号入座 · 1 万元极简入门</div>
+        <div class="picker-val">② 周频 M4 / ③ 红利 S15</div>
+        <div class="picker-sub">场内 ETF 门槛低、一周或数天看一次最省心</div>
+      </div>
+      <div class="picker-box pk-div">
+        <div class="picker-lbl">🧭 3 秒对号入座 · 月度蓝筹收息</div>
+        <div class="picker-val">④ 高股息 Top4(广度护盾)</div>
+        <div class="picker-sub">3 万–5 万+ 可跟单，贪心凑整、一月才轮换一次</div>
+      </div>
     </div>
 
     <div class="card">
@@ -801,11 +840,19 @@ function renderHeaderAndKpis() {
     `五大策略同台追踪 (4×10万元独立交易账户 + ⭐第5策略 50/50 合成曲线，统一自 ${mp.start_date || "待启动"} 起步) | 最新日期: ${mp.last_run_date || "待运行"} | 看板更新: ${DATA.updated_at_bjt} BJT`;
   document.getElementById("regime-badge").innerHTML = `<span class="badge badge-base">4账户实盘记账 + 双核50/50合成 · 统一 SMTP 邮件推送</span>`;
 
+  const eqLast = (mp.equity_curve && mp.equity_curve.length > 0) ? mp.equity_curve[mp.equity_curve.length - 1] : null;
+  const stratColors = {
+    m1_daily: "#ef4444",
+    m4_weekly: "#0ea5e9",
+    s15_dividend: "#10b981",
+    ah_div20: "#f59e0b",
+  };
   const ahAvgDy = ahTop.length > 0 ? (ahTop.reduce((acc, x) => acc + Number(x.dy_pct || 0), 0) / ahTop.length) : 0;
   const bPct = ah.breadth_pct !== undefined ? `${Number(ah.breadth_pct).toFixed(0)}%` : "-";
   const shTxt = ah.shield_active ? "🛡️护盾半仓" : "🟢满仓";
   const kpis = mp.strategies.map(s => {
     const a = mp.accounts[s.id] || { equity: 100000, cum_ret: 0, dd: 0, cash: 100000, regime: "CASH", positions: [] };
+    const dRet = eqLast ? Number(eqLast[s.id + "_daily_ret"] || 0) : 0;
     let topH = "";
     if (s.id === "ah_div20") {
       const cnt = (a.positions || []).length;
@@ -815,17 +862,17 @@ function renderHeaderAndKpis() {
     } else {
       topH = "持仓: " + ((a.positions || []).map(p => `${p.name}(${p.code.slice(2)}) ${p.weight_pct.toFixed(0)}%`).join(" + ") || "100% 现金");
     }
+    const sc = stratColors[s.id] || "#3b82f6";
     return {
-      label: s.name,
+      label: `<span class="s-dot" style="background:${sc}"></span>${s.name}`,
       val: `${Number(a.equity).toFixed(0)} 元`,
-      sub: `累计 ${fmtPct(a.cum_ret)} | 回撤 ${(Number(a.dd)*100).toFixed(2)}%<br/>${topH}`,
+      sub: `累计 <span class="${clsColor(Number(a.cum_ret || 0))}">${fmtPct(a.cum_ret)}</span> | 今日 <span class="${clsColor(dRet)}">${fmtPct(dRet)}</span> | 回撤 ${(Number(a.dd)*100).toFixed(2)}%<br/>${topH}`,
       cls: clsColor(Number(a.cum_ret || 0)),
-      accent: "",
+      accent: `border-top:3px solid ${sc};`,
     };
   });
 
   // 5th KPI card: Combo 50/50 pure weighted composite curve (no separate holdings)
-  const eqLast = (mp.equity_curve && mp.equity_curve.length > 0) ? mp.equity_curve[mp.equity_curve.length - 1] : null;
   const cSpec = mp.combo_spec || { name: "双核组合 50/50", formula: "50% 周频冠军M4 + 50% 高股息Top4(广度护盾)" };
   const cEq = eqLast ? Number(eqLast.combo_m4_ah_equity || 100000) : 100000;
   const cCum = eqLast ? Number(eqLast.combo_m4_ah_cum_ret || 0) : 0;
@@ -834,9 +881,9 @@ function renderHeaderAndKpis() {
   kpis.push({
     label: `⭐ ${cSpec.name}`,
     val: `${cEq.toFixed(0)} 元`,
-    sub: `累计 ${fmtPct(cCum)} | 今日 ${fmtPct(cDay)} | 回撤 ${(cDd*100).toFixed(2)}%<br/>合成: ${cSpec.formula} (无独立持仓)`,
+    sub: `累计 <span class="${clsColor(cCum)}">${fmtPct(cCum)}</span> | 今日 <span class="${clsColor(cDay)}">${fmtPct(cDay)}</span> | 回撤 ${(cDd*100).toFixed(2)}%<br/>合成: ${cSpec.formula} (无独立持仓)`,
     cls: clsColor(cCum),
-    accent: "border-top:3px solid #ec4899;",
+    accent: "border-top:3px solid #ec4899;background:linear-gradient(180deg, rgba(236,72,153,0.08) 0%, var(--card) 55%);",
   });
 
   document.getElementById("paper-kpis").innerHTML = kpis.map(k => `
@@ -998,16 +1045,19 @@ function renderMpHoldings() {
   const filt = document.getElementById("mp-hold-filter").value;
   if (!mp || !mp.accounts) return;
   const sids = filt === "all" ? mp.strategies.map(s => s.id) : [filt];
+  const sCol = { m1_daily: "#ef4444", m4_weekly: "#0ea5e9", s15_dividend: "#10b981", ah_div20: "#f59e0b" };
   let rows = [];
-  sids.forEach(sid => {
+  sids.forEach((sid, gIdx) => {
     const a = mp.accounts[sid];
     if (!a) return;
+    const dot = `<span class="s-dot" style="background:${sCol[sid] || '#3b82f6'}"></span>`;
+    const gCls = gIdx > 0 ? "grp-top" : "";
     if (!a.positions || a.positions.length === 0) {
-      rows.push(`<tr><td><b>${a.name}</b></td><td>CASH</td><td>纯现金</td><td class="num">-</td><td class="num">-</td><td class="num">-</td><td class="num">${a.cash.toFixed(2)}</td><td class="num">100.0%</td><td class="num">10000.00</td><td class="num">-</td></tr>`);
+      rows.push(`<tr class="${gCls}"><td><b>${dot}${a.name}</b></td><td>CASH</td><td>纯现金</td><td class="num">-</td><td class="num">-</td><td class="num">-</td><td class="num">${a.cash.toFixed(2)}</td><td class="num">100.0%</td><td class="num">10000.00</td><td class="num">-</td></tr>`);
     } else {
-      a.positions.forEach(h => {
-        rows.push(`<tr>
-          <td><b>${a.name}</b></td><td>${h.code}</td><td>${h.name}</td><td class="num">${h.shares}</td>
+      a.positions.forEach((h, pIdx) => {
+        rows.push(`<tr class="${pIdx === 0 ? gCls : ''}">
+          <td>${pIdx === 0 ? `<b>${dot}${a.name}</b>` : `<span style="color:var(--muted);padding-left:14px;">${a.name}</span>`}</td><td>${h.code}</td><td>${h.name}</td><td class="num">${h.shares}</td>
           <td class="num">${h.avg_cost.toFixed(4)}</td><td class="num">${h.price.toFixed(4)}</td>
           <td class="num">${h.market_value.toFixed(2)}</td><td class="num">${h.weight_pct.toFixed(1)}%</td>
           <td class="num">${h.ref_10k_rmb.toFixed(0)}</td>
@@ -1016,7 +1066,7 @@ function renderMpHoldings() {
       });
       if (a.cash >= 100) {
         const cw = a.equity > 0 ? a.cash / a.equity * 100 : 0;
-        rows.push(`<tr style="color:var(--muted)"><td>${a.name}</td><td>CASH</td><td>可用现金</td><td class="num">-</td><td class="num">-</td><td class="num">-</td><td class="num">${a.cash.toFixed(2)}</td><td class="num">${cw.toFixed(1)}%</td><td class="num">${(a.cash/10).toFixed(0)}</td><td class="num">-</td></tr>`);
+        rows.push(`<tr style="color:var(--muted)"><td><span style="padding-left:14px;">${a.name}</span></td><td>CASH</td><td>可用现金</td><td class="num">-</td><td class="num">-</td><td class="num">-</td><td class="num">${a.cash.toFixed(2)}</td><td class="num">${cw.toFixed(1)}%</td><td class="num">${(a.cash/10).toFixed(0)}</td><td class="num">-</td></tr>`);
       }
     }
   });
@@ -2185,7 +2235,14 @@ function renderAhSection() {
       </tr></thead>
       <tbody>${sigs.map(s => {
         const w = Number(s.target_weight || 0);
-        const bg = w >= 0.01 ? "background:rgba(239,68,68,0.08);" : (!s.fund_ok ? "background:rgba(153,27,27,0.12);" : "");
+        const bg = w >= 0.01 ? "background:rgba(239,68,68,0.08);box-shadow:inset 3px 0 0 #ef4444;" : (!s.fund_ok ? "background:rgba(153,27,27,0.12);box-shadow:inset 3px 0 0 #991b1b;" : "");
+        const rStr = String(s.reason || "");
+        const tBadge = rStr.includes("双均线多头") ? '<span class="tag-inline tag-bull">多头</span>' : (rStr.includes("单均线震荡") ? '<span class="tag-inline tag-mid">震荡</span>' : '<span class="tag-inline tag-weak">弱势</span>');
+        const flagBadges = (!s.fund_ok ? `<span class="tag-inline tag-trap">🚫${(s.fail_reasons || []).join("·") || "排雷"}</span>` : "") + (s.is_trimmed ? '<span class="tag-inline tag-hot">✂️超涨减半</span>' : (s.overheated && s.fund_ok ? '<span class="tag-inline tag-hot">⚠️过热不追</span>' : ""));
+        const pbTxt = (s.pb !== null && s.pb !== undefined) ? `PB ${Number(s.pb).toFixed(2)}` : "PB -";
+        const roeTxt = (s.roe !== null && s.roe !== undefined) ? `ROE ${Number(s.roe).toFixed(1)}%` : "ROE -";
+        const line1 = `利差 ${Number(s.div_spread) >= 0 ? "+" : ""}${Number(s.div_spread).toFixed(2)}% · 分红同比 ${Number(s.dps_yoy_pct) >= 0 ? "+" : ""}${Number(s.dps_yoy_pct).toFixed(0)}% · ${pbTxt} · ${roeTxt}`;
+        const line2 = `Slope×R² ${Number(s.slope_r2) >= 0 ? "+" : ""}${Number(s.slope_r2).toFixed(2)} · 波动 ${Number(s.vol60_pct).toFixed(1)}%${tBadge}${flagBadges}`;
         return `<tr style="${bg}">
           <td style="padding:6px 6px;"><b>${s.rank}</b></td>
           <td style="padding:6px 6px;white-space:normal;min-width:96px;"><b>${s.name}</b><br/><span style="color:var(--muted);font-size:0.71rem">${s.symbol}·${s.sector}</span></td>
@@ -2196,7 +2253,7 @@ function renderAhSection() {
           <td class="num" style="padding:6px 6px;">${Number(s.dy_pct).toFixed(2)}%<br/><span style="color:var(--muted);font-size:0.71rem">分位${s.dy_pct_rank_3y_pct ?? 50}%</span></td>
           <td class="num ${clsColor(s.ret90_pct)}" style="padding:6px 6px;">${s.ret90_pct >= 0 ? "+" : ""}${Number(s.ret90_pct ?? 0).toFixed(1)}%</td>
           <td style="padding:6px 6px;text-align:center;font-size:0.73rem;">${s.p_value_pct}/${s.p_qual_pct}/${s.p_trend_pct}</td>
-          <td style="padding:6px 6px;white-space:normal;min-width:210px;font-size:0.72rem;color:#cbd5e1;line-height:1.4;">${s.reason}</td>
+          <td style="padding:6px 6px;white-space:normal;min-width:225px;font-size:0.72rem;color:#cbd5e1;line-height:1.5;"><div>${line1}</div><div style="margin-top:2px;">${line2}</div></td>
         </tr>`;
       }).join("")}</tbody></table>`;
   }

@@ -1218,10 +1218,66 @@ def build_notification_email(
         if delayed
         else "✅ 尾盘信号已准时生成（14:45 BJT）。如实盘跟单，请于 <b>15:00 收盘前</b>按接近卖一/买一限价单执行。"
     )
-    btn_html = (
-        f'<a href="{html.escape(dash_url)}" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;padding:6px 12px;border-radius:6px;font-size:12px;font-weight:700;margin-left:10px;">打开在线看板</a>'
-        if dash_url
+    btn_html = ""
+    if dash_url:
+        d_base = dash_url.rstrip("/")
+        btn_html = (
+            f'<a href="{html.escape(d_base)}/" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;padding:6px 11px;border-radius:6px;font-size:12px;font-weight:700;margin-left:8px;white-space:nowrap;">打开五策略看板</a>'
+            f'<a href="{html.escape(d_base)}/#guide" style="display:inline-block;background:#f1f5f9;color:#0f172a;border:1px solid #cbd5e1;text-decoration:none;padding:5px 10px;border-radius:6px;font-size:12px;font-weight:600;margin-left:6px;white-space:nowrap;">白话详解</a>'
+        )
+
+    # Compact 5-strategy Executive Summary Strip (email-safe table layout)
+    _scol = {
+        "m1_daily": "#ef4444",
+        "m4_weekly": "#0ea5e9",
+        "s15_dividend": "#10b981",
+        "ah_div20": "#f59e0b",
+    }
+    _sshort = {
+        "m1_daily": "M1 日频",
+        "m4_weekly": "M4 周频",
+        "s15_dividend": "S15 红利",
+        "ah_div20": "高股息Top4",
+    }
+    strip_cells = []
+    for sid, _ in STRATEGY_SPECS:
+        si = smap.get(sid)
+        if not si:
+            continue
+        col = _scol.get(sid, "#2563eb")
+        tc = int(si.get("trades_count", 0))
+        act_tag = f"调仓 {tc} 笔" if tc > 0 else ("护盾切换" if (sid == "ah_div20" and ah_has_real_action) else "稳态持有")
+        act_bg = "#fef2f2" if tc > 0 else "#f1f5f9"
+        act_fg = "#b91c1c" if tc > 0 else "#475569"
+        strip_cells.append(
+            f'<td style="width:20%;padding:7px 6px;border:1px solid #e2e8f0;border-top:3px solid {col};background:#ffffff;vertical-align:top;">'
+            f'<div style="font-size:11.5px;font-weight:700;color:#0f172a;white-space:nowrap;">'
+            f'<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:{col};margin-right:4px;vertical-align:middle;"></span>{html.escape(_sshort.get(sid, si["name"]))}</div>'
+            f'<div style="font-size:15px;font-weight:700;color:{_pct_color(si["cum_ret"])};margin-top:3px;">{_fmt_pct_signed(si["cum_ret"])}</div>'
+            f'<div style="font-size:10.5px;color:#64748b;margin-top:1px;">今日 <span style="color:{_pct_color(si["daily_ret"])};font-weight:600;">{_fmt_pct_signed(si["daily_ret"])}</span></div>'
+            f'<div style="margin-top:4px;"><span style="display:inline-block;padding:1px 5px;border-radius:4px;background:{act_bg};color:{act_fg};font-size:10px;font-weight:600;">{act_tag}</span></div>'
+            f'</td>'
+        )
+    if combo_sum:
+        strip_cells.append(
+            f'<td style="width:20%;padding:7px 6px;border:1px solid #fbcfe8;border-top:3px solid #ec4899;background:#fdf2f8;vertical-align:top;">'
+            f'<div style="font-size:11.5px;font-weight:700;color:#9d174d;white-space:nowrap;">⭐ 双核50/50</div>'
+            f'<div style="font-size:15px;font-weight:700;color:{_pct_color(combo_sum["cum_ret"])};margin-top:3px;">{_fmt_pct_signed(combo_sum["cum_ret"])}</div>'
+            f'<div style="font-size:10.5px;color:#831843;margin-top:1px;">今日 <span style="color:{_pct_color(combo_sum["daily_ret"])};font-weight:600;">{_fmt_pct_signed(combo_sum["daily_ret"])}</span></div>'
+            f'<div style="margin-top:4px;"><span style="display:inline-block;padding:1px 5px;border-radius:4px;background:#fce7f3;color:#9d174d;font-size:10px;font-weight:600;">M4+Top4合成</span></div>'
+            f'</td>'
+        )
+    exec_strip_html = (
+        '<table style="width:100%;border-collapse:separate;border-spacing:5px 0;margin:0 -5px 14px -5px;">'
+        f'<tr>{"".join(strip_cells)}</tr></table>'
+        if strip_cells
         else ""
+    )
+
+    sec1_badge = (
+        f'<span style="display:inline-block;margin-left:8px;padding:2px 8px;border-radius:999px;background:#fef2f2;border:1px solid #fca5a5;color:#b91c1c;font-size:11px;font-weight:700;vertical-align:middle;">🔴 今日需操作（共 {len(all_trades)} 笔）</span>'
+        if all_trades
+        else '<span style="display:inline-block;margin-left:8px;padding:2px 8px;border-radius:999px;background:#ecfdf5;border:1px solid #6ee7b7;color:#047857;font-size:11px;font-weight:700;vertical-align:middle;">✅ 今日无需动手</span>'
     )
 
     cards_html = ""
@@ -1244,7 +1300,7 @@ def build_notification_email(
                     f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;">{tr["shares"]:,}</td>'
                     f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;">{tr["exec_price"]:.4f}</td>'
                     f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;">{tr["amount"]:,.2f}</td>'
-                    f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;font-weight:700;">{tr["amount"]/10:,.0f}</td>'
+                    f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;font-weight:700;background:#eff6ff;color:#1e3a8a;">{tr["amount"]/10:,.0f}</td>'
                     f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;">{tr["commission"]:.2f}</td>'
                     f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;">{pnl_cell}</td>'
                     f"</tr>"
@@ -1273,7 +1329,7 @@ def build_notification_email(
                       <th style="padding:6px 8px;text-align:right;">股数(10万)</th>
                       <th style="padding:6px 8px;text-align:right;">参考盘口价</th>
                       <th style="padding:6px 8px;text-align:right;">金额(元)</th>
-                      <th style="padding:6px 8px;text-align:right;">1万参考(元)</th>
+                      <th style="padding:6px 8px;text-align:right;background:#1d4ed8;">1万参考(元)</th>
                       <th style="padding:6px 8px;text-align:right;">佣金</th>
                       <th style="padding:6px 8px;text-align:right;">已实现盈亏</th>
                     </tr>
@@ -1496,8 +1552,9 @@ def build_notification_email(
       {banner_txt}
     </div>
     {inact_banner_html}
+    {exec_strip_html}
 
-    <div style="font-size:14px;font-weight:700;color:#0f172a;margin-bottom:8px;">一、四交易账户调仓前后仓位与操作指令（各 10 万元模拟盘，附 1 万元参考）</div>
+    <div style="font-size:14px;font-weight:700;color:#0f172a;margin-bottom:8px;">一、四交易账户调仓前后仓位与操作指令（各 10 万元，附 1 万元参考）{sec1_badge}</div>
     {cards_html}
 
     <div style="font-size:14px;font-weight:700;color:#0f172a;margin:14px 0 8px 0;">二、五大策略 vs 静态持有纳指 / 沪深300 实时收益率对比（同起点 100,000 元）</div>
@@ -1505,14 +1562,14 @@ def build_notification_email(
       <table style="width:100%;border-collapse:collapse;font-size:12px;">
         <thead>
           <tr style="background:#0f172a;color:#ffffff;">
-            <th style="padding:7px 8px;text-align:left;">策略 / 基准</th>
-            <th style="padding:7px 8px;text-align:right;">当前资产(元)</th>
-            <th style="padding:7px 8px;text-align:right;">累计实时收益率</th>
-            <th style="padding:7px 8px;text-align:right;">当日涨跌</th>
-            <th style="padding:7px 8px;text-align:right;">相对纳指ETF超额</th>
-            <th style="padding:7px 8px;text-align:right;">相对沪深300超额</th>
-            <th style="padding:7px 8px;text-align:right;">当前回撤</th>
-            <th style="padding:7px 8px;text-align:left;">当前持仓</th>
+            <th style="padding:7px 8px;text-align:left;white-space:nowrap;">策略 / 基准</th>
+            <th style="padding:7px 8px;text-align:right;white-space:nowrap;">当前资产(元)</th>
+            <th style="padding:7px 8px;text-align:right;white-space:nowrap;">累计收益</th>
+            <th style="padding:7px 8px;text-align:right;white-space:nowrap;">当日</th>
+            <th style="padding:7px 8px;text-align:right;white-space:nowrap;">超额纳指</th>
+            <th style="padding:7px 8px;text-align:right;white-space:nowrap;">超额300</th>
+            <th style="padding:7px 8px;text-align:right;white-space:nowrap;">回撤</th>
+            <th style="padding:7px 8px;text-align:left;">当前持仓 / 合成说明</th>
           </tr>
         </thead>
         <tbody>{''.join(cmp_rows)}</tbody>
