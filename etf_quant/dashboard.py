@@ -175,8 +175,8 @@ def generate_dashboard() -> str:
     m_dec_df = _safe_read_csv(MULTI_DECISIONS_PATH)
     m_tr_df = _safe_read_csv(MULTI_TRADES_PATH)
     m_eq_records = m_eq_df.fillna(0).to_dict(orient="records") if not m_eq_df.empty else []
-    m_dec_records = m_dec_df.fillna("").iloc[::-1].head(250).to_dict(orient="records") if not m_dec_df.empty else []
-    m_tr_records = m_tr_df.fillna("").iloc[::-1].head(300).to_dict(orient="records") if not m_tr_df.empty else []
+    m_dec_records = m_dec_df.fillna("").iloc[::-1].head(1000).to_dict(orient="records") if not m_dec_df.empty else []
+    m_tr_records = m_tr_df.fillna("").iloc[::-1].head(1000).to_dict(orient="records") if not m_tr_df.empty else []
 
     m_accounts: dict[str, Any] = {}
     for sid, sname in STRATEGY_SPECS:
@@ -343,6 +343,14 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       font-size: 0.78rem; color: var(--text); display: none; z-index: 10; white-space: nowrap;
     }
     .table-wrap { overflow-x: auto; }
+    .filter-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .chk-pill { display: inline-flex; align-items: center; gap: 4px; font-size: 0.8rem; color: var(--muted); cursor: pointer; user-select: none; background: var(--card-2); border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; }
+    .chk-pill input { accent-color: var(--accent); cursor: pointer; }
+    .pager { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--border); font-size: 0.8rem; color: var(--muted); }
+    .pager-btns { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .pg-btn { background: var(--card-2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 3px 10px; font-size: 0.78rem; cursor: pointer; transition: border-color .15s, color .15s; }
+    .pg-btn:hover:not(:disabled) { border-color: var(--accent); color: #93c5fd; }
+    .pg-btn:disabled { opacity: 0.38; cursor: not-allowed; }
     table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
     th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--border); white-space: nowrap; }
     th { color: var(--muted); font-weight: 600; background: var(--card-2); }
@@ -463,33 +471,51 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     <div class="card">
       <div class="card-head">
         <div class="card-title">每次操作记录（4 个交易账户买卖明细、成交价、佣金/印花税与已实现盈亏）</div>
-        <div>
-          <select id="mp-trade-filter" onchange="renderMpTrades()" style="background:var(--card-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:0.82rem;">
+        <div class="filter-bar">
+          <select id="mp-trade-action" onchange="mpTradePage=1;renderMpTrades()" style="background:var(--card-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:0.82rem;">
+            <option value="all">全部买卖</option>
+            <option value="BUY">仅买入</option>
+            <option value="SELL">仅卖出</option>
+          </select>
+          <select id="mp-trade-filter" onchange="mpTradePage=1;renderMpTrades()" style="background:var(--card-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:0.82rem;">
             <option value="all">全部 4 个交易账户</option>
             <option value="m1_daily">日频冠军 M1</option>
             <option value="m4_weekly">周频冠军 M4</option>
             <option value="s15_dividend">红利冠军 S15</option>
             <option value="ah_div20">高股息 Top4(广度护盾)</option>
           </select>
+          <select id="mp-trade-size" onchange="mpTradePage=1;renderMpTrades()" style="background:var(--card-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:0.82rem;">
+            <option value="10">10 条/页</option>
+            <option value="20" selected>20 条/页</option>
+            <option value="50">50 条/页</option>
+          </select>
         </div>
       </div>
       <div class="table-wrap" id="trades-table"></div>
+      <div class="pager" id="trades-pager"></div>
     </div>
 
     <div class="card">
       <div class="card-head">
         <div class="card-title">每日策略判定档案（目标仓位、实际仓位、溢价差与信号理由）</div>
-        <div>
-          <select id="mp-dec-filter" onchange="renderMpDecisions()" style="background:var(--card-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:0.82rem;">
+        <div class="filter-bar">
+          <label class="chk-pill"><input type="checkbox" id="mp-dec-rebal-only" onchange="mpDecPage=1;renderMpDecisions()"> 仅看调仓日</label>
+          <select id="mp-dec-filter" onchange="mpDecPage=1;renderMpDecisions()" style="background:var(--card-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:0.82rem;">
             <option value="all">全部 4 个交易账户</option>
             <option value="m1_daily">日频冠军 M1</option>
             <option value="m4_weekly">周频冠军 M4</option>
             <option value="s15_dividend">红利冠军 S15</option>
             <option value="ah_div20">高股息 Top4(广度护盾)</option>
           </select>
+          <select id="mp-dec-size" onchange="mpDecPage=1;renderMpDecisions()" style="background:var(--card-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:0.82rem;">
+            <option value="10">10 条/页</option>
+            <option value="20" selected>20 条/页</option>
+            <option value="50">50 条/页</option>
+          </select>
         </div>
       </div>
       <div class="table-wrap" id="decisions-table"></div>
+      <div class="pager" id="decisions-pager"></div>
     </div>
 
     <div class="card">
@@ -1075,17 +1101,52 @@ function renderMpHoldings() {
     <tbody>${rows.join("")}</tbody></table>`;
 }
 
+let mpTradePage = 1;
+let mpDecPage = 1;
+
+function setMpTradePage(p) { mpTradePage = p; renderMpTrades(); }
+function setMpDecPage(p) { mpDecPage = p; renderMpDecisions(); }
+
+function renderPager(elId, totalItems, page, pageSize, setPageFnName) {
+  const el = document.getElementById(elId);
+  if (!el) return;
+  if (totalItems <= 0) { el.innerHTML = ""; return; }
+  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+  const cur = Math.min(Math.max(1, page), totalPages);
+  const start = (cur - 1) * pageSize;
+  const end = Math.min(totalItems, start + pageSize);
+  el.innerHTML = `
+    <div>共 <b>${totalItems}</b> 条 · 第 ${start + 1}–${end} 条（第 <b>${cur}</b> / ${totalPages} 页）</div>
+    <div class="pager-btns">
+      <button type="button" class="pg-btn" ${cur <= 1 ? "disabled" : ""} onclick="${setPageFnName}(1)">首页</button>
+      <button type="button" class="pg-btn" ${cur <= 1 ? "disabled" : ""} onclick="${setPageFnName}(${cur - 1})">上一页</button>
+      <button type="button" class="pg-btn" ${cur >= totalPages ? "disabled" : ""} onclick="${setPageFnName}(${cur + 1})">下一页</button>
+      <button type="button" class="pg-btn" ${cur >= totalPages ? "disabled" : ""} onclick="${setPageFnName}(${totalPages})">末页</button>
+    </div>`;
+}
+
 function renderMpTrades() {
   const mp = DATA.multi_paper;
   const filt = document.getElementById("mp-trade-filter").value;
-  const list = (mp && mp.trades ? mp.trades : []).filter(t => filt === "all" || t.strategy === filt);
+  const actFilt = (document.getElementById("mp-trade-action") || {}).value || "all";
+  const pageSize = Number((document.getElementById("mp-trade-size") || {}).value || 20);
+  const list = (mp && mp.trades ? mp.trades : []).filter(t =>
+    (filt === "all" || t.strategy === filt) && (actFilt === "all" || t.action === actFilt)
+  );
   if (list.length === 0) {
     document.getElementById("trades-table").innerHTML = `<div class="empty-msg">暂无成交记录</div>`;
+    renderPager("trades-pager", 0, 1, pageSize, "setMpTradePage");
     return;
   }
+  const totalPages = Math.max(1, Math.ceil(list.length / pageSize));
+  if (mpTradePage > totalPages) mpTradePage = totalPages;
+  if (mpTradePage < 1) mpTradePage = 1;
+  const start = (mpTradePage - 1) * pageSize;
+  const end = Math.min(list.length, start + pageSize);
+  const pageList = list.slice(start, end);
   document.getElementById("trades-table").innerHTML = `<table>
     <thead><tr><th>日期</th><th>策略</th><th>方向</th><th>标的</th><th class="num">股数</th><th class="num">成交价</th><th class="num">金额(元)</th><th class="num">佣金</th><th class="num">已实现盈亏</th><th>原因</th></tr></thead>
-    <tbody>${list.map(t => `<tr>
+    <tbody>${pageList.map(t => `<tr>
       <td>${t.date}</td><td><b>${t.strategy_name || t.strategy}</b></td>
       <td class="${t.action === 'BUY' ? 'pos' : 'neg'}"><b>${t.action}</b></td>
       <td>${t.name}(${String(t.code).slice(2)})</td><td class="num">${t.shares}</td>
@@ -1094,19 +1155,31 @@ function renderMpTrades() {
       <td class="num ${clsColor(Number(t.realized_pnl||0))}">${t.action === 'SELL' ? (Number(t.realized_pnl)>=0?"+":"") + Number(t.realized_pnl).toFixed(2) : "-"}</td>
       <td style="white-space:normal;min-width:180px;color:var(--muted)">${t.reason || ""}</td>
     </tr>`).join("")}</tbody></table>`;
+  renderPager("trades-pager", list.length, mpTradePage, pageSize, "setMpTradePage");
 }
 
 function renderMpDecisions() {
   const mp = DATA.multi_paper;
   const filt = document.getElementById("mp-dec-filter").value;
-  const list = (mp && mp.decisions ? mp.decisions : []).filter(d => filt === "all" || d.strategy === filt);
+  const rebalOnly = Boolean((document.getElementById("mp-dec-rebal-only") || {}).checked);
+  const pageSize = Number((document.getElementById("mp-dec-size") || {}).value || 20);
+  const list = (mp && mp.decisions ? mp.decisions : []).filter(d =>
+    (filt === "all" || d.strategy === filt) && (!rebalOnly || d.action_type === "REBALANCE")
+  );
   if (list.length === 0) {
-    document.getElementById("decisions-table").innerHTML = `<div class="empty-msg">暂无判定档案</div>`;
+    document.getElementById("decisions-table").innerHTML = `<div class="empty-msg">暂无符合条件的判定档案</div>`;
+    renderPager("decisions-pager", 0, 1, pageSize, "setMpDecPage");
     return;
   }
+  const totalPages = Math.max(1, Math.ceil(list.length / pageSize));
+  if (mpDecPage > totalPages) mpDecPage = totalPages;
+  if (mpDecPage < 1) mpDecPage = 1;
+  const start = (mpDecPage - 1) * pageSize;
+  const end = Math.min(list.length, start + pageSize);
+  const pageList = list.slice(start, end);
   document.getElementById("decisions-table").innerHTML = `<table>
     <thead><tr><th>日期</th><th>策略</th><th>动作</th><th class="num">总资产</th><th class="num">累计</th><th>操作前仓位</th><th>操作后仓位</th><th class="num">513100/513500溢价差</th><th>信号说明</th></tr></thead>
-    <tbody>${list.map(d => `<tr>
+    <tbody>${pageList.map(d => `<tr>
       <td>${d.date}</td><td><b>${d.strategy_name || d.strategy}</b></td>
       <td>${d.action_type === 'REBALANCE' ? '<span class="pos">调仓(' + d.trade_count + '笔)</span>' : '持有'}</td>
       <td class="num">${Number(d.equity).toFixed(0)}</td>
@@ -1116,6 +1189,7 @@ function renderMpDecisions() {
       <td class="num">${Number(d.prem_513100).toFixed(1)}% / ${Number(d.prem_513500).toFixed(1)}% (${Number(d.prem_spread)>=0?"+":""}${Number(d.prem_spread).toFixed(1)}%)</td>
       <td style="white-space:normal;min-width:180px;color:var(--muted)">${d.reason || ""}</td>
     </tr>`).join("")}</tbody></table>`;
+  renderPager("decisions-pager", list.length, mpDecPage, pageSize, "setMpDecPage");
 }
 
 function renderPaperSection() {
