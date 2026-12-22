@@ -84,6 +84,8 @@ COMBO_SPEC: tuple[str, str, str] = (
     "双核组合 50/50",
     "50% 周频冠军M4 + 50% 高股息Top4(双护盾)",
 )
+COMBO_REBAL_BAND = 0.10        # Alert when |w_m4 - 0.50| >= 10% (i.e. >= 60/40 or <= 40/60)
+COMBO_REBAL_CLEAR_BAND = 0.08  # Clear hysteresis latch once ratio returns inside 58/42
 
 BENCH_SPECS: list[tuple[str, str, str]] = [
     ("bench_513100", "sh513100", "纳指ETF (513100)"),
@@ -842,9 +844,34 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
             "reason": reason,
         }
 
-    # Strategy #5: pure weighted composite equity curve (50% M4 + 50% AH Top4 Breadth Shield)
-    combo_eq = round(0.5 * float(eq_row["m4_weekly_equity"]) + 0.5 * float(eq_row["ah_div20_equity"]), 2)
+    # Strategy #5: virtual-leg 60/40 (±10%) threshold-rebalanced composite (50% M4 + 50% AH Top4 Dual Shield)
     cs = state.setdefault("combo_state", {"prev_val": INITIAL_PAPER_CAPITAL, "peak_val": INITIAL_PAPER_CAPITAL})
+    if "leg_m4" in cs and "leg_ah" in cs:
+        leg_m4 = float(cs["leg_m4"]) * (1.0 + float(eq_row["m4_weekly_daily_ret"]))
+        leg_ah = float(cs["leg_ah"]) * (1.0 + float(eq_row["ah_div20_daily_ret"]))
+    else:
+        leg_m4 = 0.5 * float(eq_row["m4_weekly_equity"])
+        leg_ah = 0.5 * float(eq_row["ah_div20_equity"])
+    prev_imb = bool(cs.get("imbalance_active", False))
+    c_bal = compute_combo_balance(leg_m4, leg_ah, prev_active=prev_imb)
+    if c_bal["imbalanced"]:
+        tot_pre = leg_m4 + leg_ah
+        xfer_cost = abs(leg_m4 - 0.5 * tot_pre) * 0.0015
+        tot_after = tot_pre - xfer_cost
+        leg_m4 = 0.5 * tot_after
+        leg_ah = 0.5 * tot_after
+        cs["last_rebal_date"] = trade_date
+        cs["last_rebal_ratio"] = c_bal["ratio_str"]
+        cs["rebal_count"] = int(cs.get("rebal_count", 0)) + 1
+        cs["imbalance_active"] = False
+        c_bal["rebalanced_today"] = True
+        c_bal["urgent_send"] = True
+    else:
+        cs["imbalance_active"] = bool(c_bal["next_active"])
+        c_bal["rebalanced_today"] = False
+    cs["leg_m4"] = round(leg_m4, 2)
+    cs["leg_ah"] = round(leg_ah, 2)
+    combo_eq = round(leg_m4 + leg_ah, 2)
     c_prev = float(cs.get("prev_val", INITIAL_PAPER_CAPITAL))
     c_peak = max(float(cs.get("peak_val", INITIAL_PAPER_CAPITAL)), combo_eq)
     c_cum = (combo_eq / INITIAL_PAPER_CAPITAL) - 1.0
@@ -864,6 +891,7 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         "cum_ret": round(c_cum, 6),
         "daily_ret": round(c_daily, 6),
         "dd": round(c_dd, 6),
+        "balance": c_bal,
     }
 
     # Update normalized 100,000 RMB benchmarks (with full cum_ret / daily_ret / dd)
@@ -1070,6 +1098,66 @@ def get_cron_pat_expiry(today_str: str | None = None) -> dict[str, Any]:
     }
 
 
+def compute_combo_balance(
+    m4_equity: float,
+    ah_equity: float,
+    *,
+    prev_active: bool = False,
+    band: float = COMBO_REBAL_BAND,
+    clear_band: float = COMBO_REBAL_CLEAR_BAND,
+) -> dict[str, Any]:
+    """Compute live M4 vs AH High-Dividend ratio and 60/40 (±10%) imbalance alert with 58/42 hysteresis."""
+    m4_val = max(0.0, float(m4_equity))
+    ah_val = max(0.0, float(ah_equity))
+    total = m4_val + ah_val
+    if total <= 0:
+        return {
+            "w_m4": 0.5,
+            "w_ah": 0.5,
+            "w_m4_pct": 50.0,
+            "w_ah_pct": 50.0,
+            "drift_pct": 0.0,
+            "imbalanced": False,
+            "severe": False,
+            "prev_active": bool(prev_active),
+            "next_active": False,
+            "urgent_send": False,
+            "heavy_side": "② 周频冠军 M4",
+            "light_side": "④ 高股息 Top4(双护盾)",
+            "transfer_pct": 0.0,
+            "ratio_str": "50.0/50.0",
+            "short_ratio": "50/50",
+        }
+    w_m4 = m4_val / total
+    w_ah = 1.0 - w_m4
+    drift = abs(w_m4 - 0.50)
+    imbalanced = drift >= band
+    severe = drift >= 0.15
+    next_active = True if imbalanced else (False if drift < clear_band else bool(prev_active))
+    urgent_send = bool(imbalanced and (not prev_active))
+    heavy_side = "② 周频冠军 M4" if w_m4 >= 0.50 else "④ 高股息 Top4(双护盾)"
+    light_side = "④ 高股息 Top4(双护盾)" if w_m4 >= 0.50 else "② 周频冠军 M4"
+    w_m4_pct = round(w_m4 * 100.0, 1)
+    w_ah_pct = round(w_ah * 100.0, 1)
+    return {
+        "w_m4": round(w_m4, 6),
+        "w_ah": round(w_ah, 6),
+        "w_m4_pct": w_m4_pct,
+        "w_ah_pct": w_ah_pct,
+        "drift_pct": round(drift * 100.0, 1),
+        "imbalanced": imbalanced,
+        "severe": severe,
+        "prev_active": bool(prev_active),
+        "next_active": next_active,
+        "urgent_send": urgent_send,
+        "heavy_side": heavy_side,
+        "light_side": light_side,
+        "transfer_pct": round(drift * 100.0, 1),
+        "ratio_str": f"{w_m4_pct:.1f}/{w_ah_pct:.1f}",
+        "short_ratio": f"{w_m4*100:.0f}/{w_ah*100:.0f}",
+    }
+
+
 def build_notification_email(
     result: dict[str, Any],
     *,
@@ -1078,8 +1166,9 @@ def build_notification_email(
     ah_result: dict[str, Any] | None = None,
     inactivity: dict[str, Any] | None = None,
     pat_expiry: dict[str, Any] | None = None,
+    combo_balance: dict[str, Any] | None = None,
 ) -> tuple[str, str, str]:
-    """Build (subject, text_body, html_body) covering 5 strategies + 60-day inactivity & PAT expiry alerts."""
+    """Build (subject, text_body, html_body) covering 5 strategies + 60/40 imbalance, 60-day inactivity & PAT expiry alerts."""
     trade_date = result.get("trade_date", "")
     inact = inactivity if inactivity is not None else get_human_commit_inactivity(trade_date or None)
     inact_warn = bool(inact.get("warn", False))
@@ -1095,6 +1184,17 @@ def build_notification_email(
     delayed = bool(result.get("is_delayed", False)) if is_delayed is None else bool(is_delayed)
     smap = result.get("summary_by_strat", {})
     combo_sum = result.get("combo_summary") or {}
+    c_bal = combo_balance or combo_sum.get("balance")
+    if not c_bal:
+        c_bal = compute_combo_balance(
+            float(smap.get("m4_weekly", {}).get("equity", INITIAL_PAPER_CAPITAL)),
+            float(smap.get("ah_div20", {}).get("equity", INITIAL_PAPER_CAPITAL)),
+        )
+    imb_warn = bool(c_bal.get("imbalanced", False))
+    imb_severe = bool(c_bal.get("severe", False))
+    imb_w_m4 = float(c_bal.get("w_m4_pct", 50.0))
+    imb_w_ah = float(c_bal.get("w_ah_pct", 50.0))
+    imb_short = str(c_bal.get("short_ratio", "50/50"))
     bmap = result.get("bench_summary", {})
     all_trades = result.get("executed_trades", [])
     prem_nq = float(result.get("prem_513100", 0.0))
@@ -1146,6 +1246,8 @@ def build_notification_email(
             subject = f"[🔑cron-job Token续期提醒] {trade_date} | 距到期仅剩 {pat_left} 天({pat_exp})，请更换 GitHub Token"
         else:
             subject = f"[🚨cron-job Token已过期] {trade_date} | 已于 {pat_exp} 到期，请立即更换 GitHub Token"
+    elif imb_warn:
+        subject = f"[⚖️双核50/50仓位失衡提醒] {trade_date} | M4 {imb_w_m4:.1f}% / 高股息 {imb_w_ah:.1f}%（建议调回50/50）"
     else:
         subject = f"[五策略日报] {trade_date} | 今日无调仓 · 实时收益汇总"
 
@@ -1153,6 +1255,8 @@ def build_notification_email(
         subject += f" · ⚠️60天续期剩{inact_left}天"
     if pat_warn and not subject.startswith(("[🔑cron-job Token", "[🚨cron-job Token")):
         subject += f" · 🔑Token剩{pat_left}天" if pat_left > 0 else " · 🚨Token已过期"
+    if imb_warn and not subject.startswith("[⚖️双核50/50仓位失衡提醒]"):
+        subject = f"[⚖️仓位失衡{imb_short}] " + subject
 
     # Benchmark reference returns for excess-return columns
     nq_cum = float(bmap.get("bench_513100", {}).get("cum_ret", 0.0))
@@ -1176,6 +1280,11 @@ def build_notification_email(
             f"🔑 cron-job.org GitHub Token 续期提醒: 到期日 {pat_exp}（{pat_state}）。"
             "请打开 https://github.com/settings/personal-access-tokens/new 新建 Fine-grained Token（仅勾选 Alan757/etf-quant，Actions: Read and write），"
             "替换 cron-job.org Header 中的 Authorization: Bearer ...，并在 GitHub 仓库 Settings -> Variables 更新 CRON_PAT_EXPIRE_DATE。"
+        )
+    if imb_warn:
+        t_lines.append(
+            f"⚖️ 双核 50/50 仓位失衡提醒: 当前实时配比 ② M4 {imb_w_m4:.1f}% / ④ 高股息 {imb_w_ah:.1f}%（已偏离 60/40 边界）。"
+            f"建议将超配的 {c_bal['heavy_side']} 约 {c_bal['transfer_pct']:.1f}% 总资金划转至 {c_bal['light_side']}（或用新增资金优先补仓 {c_bal['light_side']}），恢复 50/50 平衡。"
         )
     if dash_url:
         t_lines.append(f"在线看板(含四策略白话详解): {dash_url}")
@@ -1327,12 +1436,15 @@ def build_notification_email(
             f'</td>'
         )
     if combo_sum:
+        imb_pill_bg = "#fef2f2" if imb_severe else ("#fffbeb" if imb_warn else "#fce7f3")
+        imb_pill_fg = "#b91c1c" if imb_severe else ("#b45309" if imb_warn else "#9d174d")
+        imb_pill_txt = f"⚖️ 失衡 {imb_short}" if imb_warn else f"配比 {imb_w_m4:.0f}/{imb_w_ah:.0f}"
         strip_cells.append(
             f'<td style="width:20%;padding:7px 6px;border:1px solid #fbcfe8;border-top:3px solid #ec4899;background:#fdf2f8;vertical-align:top;">'
             f'<div style="font-size:11.5px;font-weight:700;color:#9d174d;white-space:nowrap;">⭐ 双核50/50</div>'
             f'<div style="font-size:15px;font-weight:700;color:{_pct_color(combo_sum["cum_ret"])};margin-top:3px;">{_fmt_pct_signed(combo_sum["cum_ret"])}</div>'
             f'<div style="font-size:10.5px;color:#831843;margin-top:1px;">今日 <span style="color:{_pct_color(combo_sum["daily_ret"])};font-weight:600;">{_fmt_pct_signed(combo_sum["daily_ret"])}</span></div>'
-            f'<div style="margin-top:4px;"><span style="display:inline-block;padding:1px 5px;border-radius:4px;background:#fce7f3;color:#9d174d;font-size:10px;font-weight:600;">M4+Top4合成</span></div>'
+            f'<div style="margin-top:4px;"><span style="display:inline-block;padding:1px 5px;border-radius:4px;background:{imb_pill_bg};color:{imb_pill_fg};font-size:10px;font-weight:600;">{imb_pill_txt}</span></div>'
             f'</td>'
         )
     exec_strip_html = (
@@ -1635,9 +1747,29 @@ def build_notification_email(
             hb_pat_txt = f" cron-job Token 已过期 {abs(pat_left)} 天（{html.escape(pat_exp)}），请立即更换。"
     else:
         hb_pat_txt = ""
+    combo_imb_banner_html = ""
+    if imb_warn:
+        ib_bg = "#fef2f2" if imb_severe else "#fffbeb"
+        ib_bd = "#dc2626" if imb_severe else "#d97706"
+        ib_fg = "#991b1b" if imb_severe else "#92400e"
+        ib_tag = "严重失衡(≥65/35)" if imb_severe else "已达失衡阈值(≥60/40)"
+        combo_imb_banner_html = (
+            f'<div style="background:{ib_bg};border:1px solid {ib_bd};border-left:4px solid {ib_bd};'
+            f'border-radius:6px;padding:9px 12px;font-size:12.5px;color:{ib_fg};margin-bottom:14px;">'
+            f'<b>⚖️ 双核 50/50 仓位失衡提醒（{ib_tag}）：</b>当前模拟盘实时配比为 '
+            f'<b>② 周频冠军 M4 {imb_w_m4:.1f}% / ④ 高股息 Top4(双护盾) {imb_w_ah:.1f}%</b>。'
+            f'建议将超配的 <b>{html.escape(c_bal["heavy_side"])}</b> 约 <b>{c_bal["transfer_pct"]:.1f}%</b> 总资金划转至 '
+            f'<b>{html.escape(c_bal["light_side"])}</b>（或用新增资金优先补仓 <b>{html.escape(c_bal["light_side"])}</b>），恢复 50/50 平衡。'
+            f'<span style="font-size:11.5px;display:block;margin-top:3px;">回测依据：12.5 年（2014–2026）仅触发 2 次，年化 +23.52%、最大回撤由 -15.56% 压至 -13.79%，修复期由 125 天缩至 69 天；触发后模拟盘自动按 50/50 复位，避免重复刷屏。</span>'
+            f'</div>'
+        )
+
+    hb_combo_txt = (
+        f" 双核实时配比 M4 {imb_w_m4:.1f}% / 高股息 {imb_w_ah:.1f}%（{'⚠️已超60/40阈值' if imb_warn else '正常，偏离≥60/40自动预警'}）。"
+    )
     hb_note = (
         '<div style="margin-top:10px;font-size:11px;color:#64748b;">'
-        f"💓 周五存活心跳：五策略系统运行正常。{hb_inact_txt}{hb_pat_txt}"
+        f"💓 周五存活心跳：五策略系统运行正常。{hb_inact_txt}{hb_pat_txt}{hb_combo_txt}"
         "</div>"
         if is_heartbeat
         else ""
@@ -1659,6 +1791,7 @@ def build_notification_email(
     <div style="background:{banner_bg};border:1px solid {banner_bd};border-left:4px solid {banner_bd};border-radius:6px;padding:8px 12px;font-size:12.5px;color:{banner_fg};margin-bottom:14px;">
       {banner_txt}
     </div>
+    {combo_imb_banner_html}
     {inact_banner_html}
     {pat_banner_html}
     {exec_strip_html}
@@ -1776,6 +1909,13 @@ def send_trade_notification(
     )
     inactivity = get_human_commit_inactivity(trade_date or None)
     pat_expiry = get_cron_pat_expiry(trade_date or None)
+    combo_bal = (result.get("combo_summary") or {}).get("balance")
+    if not combo_bal:
+        smap_now = result.get("summary_by_strat", {})
+        combo_bal = compute_combo_balance(
+            float(smap_now.get("m4_weekly", {}).get("equity", INITIAL_PAPER_CAPITAL)),
+            float(smap_now.get("ah_div20", {}).get("equity", INITIAL_PAPER_CAPITAL)),
+        )
     should_send = (
         has_trades
         or has_ah_events
@@ -1783,6 +1923,7 @@ def send_trade_notification(
         or (weekly_hb and is_friday)
         or bool(inactivity.get("urgent_send"))
         or bool(pat_expiry.get("urgent_send"))
+        or bool(combo_bal.get("urgent_send"))
     )
     if not should_send:
         print(f"Info: No ETF trades or AH monthly events on {trade_date} (NOTIFY_MODE={notify_mode}); email skipped.")
@@ -1795,6 +1936,7 @@ def send_trade_notification(
         ah_result=ah_result,
         inactivity=inactivity,
         pat_expiry=pat_expiry,
+        combo_balance=combo_bal,
     )
     ok = send_smtp_email(subject, text_body, html_body)
     return {"sent": ok, "subject": subject}

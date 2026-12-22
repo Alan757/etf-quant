@@ -242,6 +242,7 @@ def generate_dashboard() -> str:
             "last_run_date": m_state.get("last_run_date", ""),
             "strategies": [{"id": sid, "name": sname} for sid, sname in STRATEGY_SPECS],
             "combo_spec": {"id": COMBO_SPEC[0], "name": COMBO_SPEC[1], "formula": COMBO_SPEC[2]},
+            "combo_state": m_state.get("combo_state") or {},
             "accounts": m_accounts,
             "equity_curve": m_eq_records,
             "decisions": m_dec_records,
@@ -543,7 +544,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     <div class="signal-box" style="border-left-color:#ec4899;">
       <b>先用一句话看懂这五套策略的分工：</b>
       前 4 套配有<b>独立 100,000 元模拟盘（统一自 2026-12-18 同台起步）</b>——其中 ①–③ 是 <b>ETF 场内组合</b>（1 万起等比跟单），④ 是 <b>A 股高股息 Top4/Cap2 + 双护盾（MA120 慢熊半仓 + 20 股池下行波动急杀熔断）</b>（月度调仓 + 余钱贪心凑整，含卖出万 5 印花税与除息分红自动入账）；
-      第 5 套 <b>⭐ 双核组合 50/50</b> 是 <b>50% 周频冠军 M4 + 50% 高股息 Top4(双护盾)</b> 的纯加权合成收益曲线（<b>无独立持仓</b>，靠低相关性将近 8 年回撤压到 ~-11.2%～-12.0%、12.5 年与 19 年极端股灾回撤压到 ~-13.8%～-15.6%）。
+      第 5 套 <b>⭐ 双核组合 50/50</b> 是 <b>50% 周频冠军 M4 + 50% 高股息 Top4(双护盾)</b> 的纯加权合成收益曲线（<b>无独立持仓</b>，配合 <b>60/40 偏离自动再平衡</b>，将近 8 年回撤压到 <b>-11.2%</b>、12.5 年压到 <b>-13.8%</b>、19 年极端股灾压到 <b>-14.8%</b>）。
     </div>
 
     <div class="picker-grid">
@@ -595,6 +596,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
           <ul class="guide-list">
             <li><b>ETF 发生买卖调仓</b>（M1 / M4 / S15 任一有成交）：当天立即发信，含操作前后仓位与 10万 / 1万参考金额。</li>
             <li><b>高股息 Top4 触发风控或月度信号</b>（每 20 交易日月度换股、<b>MA120 广度护盾切换</b>、<b>20股池下行波动急杀熔断切换</b>、持仓<b>超涨减半</b>、或<b>基本面排雷清仓</b>）：当天立即发信。</li>
+            <li><b>双核 50/50 仓位失衡预警（偏离 ≥ 60/40）</b>：当 ② M4 与 ④ 高股息市值占比偏离超过 <b>60/40（±10%）</b>时，邮件标题头部与顶部横幅自动提示调回 50/50（带 58/42 迟滞防刷屏；12.5 年实测仅触发 2 次）。</li>
             <li><b>每周五存活心跳</b>：即使本周没任何交易，周五也会发一封周报确认系统正常运行、汇总五策略（含双核 50/50 合成曲线）最新收益。</li>
             <li><b>系统异常报警</b>：若脚本出现未预期报错，发送红色异常邮件提醒查看 GitHub Actions 日志。</li>
           </ul>
@@ -927,12 +929,32 @@ function renderHeaderAndKpis() {
   const cCum = eqLast ? Number(eqLast.combo_m4_ah_cum_ret || 0) : 0;
   const cDay = eqLast ? Number(eqLast.combo_m4_ah_daily_ret || 0) : 0;
   const cDd = eqLast ? Number(eqLast.combo_m4_ah_dd || 0) : 0;
+  const cState = mp.combo_state || {};
+  const m4Eq = Number(((mp.accounts || {}).m4_weekly || {}).equity || 100000);
+  const ahEq = Number(((mp.accounts || {}).ah_div20 || {}).equity || 100000);
+  const m4Leg = (cState.leg_m4 !== undefined) ? Number(cState.leg_m4) : 0.5 * m4Eq;
+  const ahLeg = (cState.leg_ah !== undefined) ? Number(cState.leg_ah) : 0.5 * ahEq;
+  const totEq = m4Leg + ahLeg;
+  const wM4 = totEq > 0 ? (m4Leg / totEq * 100) : 50;
+  const wAh = 100 - wM4;
+  const isImb = Math.abs(wM4 - 50) >= 10;
+  const rebalToday = Boolean(eqLast && cState.last_rebal_date && cState.last_rebal_date === eqLast.date);
+  const heavyName = wM4 >= 50 ? "②M4" : "④高股息";
+  const lightName = wM4 >= 50 ? "④高股息" : "②M4";
+  const driftPct = Math.abs(wM4 - 50).toFixed(1);
+  const balTxt = rebalToday
+    ? `<span style="color:#fbbf24;font-weight:700;">⚖️ 今日触发60/40再平衡 (${cState.last_rebal_ratio || ""} → 50/50)</span>`
+    : (isImb
+      ? `<span style="color:#fbbf24;font-weight:700;">⚖️ 仓位失衡 M4 ${wM4.toFixed(1)}% / 高股息 ${wAh.toFixed(1)}%（建议调回50/50）</span>`
+      : `配比 M4 ${wM4.toFixed(1)}% / 高股息 ${wAh.toFixed(1)}% (🟢平衡 · 偏离≥60/40预警)`);
   kpis.push({
     label: `⭐ ${cSpec.name}`,
     val: `${cEq.toFixed(0)} 元`,
-    sub: `累计 <span class="${clsColor(cCum)}">${fmtPct(cCum)}</span> | 今日 <span class="${clsColor(cDay)}">${fmtPct(cDay)}</span> | 回撤 ${(cDd*100).toFixed(2)}%<br/>合成: ${cSpec.formula} (无独立持仓)`,
+    sub: `累计 <span class="${clsColor(cCum)}">${fmtPct(cCum)}</span> | 今日 <span class="${clsColor(cDay)}">${fmtPct(cDay)}</span> | 回撤 ${(cDd*100).toFixed(2)}%<br/>${balTxt}`,
     cls: clsColor(cCum),
-    accent: "border-top:3px solid #ec4899;background:linear-gradient(180deg, rgba(236,72,153,0.08) 0%, var(--card) 55%);",
+    accent: (isImb || rebalToday)
+      ? "border-top:3px solid #f59e0b;background:linear-gradient(180deg, rgba(245,158,11,0.12) 0%, var(--card) 55%);"
+      : "border-top:3px solid #ec4899;background:linear-gradient(180deg, rgba(236,72,153,0.08) 0%, var(--card) 55%);",
   });
 
   document.getElementById("paper-kpis").innerHTML = kpis.map(k => `
@@ -944,7 +966,13 @@ function renderHeaderAndKpis() {
   `).join("");
 
   if (eqLast) {
+    const imbBanner = rebalToday
+      ? `<span style="display:inline-block;margin-right:8px;padding:1px 6px;border-radius:4px;background:rgba(245,158,11,0.2);border:1px solid #f59e0b;color:#fcd34d;font-weight:700;">⚖️ 今日触发60/40再平衡 (${cState.last_rebal_ratio || ""} → 50/50)</span>`
+      : (isImb
+        ? `<span style="display:inline-block;margin-right:8px;padding:1px 6px;border-radius:4px;background:rgba(245,158,11,0.2);border:1px solid #f59e0b;color:#fcd34d;font-weight:700;">⚖️ 双核仓位失衡(${wM4.toFixed(1)}/${wAh.toFixed(1)})：建议将 ${heavyName} 约 ${driftPct}% 总资金移向 ${lightName}</span>`
+        : "");
     document.getElementById("signal-box").innerHTML =
+      imbBanner +
       `<b>基准对比 (${eqLast.date}, 初始100,000元):</b> ` +
       `纳指ETF 513100 = <b>${Number(eqLast.bench_513100||100000).toFixed(0)}</b> | ` +
       `标普500 513500 = <b>${Number(eqLast.bench_513500||100000).toFixed(0)}</b> | ` +
@@ -2111,12 +2139,12 @@ let coreCmpWin = "12y";
 const CORE_CMP_DATA = {
   "8y": {
     label: "近 8 年统一同窗：2019-01-02 ~ 2026-12-21（1,933 个交易日 · 100% 真实场内 ETF + 真实个股）｜ ② 与 ④ 日收益相关性 r = 0.256",
-    note: "<b>说明：</b>近 8 年未遇 2015 级 A 股系统性流动性崩盘，因此 ④ 的急杀熔断在 2019–2026 为 <b>0 误伤</b>；修复天数指从最大回撤谷底重回前高所用交易日。 <b>波动率</b>衡量日常颠簸（越低越稳）；<b>夏普比率</b>=年化平均收益÷波动率（越高越平滑）；<b>卡玛比率</b>=CAGR÷|最大回撤|（越高越抗跌）。",
+    note: "<b>说明：</b>近 8 年未遇 2015 级 A 股系统性流动性崩盘，因此 ④ 的急杀熔断在 2019–2026 为 <b>0 误伤</b>；<b>⑤ 实盘按 60/40(±10%) 偏离再平衡（含 15bps 真实成本），近 8 年仅触发 2 次即达 +24.68% / -11.24% / 卡玛 2.20</b>。修复天数指从最大回撤谷底重回前高所用交易日。<b>波动率</b>衡量日常颠簸（越低越稳）；<b>夏普比率</b>=年化平均收益÷波动率（越高越平滑）；<b>卡玛比率</b>=CAGR÷|最大回撤|（越高越抗跌）。",
     rows: [
       { cls: "", name: "② 周频冠军 M4", cagr: "+24.70%", mdd: "-13.95%", rec: "193 交易日", vol: "16.94%", sh: "1.39", cal: "1.77", freq: "6.7 交易日 (~10天)", ord: "2.83 笔", hold: "2.35 只" },
       { cls: "", name: "④ 高股息 Top4 (双护盾·含息)", cagr: "+23.26%", mdd: "-18.02%", rec: "82 交易日", vol: "18.07%", sh: "1.25", cal: "1.29", freq: "11.8 交易日 (~18天)", ord: "3.11 笔", hold: "3.41 只" },
-      { cls: "row-combo-hi", name: "★ ⑤ 双核 50/50 (实盘不再平衡)", cagr: "+23.99%", mdd: "-11.24%", rec: "62 交易日", vol: "13.82%", sh: "1.63", cal: "2.14", freq: "4.5 交易日 (~7天)", ord: "3.10 笔", hold: "5.76 只" },
-      { cls: "row-combo-alt", name: "★ ⑤ 双核 50/50 (每日再平衡)", cagr: "+24.70%", mdd: "-11.96%", rec: "66 交易日", vol: "13.82%", sh: "1.67", cal: "2.06", freq: "同上 (+再平衡)", ord: "3.10 笔", hold: "5.76 只" },
+      { cls: "row-combo-hi", name: "★ ⑤ 双核 50/50 (实盘 · 60/40再平衡)", cagr: "+24.68%", mdd: "-11.24%", rec: "62 交易日", vol: "14.04%", sh: "1.64", cal: "2.20", freq: "4.5 交易日 (~7天)", ord: "3.10 笔", hold: "5.76 只" },
+      { cls: "row-combo-alt", name: "★ ⑤ 双核 50/50 (每日再平衡参考)", cagr: "+24.70%", mdd: "-11.96%", rec: "66 交易日", vol: "13.82%", sh: "1.67", cal: "2.06", freq: "同上 (+日再平衡)", ord: "3.10 笔", hold: "5.76 只" },
       { cls: "", name: "基准 · 纳指 ETF (513100)", cagr: "+23.22%", mdd: "-28.57%", rec: "106 交易日", vol: "24.10%", sh: "0.99", cal: "0.81", freq: "静态持有", ord: "—", hold: "1 只" },
       { cls: "", name: "基准 · 纳斯达克 IXIC (美元)", cagr: "+18.82%", mdd: "-36.40%", rec: "281 交易日", vol: "23.81%", sh: "0.84", cal: "0.52", freq: "静态持有", ord: "—", hold: "1 只" },
       { cls: "", name: "基准 · 沪深300指数", cagr: "+3.92%", mdd: "-45.60%", rec: "未收回(547天+)", vol: "18.98%", sh: "0.30", cal: "0.09", freq: "静态持有", ord: "—", hold: "1 只" },
@@ -2124,12 +2152,12 @@ const CORE_CMP_DATA = {
   },
   "12y": {
     label: "12.5 年真实场内统一同窗：2014-07-01 ~ 2026-12-21（3,034 个交易日 · 覆盖 2015股灾 / 2016熔断 / 2018熊市 / 2020疫情 / 2022加息）",
-    note: "<b>关键升级效果：</b>④ 加入「20股池 20日下行波动率 &gt;24% 熔断 / &lt;18% 恢复」后，12.5 年最大回撤由 <b>-37.44% 压至 -24.79%</b>；⑤ 实盘最大回撤由 <b>-28.15% 压至 -15.56%</b>（日再平衡 <b>-13.80%</b>，修复仅 <b>69 交易日</b>），夏普升至 <b>1.59–1.63</b>。注：2014–2016 缺东财官方净值故 QDII 溢价默认 0%，2020-09 前短融空仓按 0% 保守计息；早期 ④ 蓝筹池存在一定幸存者偏差。",
+    note: "<b>关键升级效果：</b>④ 加入「20股池 20日下行波动率 &gt;24% 熔断 / &lt;18% 恢复」后，12.5 年最大回撤由 <b>-37.44% 压至 -24.79%</b>；<b>⑤ 实盘按 60/40(±10%) 偏离再平衡含 15bps 成本，12.5 年仅需操作 2 次</b>，最大回撤由 -28.15%（旧单护盾）压至 <b>-13.79%</b>、修复仅 <b>69 交易日</b>，卡玛升至 <b>1.71</b>，系统已内置邮件头自动预警。注：2014–2016 缺东财官方净值故 QDII 溢价默认 0%，2020-09 前短融空仓按 0% 保守计息；早期 ④ 蓝筹池存在一定幸存者偏差。",
     rows: [
       { cls: "", name: "② 周频冠军 M4 (原版不动)", cagr: "+22.33%", mdd: "-20.21%", rec: "229 交易日", vol: "16.39%", sh: "1.31", cal: "1.11", freq: "6.8 交易日 (~10天)", ord: "2.78 笔", hold: "2.30 只" },
       { cls: "", name: "④ 高股息 Top4 (双护盾·含息)", cagr: "+23.82%", mdd: "-24.79%", rec: "150 交易日", vol: "17.58%", sh: "1.30", cal: "0.96", freq: "11.6 交易日 (~18天)", ord: "3.06 笔", hold: "3.23 只" },
-      { cls: "row-combo-hi", name: "★ ⑤ 双核 50/50 (实盘不再平衡)", cagr: "+23.10%", mdd: "-15.56%", rec: "125 交易日", vol: "13.64%", sh: "1.59", cal: "1.48", freq: "4.6 交易日 (~7天)", ord: "3.06 笔", hold: "5.53 只" },
-      { cls: "row-combo-alt", name: "★ ⑤ 双核 50/50 (每日再平衡)", cagr: "+23.71%", mdd: "-13.80%", rec: "69 交易日", vol: "13.60%", sh: "1.63", cal: "1.72", freq: "同上 (+再平衡)", ord: "3.06 笔", hold: "5.53 只" },
+      { cls: "row-combo-hi", name: "★ ⑤ 双核 50/50 (实盘 · 60/40再平衡)", cagr: "+23.52%", mdd: "-13.79%", rec: "69 交易日", vol: "13.65%", sh: "1.62", cal: "1.71", freq: "4.6 交易日 (~7天)", ord: "3.06 笔", hold: "5.53 只" },
+      { cls: "row-combo-alt", name: "★ ⑤ 双核 50/50 (每日再平衡参考)", cagr: "+23.71%", mdd: "-13.80%", rec: "69 交易日", vol: "13.60%", sh: "1.63", cal: "1.72", freq: "同上 (+日再平衡)", ord: "3.06 笔", hold: "5.53 只" },
       { cls: "", name: "基准 · 纳指 ETF (513100)", cagr: "+19.69%", mdd: "-28.57%", rec: "106 交易日", vol: "22.06%", sh: "0.93", cal: "0.69", freq: "静态持有", ord: "—", hold: "1 只" },
       { cls: "", name: "基准 · 纳斯达克 IXIC (美元)", cagr: "+15.40%", mdd: "-36.40%", rec: "281 交易日", vol: "21.38%", sh: "0.78", cal: "0.42", freq: "静态持有", ord: "—", hold: "1 只" },
       { cls: "", name: "基准 · 沪深300指数", cagr: "+5.21%", mdd: "-46.70%", rec: "1201 交易日", vol: "21.42%", sh: "0.34", cal: "0.11", freq: "静态持有", ord: "—", hold: "1 只" },
@@ -2137,12 +2165,12 @@ const CORE_CMP_DATA = {
   },
   "19y": {
     label: "19 年超长全周期：2008-01-02 ~ 2026-12-21（4,610 个交易日 · 额外覆盖 2008 全球金融危机与 2011–2014 四年慢熊）",
-    note: "<b>口径透明披露：</b>2014-07 ~ 2026-12 为 100% 真实场内 ETF + 个股；2008-01 ~ 2014-06 段中 ④ 为真实个股（已修复 23 次送转股除权，存在一定龙头幸存者偏差），② 用同期人民币折算的 <b>QQQ / SPY / GLD</b> 及沪深300/中证500/上证50/红利ETF 代理（空仓 0% 保守计息）。<b>19 年 7 次熔断触发 7 战 7 胜、0 踏空误伤。</b>",
+    note: "<b>口径透明披露：</b>2014-07 ~ 2026-12 为 100% 真实场内 ETF + 个股；2008-01 ~ 2014-06 段中 ④ 为真实个股（已修复 23 次送转股除权，存在一定龙头幸存者偏差），② 用同期人民币折算的 <b>QQQ / SPY / GLD</b> 及沪深300/中证500/上证50/红利ETF 代理（空仓 0% 保守计息）。<b>19 年 7 次熔断触发 7 战 7 胜、0 踏空误伤；⑤ 实盘 60/40 再平衡 19 年仅触发 2 次（+16.95% / -14.77% / 修复 118 天）。</b>",
     rows: [
       { cls: "", name: "② 周频冠军 M4 (原版不动)", cagr: "+16.80%", mdd: "-22.82%", rec: "134 交易日", vol: "16.29%", sh: "1.04", cal: "0.74", freq: "7.0 交易日 (~11天)", ord: "2.63 笔", hold: "2.16 只" },
       { cls: "", name: "④ 高股息 Top4 (双护盾·含息)", cagr: "+16.56%", mdd: "-24.79%", rec: "150 交易日", vol: "15.88%", sh: "1.04", cal: "0.67", freq: "11.0 交易日 (~17天)", ord: "2.88 笔", hold: "2.99 只" },
-      { cls: "row-combo-hi", name: "★ ⑤ 双核 50/50 (实盘不再平衡)", cagr: "+16.68%", mdd: "-14.77%", rec: "118 交易日", vol: "12.88%", sh: "1.26", cal: "1.13", freq: "4.5 交易日 (~7天)", ord: "2.89 笔", hold: "5.16 只" },
-      { cls: "row-combo-alt", name: "★ ⑤ 双核 50/50 (每日再平衡)", cagr: "+17.22%", mdd: "-13.80%", rec: "69 交易日", vol: "12.90%", sh: "1.30", cal: "1.25", freq: "同上 (+再平衡)", ord: "2.89 笔", hold: "5.16 只" },
+      { cls: "row-combo-hi", name: "★ ⑤ 双核 50/50 (实盘 · 60/40再平衡)", cagr: "+16.95%", mdd: "-14.77%", rec: "118 交易日", vol: "12.97%", sh: "1.27", cal: "1.15", freq: "4.5 交易日 (~7天)", ord: "2.89 笔", hold: "5.16 只" },
+      { cls: "row-combo-alt", name: "★ ⑤ 双核 50/50 (每日再平衡参考)", cagr: "+17.22%", mdd: "-13.80%", rec: "69 交易日", vol: "12.90%", sh: "1.30", cal: "1.25", freq: "同上 (+日再平衡)", ord: "2.89 笔", hold: "5.16 只" },
       { cls: "", name: "基准 · 纳指 (QQQ人民币+513100)", cagr: "+15.64%", mdd: "-52.48%", rec: "500 交易日", vol: "22.98%", sh: "0.75", cal: "0.30", freq: "静态持有", ord: "—", hold: "1 只" },
       { cls: "", name: "基准 · 纳斯达克 IXIC (美元)", cagr: "+13.15%", mdd: "-51.39%", rec: "429 交易日", vol: "22.67%", sh: "0.66", cal: "0.26", freq: "静态持有", ord: "—", hold: "1 只" },
       { cls: "", name: "基准 · 沪深300指数", cagr: "-1.63%", mdd: "-71.60%", rec: "2987 交易日", vol: "24.42%", sh: "0.06", cal: "-0.02", freq: "静态持有", ord: "—", hold: "1 只" },
@@ -2256,7 +2284,7 @@ function renderGuideSection() {
       "跨资产低相关合成（进攻+防回撤主力）",
       "50% ②周频冠军M4 + 50% ④高股息Top4(双护盾)",
       "随 ②、④ 各自节奏同步合成",
-      "8年 +24.7%/-12.0% (Sh 1.67)<br/>12.5年 +23.7%/-13.8% (Sh 1.63)<br/>19年 +17.2%/-13.8% (Sh 1.30)",
+      "8年 +24.7%/-11.2% (Sh 1.64)<br/>12.5年 +23.5%/-13.8% (Sh 1.62)<br/>19年 +17.0%/-14.8% (Sh 1.27)",
       "无独立持仓（按总资金对半分跟 ② 和 ④）",
       "纯加权合成曲线 · 无独立持仓",
     ],
@@ -2337,11 +2365,12 @@ function renderGuideSection() {
       plain: "这是把仓库里最互补的两台“发动机”拼在一起的<b>王牌主力组合</b>：一半交给<b>② 周频冠军 M4</b>（主抓美股/黄金/全球趋势，自带跨市场风控），另一半交给<b>④ 高股息 Top4(双护盾)</b>（主抓 A 股央国企高息蓝筹，慢熊半仓、急杀清仓）。两者 12.5 年日收益相关性仅 <b>0.29</b>——19 年跨 6 轮股灾最大回撤锁死在 <b>-13.8% ~ -14.8%</b>。",
       rules: [
         "<b>合成公式（无独立账户/持仓/交易记录）</b>：每日权益 = <b>0.5 × ② 周频冠军 M4 净值 + 0.5 × ④ 高股息 Top4(双护盾) 净值</b>，统一自 2026-12-18 的 100,000 元起步。",
-        "<b>三套周期全验证</b>：<b>近 8 年</b> +24.70% / -11.96% (Sh 1.67)；<b>12.5 年真实场内</b> +23.71% / -13.80% (Sh 1.63, Cal 1.72)；<b>19 年全周期</b> +17.22% / -13.80% (Sh 1.30)。",
+        "<b>三套周期全验证（60/40 实盘再平衡 · 含 15bps 成本）</b>：<b>近 8 年</b> +24.68% / -11.24% (Sh 1.64, Cal 2.20)；<b>12.5 年真实场内</b> +23.52% / -13.79% (Sh 1.62, Cal 1.71)；<b>19 年全周期</b> +16.95% / -14.77% (Sh 1.27, Cal 1.15)——三个周期均仅触发 <b>2 次</b>再平衡。",
+        "<b>60/40 失衡自动预警（省心再平衡）</b>：偏离 60/40 才调回 50/50——触发后模拟盘自动扣除 15bps 成本并按 50/50 复位，邮件头与顶部横幅同步提醒。",
         "<b>怎么照着实盘做？</b>：按总资金大致<b>一半跟 ② M4（ETF）、一半跟 ④ 高股息 Top4（个股）</b>即可；平均约 <b>4.5–4.6 交易日（~7 天）动 1 次手、每次 ~3 笔单、平时持仓 ~5–6 只标的</b>。",
       ],
       pros: "② 跨市场逃险 + ④ 双护盾防踩踏，19 年横跨 2008/2015/2018/2020/2022 全部重大危机，回撤仅为纳指（-52.5%）的四分之一。",
-      cons: "① 每日再平衡曲线略高于不定期再平衡实盘口径（差距约 0.5–0.6%/年）；② 2008–2014 段含指数代理与龙头幸存者偏差，实盘预期请留安全边际。",
+      cons: "① 60/40 实盘再平衡与理论每日再平衡年化仅差 ~0.02%–0.27%（几乎无损耗）；② 2008–2014 段含指数代理与龙头幸存者偏差，实盘预期请留安全边际。",
     },
   ];
 
