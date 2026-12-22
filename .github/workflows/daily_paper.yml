@@ -2,14 +2,14 @@ name: Daily 5-Strategy Quant Paper Trading & Alerts
 
 on:
   schedule:
-    # 4 off-peak odd-minute zero-wait triggers (idempotent; only the first successful run records & notifies):
-    # UTC 06:33 Mon-Fri = 14:33 BJT (primary)
-    - cron: "33 6 * * 1-5"
-    # UTC 06:44 Mon-Fri = 14:44 BJT (secondary)
-    - cron: "44 6 * * 1-5"
-    # UTC 06:53 Mon-Fri = 14:53 BJT (pre-close backup)
-    - cron: "53 6 * * 1-5"
-    # UTC 07:23 Mon-Fri = 15:23 BJT (post-close safety net)
+    # Public repo standard runners are free & unlimited; pre-warm early & wait until 14:43 BJT to absorb queue delay:
+    # UTC 06:07 Mon-Fri = 14:07 BJT (primary pre-warm, 36-min delay buffer)
+    - cron: "7 6 * * 1-5"
+    # UTC 06:27 Mon-Fri = 14:27 BJT (secondary pre-warm, 16-min buffer)
+    - cron: "27 6 * * 1-5"
+    # UTC 06:46 Mon-Fri = 14:46 BJT (pre-close direct run, zero wait)
+    - cron: "46 6 * * 1-5"
+    # UTC 07:23 Mon-Fri = 15:23 BJT (post-close safety net, zero wait)
     - cron: "23 7 * * 1-5"
   workflow_dispatch:
     inputs:
@@ -32,11 +32,13 @@ concurrency:
 jobs:
   run-paper-trade:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 55
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
+        with:
+          fetch-depth: 120
 
       - name: Set up Python
         uses: actions/setup-python@v6
@@ -62,6 +64,8 @@ jobs:
             python scripts/run_daily_paper.py --test-email
           elif [ "${{ github.event.inputs.force }}" = "true" ]; then
             python scripts/run_daily_paper.py --force
+          elif [ "${{ github.event_name }}" = "schedule" ]; then
+            python scripts/run_daily_paper.py --wait-until 14:43
           else
             python scripts/run_daily_paper.py
           fi

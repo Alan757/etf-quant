@@ -212,9 +212,17 @@ def main() -> None:
 
     try:
         if args.wait_until and not args.force:
+            today_bjt = datetime.now(BJT).strftime("%Y-%m-%d")
+            if MULTI_STATE_PATH.exists():
+                try:
+                    st_chk = json.loads(MULTI_STATE_PATH.read_text(encoding="utf-8"))
+                    if st_chk.get("last_run_date") == today_bjt:
+                        print(f"[SKIPPED_ALREADY_RECORDED] 今日 ({today_bjt}) 已完成模拟盘记账，预热前快速退出。")
+                        return
+                except Exception:
+                    pass
             is_td, qd = _is_today_trading_day()
             if not is_td:
-                today_bjt = datetime.now(BJT).strftime("%Y-%m-%d")
                 print(f"[SKIPPED_NON_TRADING_DAY] 法定节假日/非交易日快速退出 (北京日期={today_bjt}, 最新行情={qd})")
                 return
             _wait_until_bjt(args.wait_until)

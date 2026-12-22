@@ -18,6 +18,7 @@ import html
 import json
 import os
 import smtplib
+import subprocess
 import time
 from datetime import datetime, timedelta, timezone
 from email.header import Header
@@ -958,15 +959,88 @@ def _pct_color(v: float) -> str:
     return "#dc2626" if v > 1e-6 else ("#16a34a" if v < -1e-6 else "#475569")
 
 
+def get_human_commit_inactivity(today_str: str | None = None) -> dict[str, Any]:
+    """Detect days since the latest non-bot human commit for GitHub's 60-day inactivity rule."""
+    if today_str and len(str(today_str)) >= 10:
+        try:
+            today_dt = datetime.strptime(str(today_str)[:10], "%Y-%m-%d").date()
+        except ValueError:
+            today_dt = datetime.now(BJT).date()
+    else:
+        today_dt = datetime.now(BJT).date()
+
+    last_human_date = ""
+    try:
+        proc = subprocess.run(
+            ["git", "log", "-n", "120", "--format=%cs|%an"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=5,
+            check=False,
+        )
+        if proc.returncode == 0:
+            for ln in proc.stdout.splitlines():
+                if "|" not in ln:
+                    continue
+                dt_s, author = ln.split("|", 1)
+                a_low = author.strip().lower()
+                if "github-actions[bot]" in a_low or "[bot]" in a_low:
+                    continue
+                if len(dt_s.strip()) == 10:
+                    last_human_date = dt_s.strip()
+                    break
+    except Exception:
+        last_human_date = ""
+
+    if not last_human_date:
+        return {
+            "last_human_date": "未知",
+            "days_since": -1,
+            "days_left": -1,
+            "warn": False,
+            "urgent_send": False,
+        }
+
+    try:
+        last_dt = datetime.strptime(last_human_date, "%Y-%m-%d").date()
+        days_since = max(0, (today_dt - last_dt).days)
+    except ValueError:
+        return {
+            "last_human_date": last_human_date,
+            "days_since": -1,
+            "days_left": -1,
+            "warn": False,
+            "urgent_send": False,
+        }
+
+    days_left = max(0, 60 - days_since)
+    warn = days_since >= 50
+    urgent_send = (days_since in (50, 55, 57, 58, 59)) or (days_since >= 60)
+    return {
+        "last_human_date": last_human_date,
+        "days_since": days_since,
+        "days_left": days_left,
+        "warn": warn,
+        "urgent_send": urgent_send,
+    }
+
+
 def build_notification_email(
     result: dict[str, Any],
     *,
     is_delayed: bool | None = None,
     is_heartbeat: bool = False,
     ah_result: dict[str, Any] | None = None,
+    inactivity: dict[str, Any] | None = None,
 ) -> tuple[str, str, str]:
-    """Build (subject, text_body, html_body) covering 3 ETF strategies + 4th AH Monthly model."""
+    """Build (subject, text_body, html_body) covering 5 strategies + GitHub 60-day inactivity alerts."""
     trade_date = result.get("trade_date", "")
+    inact = inactivity if inactivity is not None else get_human_commit_inactivity(trade_date or None)
+    inact_warn = bool(inact.get("warn", False))
+    inact_days = int(inact.get("days_since", -1))
+    inact_left = int(inact.get("days_left", -1))
+    inact_last = str(inact.get("last_human_date", "未知"))
     time_bjt = result.get("time_bjt", datetime.now(BJT).strftime("%Y-%m-%d %H:%M:%S"))
     delayed = bool(result.get("is_delayed", False)) if is_delayed is None else bool(is_delayed)
     smap = result.get("summary_by_strat", {})
@@ -1013,8 +1087,13 @@ def build_notification_email(
             subject = f"[高股息月度调仓指令] {trade_date} | {ah_hl} 共{len(ah_triggered)}项"
     elif is_heartbeat:
         subject = f"[五策略周报·系统正常] {trade_date} | 三ETF + 高股息Top4护盾 + 双核50/50"
+    elif inact_warn:
+        subject = f"[⏰GitHub 60天续期提醒] {trade_date} | 距停用仅剩 {inact_left} 天，请登录提交一次"
     else:
         subject = f"[五策略日报] {trade_date} | 今日无调仓 · 实时收益汇总"
+
+    if inact_warn and not subject.startswith("[⏰GitHub 60天续期提醒]"):
+        subject += f" · ⚠️60天续期剩{inact_left}天"
 
     # Benchmark reference returns for excess-return columns
     nq_cum = float(bmap.get("bench_513100", {}).get("cum_ret", 0.0))
@@ -1027,6 +1106,11 @@ def build_notification_email(
         f"执行提示: {'已过15:00收盘，请于下一交易日 09:30 开盘集合竞价/开盘5分钟内执行，切勿盘中追高' if delayed else '盘中尾盘准时生成，请于 15:00 收盘前按限价单执行'}",
         f"QDII溢价: 513100={prem_nq:.2f}% | 513500={prem_sp:.2f}% (差={prem_diff:+.2f}%)",
     ]
+    if inact_warn:
+        t_lines.append(
+            f"⏰ GitHub 60天防停用续期提醒: 上次人工提交 {inact_last}（已过 {inact_days} 天，距自动停用仅剩 {inact_left} 天）。"
+            "请花10秒在 GitHub 网页微调 README.md 并提交一次（仅点 Run workflow 可能无法重置60天计时；若已停用需先点 Enable workflow）。"
+        )
     if dash_url:
         t_lines.append(f"在线看板(含四策略白话详解): {dash_url}")
     t_lines.append("")
@@ -1367,9 +1451,29 @@ def build_notification_email(
         </div>
         {pool_note}"""
 
+    inact_banner_html = ""
+    if inact_warn:
+        ia_bg = "#fef2f2" if inact_left <= 3 else "#fffbeb"
+        ia_bd = "#dc2626" if inact_left <= 3 else "#d97706"
+        ia_fg = "#991b1b" if inact_left <= 3 else "#92400e"
+        inact_banner_html = (
+            f'<div style="background:{ia_bg};border:1px solid {ia_bd};border-left:4px solid {ia_bd};'
+            f'border-radius:6px;padding:9px 12px;font-size:12.5px;color:{ia_fg};margin-bottom:14px;">'
+            f'<b>⏰ GitHub 60 天防停用续期提醒：</b>上次人工提交日期为 <b>{html.escape(inact_last)}</b>'
+            f'（已过 <b>{inact_days}</b> 天，距自动停用仅剩 <b>{inact_left}</b> 天）。'
+            f'请花 10 秒登录 GitHub 网页，在 <code>README.md</code> 末尾增删一个空行/空格并点 <b>Commit changes</b>，即可可靠重置 60 天计时。'
+            f'<span style="font-size:11.5px;display:block;margin-top:3px;">注：仅点 “Run workflow” 可能无法重置 60 天计时；若已被自动停用，需在 Actions 页面先点 “Enable workflow”。</span>'
+            f'</div>'
+        )
+
+    hb_inact_txt = (
+        f"上次人工提交 {html.escape(inact_last)}（已过 {inact_days} 天，距 60 天停用还剩 {inact_left} 天）。"
+        if inact_days >= 0
+        else "提醒：GitHub Actions 若连续 60 天无人工仓库提交会自动暂停定时任务。"
+    )
     hb_note = (
         '<div style="margin-top:10px;font-size:11px;color:#64748b;">'
-        "💓 周五存活心跳：五策略系统运行正常。提醒：GitHub Actions 若连续 60 天无人工仓库提交会自动暂停定时任务，请每 1-2 个月顺手在仓库点一次确认或手动运行。"
+        f"💓 周五存活心跳：五策略系统运行正常。{hb_inact_txt}"
         "</div>"
         if is_heartbeat
         else ""
@@ -1391,6 +1495,7 @@ def build_notification_email(
     <div style="background:{banner_bg};border:1px solid {banner_bd};border-left:4px solid {banner_bd};border-radius:6px;padding:8px 12px;font-size:12.5px;color:{banner_fg};margin-bottom:14px;">
       {banner_txt}
     </div>
+    {inact_banner_html}
 
     <div style="font-size:14px;font-weight:700;color:#0f172a;margin-bottom:8px;">一、四交易账户调仓前后仓位与操作指令（各 10 万元模拟盘，附 1 万元参考）</div>
     {cards_html}
@@ -1503,7 +1608,14 @@ def send_trade_notification(
         and ah_events.get("should_email")
         and not ah_events.get("is_init", False)
     )
-    should_send = has_trades or has_ah_events or (notify_mode == "always") or (weekly_hb and is_friday)
+    inactivity = get_human_commit_inactivity(trade_date or None)
+    should_send = (
+        has_trades
+        or has_ah_events
+        or (notify_mode == "always")
+        or (weekly_hb and is_friday)
+        or bool(inactivity.get("urgent_send"))
+    )
     if not should_send:
         print(f"Info: No ETF trades or AH monthly events on {trade_date} (NOTIFY_MODE={notify_mode}); email skipped.")
         return {"sent": False, "reason": "no_trades_or_ah_events"}
@@ -1513,6 +1625,7 @@ def send_trade_notification(
         is_delayed=bool(result.get("is_delayed", False)),
         is_heartbeat=(weekly_hb and is_friday),
         ah_result=ah_result,
+        inactivity=inactivity,
     )
     ok = send_smtp_email(subject, text_body, html_body)
     return {"sent": ok, "subject": subject}
