@@ -1026,6 +1026,43 @@ def get_human_commit_inactivity(today_str: str | None = None) -> dict[str, Any]:
     }
 
 
+DEFAULT_CRON_PAT_EXPIRE_DATE = "2027-12-22"
+
+
+def get_cron_pat_expiry(today_str: str | None = None) -> dict[str, Any]:
+    """Detect days remaining until the cron-job.org GitHub Fine-grained PAT expires."""
+    if today_str and len(str(today_str)) >= 10:
+        try:
+            today_dt = datetime.strptime(str(today_str)[:10], "%Y-%m-%d").date()
+        except ValueError:
+            today_dt = datetime.now(BJT).date()
+    else:
+        today_dt = datetime.now(BJT).date()
+
+    expire_str = os.environ.get("CRON_PAT_EXPIRE_DATE", "").strip() or DEFAULT_CRON_PAT_EXPIRE_DATE
+    try:
+        expire_dt = datetime.strptime(expire_str, "%Y-%m-%d").date()
+    except ValueError:
+        return {
+            "expire_date": expire_str or "未配置",
+            "days_left": -9999,
+            "valid": False,
+            "warn": False,
+            "urgent_send": False,
+        }
+
+    days_left = (expire_dt - today_dt).days
+    warn = days_left <= 30
+    urgent_send = (days_left in (30, 14, 7, 3, 2, 1, 0)) or (-7 <= days_left < 0)
+    return {
+        "expire_date": expire_str,
+        "days_left": days_left,
+        "valid": True,
+        "warn": warn,
+        "urgent_send": urgent_send,
+    }
+
+
 def build_notification_email(
     result: dict[str, Any],
     *,
@@ -1033,14 +1070,20 @@ def build_notification_email(
     is_heartbeat: bool = False,
     ah_result: dict[str, Any] | None = None,
     inactivity: dict[str, Any] | None = None,
+    pat_expiry: dict[str, Any] | None = None,
 ) -> tuple[str, str, str]:
-    """Build (subject, text_body, html_body) covering 5 strategies + GitHub 60-day inactivity alerts."""
+    """Build (subject, text_body, html_body) covering 5 strategies + 60-day inactivity & PAT expiry alerts."""
     trade_date = result.get("trade_date", "")
     inact = inactivity if inactivity is not None else get_human_commit_inactivity(trade_date or None)
     inact_warn = bool(inact.get("warn", False))
     inact_days = int(inact.get("days_since", -1))
     inact_left = int(inact.get("days_left", -1))
     inact_last = str(inact.get("last_human_date", "未知"))
+    pat = pat_expiry if pat_expiry is not None else get_cron_pat_expiry(trade_date or None)
+    pat_valid = bool(pat.get("valid", False))
+    pat_warn = bool(pat.get("warn", False))
+    pat_left = int(pat.get("days_left", -9999))
+    pat_exp = str(pat.get("expire_date", "未配置"))
     time_bjt = result.get("time_bjt", datetime.now(BJT).strftime("%Y-%m-%d %H:%M:%S"))
     delayed = bool(result.get("is_delayed", False)) if is_delayed is None else bool(is_delayed)
     smap = result.get("summary_by_strat", {})
@@ -1089,11 +1132,18 @@ def build_notification_email(
         subject = f"[五策略周报·系统正常] {trade_date} | 三ETF + 高股息Top4护盾 + 双核50/50"
     elif inact_warn:
         subject = f"[⏰GitHub 60天续期提醒] {trade_date} | 距停用仅剩 {inact_left} 天，请登录提交一次"
+    elif pat_warn:
+        if pat_left > 0:
+            subject = f"[🔑cron-job Token续期提醒] {trade_date} | 距到期仅剩 {pat_left} 天({pat_exp})，请更换 GitHub Token"
+        else:
+            subject = f"[🚨cron-job Token已过期] {trade_date} | 已于 {pat_exp} 到期，请立即更换 GitHub Token"
     else:
         subject = f"[五策略日报] {trade_date} | 今日无调仓 · 实时收益汇总"
 
     if inact_warn and not subject.startswith("[⏰GitHub 60天续期提醒]"):
         subject += f" · ⚠️60天续期剩{inact_left}天"
+    if pat_warn and not subject.startswith(("[🔑cron-job Token", "[🚨cron-job Token")):
+        subject += f" · 🔑Token剩{pat_left}天" if pat_left > 0 else " · 🚨Token已过期"
 
     # Benchmark reference returns for excess-return columns
     nq_cum = float(bmap.get("bench_513100", {}).get("cum_ret", 0.0))
@@ -1110,6 +1160,13 @@ def build_notification_email(
         t_lines.append(
             f"⏰ GitHub 60天防停用续期提醒: 上次人工提交 {inact_last}（已过 {inact_days} 天，距自动停用仅剩 {inact_left} 天）。"
             "请花10秒在 GitHub 网页微调 README.md 并提交一次（仅点 Run workflow 可能无法重置60天计时；若已停用需先点 Enable workflow）。"
+        )
+    if pat_warn:
+        pat_state = f"距到期仅剩 {pat_left} 天" if pat_left > 0 else (f"今日到期" if pat_left == 0 else f"已过期 {abs(pat_left)} 天")
+        t_lines.append(
+            f"🔑 cron-job.org GitHub Token 续期提醒: 到期日 {pat_exp}（{pat_state}）。"
+            "请打开 https://github.com/settings/personal-access-tokens/new 新建 Fine-grained Token（仅勾选 Alan757/etf-quant，Actions: Read and write），"
+            "替换 cron-job.org Header 中的 Authorization: Bearer ...，并在 GitHub 仓库 Settings -> Variables 更新 CRON_PAT_EXPIRE_DATE。"
         )
     if dash_url:
         t_lines.append(f"在线看板(含四策略白话详解): {dash_url}")
@@ -1522,14 +1579,45 @@ def build_notification_email(
             f'</div>'
         )
 
+    pat_banner_html = ""
+    if pat_warn:
+        pt_bg = "#fef2f2" if pat_left <= 7 else "#fffbeb"
+        pt_bd = "#dc2626" if pat_left <= 7 else "#d97706"
+        pt_fg = "#991b1b" if pat_left <= 7 else "#92400e"
+        if pat_left > 0:
+            pt_title = f"🔑 cron-job.org GitHub Token 续期提醒：</b>到期日 <b>{html.escape(pat_exp)}</b>（仅剩 <b>{pat_left}</b> 天）。"
+        elif pat_left == 0:
+            pt_title = f"🚨 cron-job.org GitHub Token 今日到期：</b>到期日 <b>{html.escape(pat_exp)}</b>，请立即更换。"
+        else:
+            pt_title = f"🚨 cron-job.org GitHub Token 已过期：</b>已于 <b>{html.escape(pat_exp)}</b> 到期（已过期 <b>{abs(pat_left)}</b> 天）。"
+        pat_banner_html = (
+            f'<div style="background:{pt_bg};border:1px solid {pt_bd};border-left:4px solid {pt_bd};'
+            f'border-radius:6px;padding:9px 12px;font-size:12.5px;color:{pt_fg};margin-bottom:14px;">'
+            f'<b>{pt_title}'
+            f'请前往 <code>github.com/settings/personal-access-tokens/new</code> 新建 Fine-grained Token'
+            f'（仅选 <code>Alan757/etf-quant</code>，<code>Actions: Read and write</code>），'
+            f'替换 cron-job.org Header 中的 <code>Authorization: Bearer ...</code>。'
+            f'<span style="font-size:11.5px;display:block;margin-top:3px;">换完后，在 GitHub 仓库 Settings → Secrets and variables → Actions → Variables 更新 <code>CRON_PAT_EXPIRE_DATE</code>（格式 <code>YYYY-MM-DD</code>）即可重置提醒。</span>'
+            f'</div>'
+        )
+
     hb_inact_txt = (
         f"上次人工提交 {html.escape(inact_last)}（已过 {inact_days} 天，距 60 天停用还剩 {inact_left} 天）。"
         if inact_days >= 0
         else "提醒：GitHub Actions 若连续 60 天无人工仓库提交会自动暂停定时任务。"
     )
+    if pat_valid:
+        if pat_left > 0:
+            hb_pat_txt = f" cron-job Token 到期日 {html.escape(pat_exp)}（还剩 {pat_left} 天）。"
+        elif pat_left == 0:
+            hb_pat_txt = f" cron-job Token 今日到期（{html.escape(pat_exp)}），请立即更换。"
+        else:
+            hb_pat_txt = f" cron-job Token 已过期 {abs(pat_left)} 天（{html.escape(pat_exp)}），请立即更换。"
+    else:
+        hb_pat_txt = ""
     hb_note = (
         '<div style="margin-top:10px;font-size:11px;color:#64748b;">'
-        f"💓 周五存活心跳：五策略系统运行正常。{hb_inact_txt}"
+        f"💓 周五存活心跳：五策略系统运行正常。{hb_inact_txt}{hb_pat_txt}"
         "</div>"
         if is_heartbeat
         else ""
@@ -1552,6 +1640,7 @@ def build_notification_email(
       {banner_txt}
     </div>
     {inact_banner_html}
+    {pat_banner_html}
     {exec_strip_html}
 
     <div style="font-size:14px;font-weight:700;color:#0f172a;margin-bottom:8px;">一、四交易账户调仓前后仓位与操作指令（各 10 万元，附 1 万元参考）{sec1_badge}</div>
@@ -1666,12 +1755,14 @@ def send_trade_notification(
         and not ah_events.get("is_init", False)
     )
     inactivity = get_human_commit_inactivity(trade_date or None)
+    pat_expiry = get_cron_pat_expiry(trade_date or None)
     should_send = (
         has_trades
         or has_ah_events
         or (notify_mode == "always")
         or (weekly_hb and is_friday)
         or bool(inactivity.get("urgent_send"))
+        or bool(pat_expiry.get("urgent_send"))
     )
     if not should_send:
         print(f"Info: No ETF trades or AH monthly events on {trade_date} (NOTIFY_MODE={notify_mode}); email skipped.")
@@ -1683,6 +1774,7 @@ def send_trade_notification(
         is_heartbeat=(weekly_hb and is_friday),
         ah_result=ah_result,
         inactivity=inactivity,
+        pat_expiry=pat_expiry,
     )
     ok = send_smtp_email(subject, text_body, html_body)
     return {"sent": ok, "subject": subject}

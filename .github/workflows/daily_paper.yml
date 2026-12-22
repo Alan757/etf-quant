@@ -56,6 +56,7 @@ jobs:
           NOTIFY_MODE: ${{ secrets.NOTIFY_MODE }}
           WEEKLY_HEARTBEAT: ${{ secrets.WEEKLY_HEARTBEAT }}
           DASHBOARD_URL: ${{ secrets.DASHBOARD_URL }}
+          CRON_PAT_EXPIRE_DATE: ${{ vars.CRON_PAT_EXPIRE_DATE }}
         run: |
           if [ "${{ github.event.inputs.test_email }}" = "true" ]; then
             python scripts/run_daily_paper.py --test-email
