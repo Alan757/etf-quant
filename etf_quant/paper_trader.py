@@ -1102,10 +1102,16 @@ def build_notification_email(
             for ev in ah_triggered:
                 pw = float(ev.get("prev_weight", 0.0))
                 cw = float(ev.get("target_weight", 0.0))
-                t_lines.append(
-                    f"  * {ev['name']}({ev['symbol']}) [{ev['sector']}] {ev.get('event_type', ev['tier_cn'])} "
-                    f"({pw*100:.1f}%→{cw*100:.1f}%) | 现价 {ev['price']:.2f} | 股息 {ev['dy_pct']:.2f}%(分位{ev.get('dy_pct_rank_3y_pct',50)}%)"
-                )
+                if ev.get("code") == "SHIELD":
+                    t_lines.append(
+                        f"  * {ev['name']}({ev['symbol']}) [{ev['sector']}] {ev.get('event_type', ev['tier_cn'])} | "
+                        f"目标权益仓位: {pw*100:.0f}%→{cw*100:.0f}% | {ev.get('reason', '')}"
+                    )
+                else:
+                    t_lines.append(
+                        f"  * {ev['name']}({ev['symbol']}) [{ev['sector']}] {ev.get('event_type', ev['tier_cn'])} "
+                        f"({pw*100:.1f}%→{cw*100:.1f}%) | 现价 {ev['price']:.2f} | 股息 {ev['dy_pct']:.2f}%(分位{ev.get('dy_pct_rank_3y_pct',50)}%)"
+                    )
         else:
             t_lines.append("  * 本月持仓期稳态持有，今日无轮换、广度护盾切换、超涨减半或基本面排雷。")
         t_lines.append("  当前 Top4 核心持仓:")
@@ -1287,13 +1293,22 @@ def build_notification_email(
                 bd = ev.get("color", "#2563eb")
                 pw = float(ev.get("prev_weight", 0.0))
                 cw = float(ev.get("target_weight", 0.0))
-                ev_cards.append(
-                    f'<div style="border:1px solid #e2e8f0;border-left:4px solid {bd};border-radius:6px;padding:8px 10px;margin-bottom:6px;background:#ffffff;font-size:12px;">'
-                    f'<div style="font-weight:700;color:#0f172a;">#{ev["rank"]} {html.escape(ev["name"])}({html.escape(ev["symbol"])}) · {html.escape(ev["sector"])} '
-                    f'<span style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:4px;font-size:11px;color:#fff;background:{bd};">{html.escape(ev.get("event_type", ev["tier_cn"]))}</span></div>'
-                    f'<div style="color:#334155;margin-top:3px;">权重变化: <b>{pw*100:.1f}% → {cw*100:.1f}%</b> · 现价 {ev["price"]:.2f} ({ev["chg_pct"]:+.2f}%) · 股息 {ev["dy_pct"]:.2f}%(3年分位{ev.get("dy_pct_rank_3y_pct",50)}%) · 90日 {ev.get("ret90_pct",0.0):+.1f}%</div>'
-                    f'</div>'
-                )
+                if ev.get("code") == "SHIELD":
+                    ev_cards.append(
+                        f'<div style="border:1px solid #e2e8f0;border-left:4px solid {bd};border-radius:6px;padding:8px 10px;margin-bottom:6px;background:#f0f9ff;font-size:12px;">'
+                        f'<div style="font-weight:700;color:#0f172a;">{html.escape(ev["name"])}({html.escape(ev["symbol"])}) · {html.escape(ev["sector"])} '
+                        f'<span style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:4px;font-size:11px;color:#fff;background:{bd};">{html.escape(ev.get("event_type", ev["tier_cn"]))}</span></div>'
+                        f'<div style="color:#334155;margin-top:3px;">目标权益仓位: <b>{pw*100:.0f}% → {cw*100:.0f}%</b> · {html.escape(str(ev.get("reason", "")))}</div>'
+                        f'</div>'
+                    )
+                else:
+                    ev_cards.append(
+                        f'<div style="border:1px solid #e2e8f0;border-left:4px solid {bd};border-radius:6px;padding:8px 10px;margin-bottom:6px;background:#ffffff;font-size:12px;">'
+                        f'<div style="font-weight:700;color:#0f172a;">#{ev["rank"]} {html.escape(ev["name"])}({html.escape(ev["symbol"])}) · {html.escape(ev["sector"])} '
+                        f'<span style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:4px;font-size:11px;color:#fff;background:{bd};">{html.escape(ev.get("event_type", ev["tier_cn"]))}</span></div>'
+                        f'<div style="color:#334155;margin-top:3px;">权重变化: <b>{pw*100:.1f}% → {cw*100:.1f}%</b> · 现价 {ev["price"]:.2f} ({ev["chg_pct"]:+.2f}%) · 股息 {ev["dy_pct"]:.2f}%(3年分位{ev.get("dy_pct_rank_3y_pct",50)}%) · 90日 {ev.get("ret90_pct",0.0):+.1f}%</div>'
+                        f'</div>'
+                    )
             ah_action_html = "".join(ev_cards)
         else:
             ah_action_html = (

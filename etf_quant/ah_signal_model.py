@@ -1122,6 +1122,7 @@ def detect_signal_events(
                 "price": breadth_pct,
                 "chg_pct": 0.0,
                 "dy_pct": 0.0,
+                "div_spread": 0.0,
                 "dy_pct_rank_3y_pct": 0,
                 "ret90_pct": 0.0,
                 "prev_weight": 0.50 if prev_shield else 1.00,
@@ -1317,12 +1318,20 @@ def build_ah_signal_email(
         "【一、本次触发调仓/预警信号】",
     ]
     for ev in triggered:
-        t_lines.append(
-            f"- {ev['name']}({ev['symbol']}) [{ev['sector']}] {ev.get('event_type', ev['tier_cn'])} | "
-            f"目标权重 {ev['target_weight']*100:.1f}% | 现价 {ev['price']:.2f} ({ev['chg_pct']:+.2f}%) | "
-            f"3年股息分位 {ev.get('dy_pct_rank_3y_pct', 50)}% | 90日涨跌 {ev.get('ret90_pct', 0.0):+.1f}%"
-        )
-        t_lines.append(f"  依据: {ev['reason']}")
+        if ev.get("code") == "SHIELD":
+            pw = float(ev.get("prev_weight", 1.0))
+            cw = float(ev.get("target_weight", 1.0))
+            t_lines.append(
+                f"- {ev['name']}({ev['symbol']}) [{ev['sector']}] {ev.get('event_type', ev['tier_cn'])} | "
+                f"目标权益仓位 {pw*100:.0f}%→{cw*100:.0f}% | {ev['reason']}"
+            )
+        else:
+            t_lines.append(
+                f"- {ev['name']}({ev['symbol']}) [{ev['sector']}] {ev.get('event_type', ev['tier_cn'])} | "
+                f"目标权重 {ev['target_weight']*100:.1f}% | 现价 {ev['price']:.2f} ({ev['chg_pct']:+.2f}%) | "
+                f"3年股息分位 {ev.get('dy_pct_rank_3y_pct', 50)}% | 90日涨跌 {ev.get('ret90_pct', 0.0):+.1f}%"
+            )
+            t_lines.append(f"  依据: {ev['reason']}")
     if not triggered:
         t_lines.append("- 本日无调仓、超涨减半或排雷预警。")
 
@@ -1347,7 +1356,22 @@ def build_ah_signal_email(
     cards_html = ""
     for ev in triggered:
         bd = ev["color"]
-        cards_html += f"""
+        if ev.get("code") == "SHIELD":
+            pw = float(ev.get("prev_weight", 1.0))
+            cw = float(ev.get("target_weight", 1.0))
+            cards_html += f"""
+        <div style="border:1px solid #e2e8f0;border-left:4px solid {bd};border-radius:6px;padding:10px 12px;margin-bottom:8px;background:#f0f9ff;">
+          <div style="font-size:14px;font-weight:700;color:#0f172a;">
+            {html.escape(ev['name'])} ({html.escape(ev['symbol'])}) · {html.escape(ev['sector'])}
+            <span style="display:inline-block;margin-left:6px;padding:2px 7px;border-radius:4px;font-size:11.5px;color:#ffffff;background:{bd};">{html.escape(ev.get('event_type', ev['tier_cn']))}</span>
+          </div>
+          <div style="font-size:12px;color:#334155;margin-top:4px;">
+            <b>目标权益仓位：</b><span style="color:{bd};font-weight:700;">{pw*100:.0f}% → {cw*100:.0f}%</span> &nbsp;|&nbsp;
+            {html.escape(ev['reason'])}
+          </div>
+        </div>"""
+        else:
+            cards_html += f"""
         <div style="border:1px solid #e2e8f0;border-left:4px solid {bd};border-radius:6px;padding:10px 12px;margin-bottom:8px;background:#ffffff;">
           <div style="font-size:14px;font-weight:700;color:#0f172a;">
             #{ev['rank']} {html.escape(ev['name'])} ({html.escape(ev['symbol'])}) · {html.escape(ev['sector'])}
@@ -1356,7 +1380,7 @@ def build_ah_signal_email(
           <div style="font-size:12px;color:#334155;margin-top:4px;">
             <b>现价：</b>{ev['price']:.2f} ({ev['chg_pct']:+.2f}%) &nbsp;|&nbsp;
             <b>目标权重：</b><span style="color:{bd};font-weight:700;">{ev['target_weight']*100:.1f}%</span> &nbsp;|&nbsp;
-            <b>股息率：</b>{ev['dy_pct']:.2f}% (利差 {ev['div_spread']:+.2f}%)
+            <b>股息率：</b>{ev['dy_pct']:.2f}% (利差 {ev.get('div_spread', 0.0):+.2f}%)
           </div>
           <div style="font-size:11.5px;color:#475569;margin-top:4px;background:#f8fafc;padding:5px 8px;border-radius:4px;">
             {html.escape(ev['reason'])}
