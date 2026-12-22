@@ -1,5 +1,5 @@
 {
-  "model_name": "V5 + 鳄鱼两精华 · Top4/Cap2 + 市场广度护盾 (20交易日)",
+  "model_name": "V5 + 鳄鱼两精华 · Top4/Cap2 + 双护盾(广度+急杀熔断 · 20交易日)",
   "model_id": "v5_gator2_top4_breadth_20d",
   "rebal_days": 20,
   "last_signal_date": "2026-12-22",
@@ -943,5 +943,9 @@
       "price": 4.72,
       "date": "2026-12-22"
     }
-  }
+  },
+  "pool_dvol20_pct": 6.57,
+  "dvol_breaker_active": false,
+  "dvol_breaker_hi_pct": 24.0,
+  "dvol_breaker_lo_pct": 18.0
 }

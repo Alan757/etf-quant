@@ -54,7 +54,7 @@ AH_VALIDATION_JSON_PATH = REPORTS_DIR / "ah_signal_validation.json"
 AH_VALIDATION_MD_PATH = REPORTS_DIR / "ah_signal_validation.md"
 AH_DASHBOARD_PATH = DOCS_DIR / "ah_signals.html"
 
-MODEL_DISPLAY_NAME = "V5 + 鳄鱼两精华 · Top4/Cap2 + 市场广度护盾 (20交易日)"
+MODEL_DISPLAY_NAME = "V5 + 鳄鱼两精华 · Top4/Cap2 + 双护盾(广度+急杀熔断 · 20交易日)"
 MODEL_ID = "v5_gator2_top4_breadth_20d"
 
 # Clean, round, economically grounded parameters (ZERO grid-searched magic decimals)
@@ -68,6 +68,9 @@ DEFAULT_DIV_PARAMS: dict[str, Any] = {
     "max_single_weight": 0.35,# Inverse-volatility single-stock cap
     "breadth_min": 0.35,      # Market breadth shield trigger: <35% of 20 leaders above MA120
     "breadth_def_scale": 0.50,# Defensive equity scale when breadth shield activates (50% equity / 50% cash)
+    "dvol_window": 20,        # 20-trading-day endogenous pool downside semi-deviation window
+    "dvol_breaker_hi": 0.24,  # Trigger emergency 0% cash breaker when 20-stock pool dvol20 > 24%
+    "dvol_breaker_lo": 0.18,  # Release emergency breaker once pool dvol20 cools < 18% (hysteresis)
     "min_dy_pct": 2.0,        # Minimum TTM cash dividend yield (%)
     "max_dps_cut": -0.40,     # Exclude stocks whose TTM DPS dropped >40% YoY
     "dy_rank_win": 756,       # ~3 years rolling window for own DY historical percentile
@@ -341,6 +344,9 @@ def run_div_selection_history(
     max_w = float(p["max_single_weight"])
     breadth_min = float(p.get("breadth_min", 0.35))
     breadth_def_scale = float(p.get("breadth_def_scale", 0.50))
+    dvol_win = int(p.get("dvol_window", 20))
+    dvol_hi = float(p.get("dvol_breaker_hi", 0.24))
+    dvol_lo = float(p.get("dvol_breaker_lo", 0.18))
 
     use_specs = specs if specs is not None else A_DIV_UNIVERSE
     codes = [s.code for s in use_specs]
@@ -372,6 +378,23 @@ def run_div_selection_history(
 
     breadth120 = ma120_ok_mat.mean(axis=1)
     shield_active = (breadth120 < breadth_min) if (breadth_min > 0 and breadth_def_scale < 0.999) else pd.Series(False, index=dates)
+
+    # Endogenous 20-stock pool 20d downside semi-deviation hysteresis circuit breaker (strictly causal)
+    # Uses ONLY stocks listed on each day (NaN excluded from row mean).
+    pool_r = ret_mat.mean(axis=1).fillna(0.0)
+    pool_dvol20 = np.sqrt((np.minimum(pool_r, 0.0) ** 2).rolling(dvol_win, min_periods=10).mean() * 252.0).fillna(0.0)
+    brk_flags: list[bool] = []
+    if dvol_hi > 0:
+        _act = False
+        for _dv in pool_dvol20.to_numpy(dtype=np.float64):
+            if (not _act) and _dv > dvol_hi:
+                _act = True
+            elif _act and _dv < dvol_lo:
+                _act = False
+            brk_flags.append(_act)
+        dvol_breaker_active = pd.Series(brk_flags, index=dates, dtype=bool)
+    else:
+        dvol_breaker_active = pd.Series(False, index=dates, dtype=bool)
 
     def _cs_rank(mat: pd.DataFrame) -> pd.DataFrame:
         return mat.rank(axis=1, pct=True, ascending=True).fillna(0.5)
@@ -460,8 +483,13 @@ def run_div_selection_history(
                     if peers:
                         pw = cur_w.loc[peers]
                         cur_w.loc[peers] = (pw + freed * (pw / pw.sum())).clip(upper=max_w)
-        # Keep base cur_w unscaled so exiting breadth shield restores full weight cleanly
-        eff_w = cur_w * (breadth_def_scale if bool(shield_active.loc[d]) else 1.0)
+        # Keep base cur_w unscaled so exiting breaker / breadth shield restores full weight cleanly
+        if bool(dvol_breaker_active.loc[d]):
+            eff_w = cur_w * 0.0
+        elif bool(shield_active.loc[d]):
+            eff_w = cur_w * breadth_def_scale
+        else:
+            eff_w = cur_w
         w_mat.loc[d] = eff_w
 
     return {
@@ -477,6 +505,8 @@ def run_div_selection_history(
         "ma120_ok_mat": ma120_ok_mat,
         "breadth120": breadth120,
         "shield_active": shield_active,
+        "pool_dvol20": pool_dvol20,
+        "dvol_breaker_active": dvol_breaker_active,
         "trimmed_codes": sorted(trimmed_flags),
         "rebal_dates": rebal_dates,
     }
@@ -975,6 +1005,8 @@ def evaluate_live_ah_signals(
     breadth_pct = round(float(rot["breadth120"].iloc[-1]) * 100.0, 1)
     breadth_above_count = int(rot["ma120_ok_mat"].iloc[-1].sum())
     shield_active = bool(rot["shield_active"].iloc[-1])
+    pool_dvol20_pct = round(float(rot["pool_dvol20"].iloc[-1]) * 100.0, 2)
+    dvol_breaker_active = bool(rot["dvol_breaker_active"].iloc[-1])
     target_equity_exposure = round(float(latest_w.sum()), 4)
 
     # Live eligible ranking order (excluded trap stocks go to bottom)
@@ -1090,6 +1122,10 @@ def evaluate_live_ah_signals(
         "breadth_pct": breadth_pct,
         "breadth_above_count": breadth_above_count,
         "shield_active": shield_active,
+        "pool_dvol20_pct": pool_dvol20_pct,
+        "dvol_breaker_active": dvol_breaker_active,
+        "dvol_breaker_hi_pct": round(float(DEFAULT_DIV_PARAMS["dvol_breaker_hi"]) * 100.0, 1),
+        "dvol_breaker_lo_pct": round(float(DEFAULT_DIV_PARAMS["dvol_breaker_lo"]) * 100.0, 1),
         "target_equity_exposure": target_equity_exposure,
         "macro": {
             "bond_date": str(latest_bond["date"])[:10],
@@ -1109,8 +1145,45 @@ def detect_signal_events(
     prev_shield = bool((prev_state or {}).get("shield_active", False))
     cur_shield = bool(live_payload.get("shield_active", False))
     breadth_pct = float(live_payload.get("breadth_pct", 100.0))
+    prev_breaker = bool((prev_state or {}).get("dvol_breaker_active", False))
+    cur_breaker = bool(live_payload.get("dvol_breaker_active", False))
+    dvol_pct = float(live_payload.get("pool_dvol20_pct", 0.0))
+    dvol_hi_pct = float(live_payload.get("dvol_breaker_hi_pct", float(DEFAULT_DIV_PARAMS["dvol_breaker_hi"]) * 100.0))
+    dvol_lo_pct = float(live_payload.get("dvol_breaker_lo_pct", float(DEFAULT_DIV_PARAMS["dvol_breaker_lo"]) * 100.0))
+    breaker_flipped = (not is_init) and (cur_breaker != prev_breaker)
 
     triggered: list[dict[str, Any]] = []
+    if breaker_flipped:
+        prev_exp = 0.0 if prev_breaker else (0.50 if prev_shield else 1.00)
+        cur_exp = 0.0 if cur_breaker else (0.50 if cur_shield else 1.00)
+        triggered.append(
+            {
+                "code": "BREAKER",
+                "symbol": "DVOL20",
+                "name": "急杀下行波动熔断",
+                "sector": "全池风控",
+                "rank": 0,
+                "price": dvol_pct,
+                "chg_pct": 0.0,
+                "dy_pct": 0.0,
+                "div_spread": 0.0,
+                "dy_pct_rank_3y_pct": 0,
+                "ret90_pct": 0.0,
+                "prev_weight": prev_exp,
+                "target_weight": cur_exp,
+                "color": "#dc2626" if cur_breaker else "#059669",
+                "tier_cn": "🚨急杀熔断" if cur_breaker else "🟢熔断解除",
+                "event_type": (
+                    f"🚨 触发急杀下行波动熔断(清仓避险至0%，池下行波动={dvol_pct:.2f}%)"
+                    if cur_breaker
+                    else f"🟢 解除急杀下行波动熔断(恢复{cur_exp*100:.0f}%权益，池下行波动={dvol_pct:.2f}%)"
+                ),
+                "reason": (
+                    f"20只高股息龙头池20日下行波动率 {dvol_pct:.2f}% "
+                    f"({'> ' + f'{dvol_hi_pct:.0f}% 触发紧急避险' if cur_breaker else '< ' + f'{dvol_lo_pct:.0f}% 波动冷却解除'})"
+                ),
+            }
+        )
     if not is_init and cur_shield != prev_shield:
         triggered.append(
             {
@@ -1180,13 +1253,13 @@ def detect_signal_events(
                 ev["event_type"] = f"✂️ 触发鳄鱼超涨失光环(减半止盈 {prev_w*100:.1f}%→{cur_w*100:.1f}%)"
                 ev["prev_tier"] = prev_tier
                 triggered.append(ev)
-            elif entered:
+            elif entered and (not breaker_flipped):
                 ev = dict(item)
                 ev["prev_weight"] = prev_w
                 ev["event_type"] = f"🟢 月度轮入Top4核心组合 (0%→{cur_w*100:.1f}%)"
                 ev["prev_tier"] = prev_tier
                 triggered.append(ev)
-            elif exited:
+            elif exited and (not breaker_flipped):
                 ev = dict(item)
                 ev["prev_weight"] = prev_w
                 ev["event_type"] = f"🔴 月度轮出Top4核心组合 ({prev_w*100:.1f}%→0%)"
@@ -1218,6 +1291,8 @@ def persist_ah_signal_state(live_payload: dict[str, Any], events: dict[str, Any]
         "breadth_pct": live_payload.get("breadth_pct", 100.0),
         "breadth_above_count": live_payload.get("breadth_above_count", 20),
         "shield_active": bool(live_payload.get("shield_active", False)),
+        "pool_dvol20_pct": float(live_payload.get("pool_dvol20_pct", 0.0)),
+        "dvol_breaker_active": bool(live_payload.get("dvol_breaker_active", False)),
         "target_equity_exposure": float(live_payload.get("target_equity_exposure", 1.0)),
         "macro": live_payload["macro"],
         "last_triggered_count": len(events["triggered"]),
@@ -1294,6 +1369,8 @@ def build_ah_signal_email(
 
     if is_test:
         tag = "[测试·高股息月度选股]"
+    elif any("熔断" in x.get("event_type", "") or x.get("code") == "BREAKER" for x in triggered):
+        tag = "[🚨高股息急杀熔断]"
     elif any("排雷" in x.get("event_type", "") for x in triggered):
         tag = "[🚫高股息排雷警报]"
     elif any("广度护盾" in x.get("event_type", "") for x in triggered):
@@ -1309,16 +1386,19 @@ def build_ah_signal_email(
     subject = f"{tag} {sig_date} | {hl}"
 
     shield_txt = "🛡️ 防御半仓(50%权益)" if live_payload.get("shield_active") else "🟢 满仓进攻(100%权益)"
+    dvol_pct = float(live_payload.get("pool_dvol20_pct", 0.0))
+    breaker_txt = "🚨 急杀熔断清仓(0%权益)" if live_payload.get("dvol_breaker_active") else "🟢 波动正常"
     t_lines = [
         subject,
         f"生成时间: {live_payload['generated_at_bjt']} BJT | 中债10Y={macro['cn10y']:.2f}% | "
         f"广度={live_payload.get('breadth_pct', 0):.0f}%({live_payload.get('breadth_above_count', 0)}/20站上MA120) {shield_txt} | "
+        f"池20日下行波动={dvol_pct:.2f}% {breaker_txt} | "
         f"上次调仓日={live_payload['last_rebal_date']} (距下次月度调仓 {live_payload['days_to_next_rebal']} 交易日)",
         "",
         "【一、本次触发调仓/预警信号】",
     ]
     for ev in triggered:
-        if ev.get("code") == "SHIELD":
+        if ev.get("code") in ("SHIELD", "BREAKER"):
             pw = float(ev.get("prev_weight", 1.0))
             cw = float(ev.get("target_weight", 1.0))
             t_lines.append(
@@ -1356,11 +1436,12 @@ def build_ah_signal_email(
     cards_html = ""
     for ev in triggered:
         bd = ev["color"]
-        if ev.get("code") == "SHIELD":
+        if ev.get("code") in ("SHIELD", "BREAKER"):
             pw = float(ev.get("prev_weight", 1.0))
             cw = float(ev.get("target_weight", 1.0))
+            ev_bg = "#fef2f2" if ev.get("code") == "BREAKER" else "#f0f9ff"
             cards_html += f"""
-        <div style="border:1px solid #e2e8f0;border-left:4px solid {bd};border-radius:6px;padding:10px 12px;margin-bottom:8px;background:#f0f9ff;">
+        <div style="border:1px solid #e2e8f0;border-left:4px solid {bd};border-radius:6px;padding:10px 12px;margin-bottom:8px;background:{ev_bg};">
           <div style="font-size:14px;font-weight:700;color:#0f172a;">
             {html.escape(ev['name'])} ({html.escape(ev['symbol'])}) · {html.escape(ev['sector'])}
             <span style="display:inline-block;margin-left:6px;padding:2px 7px;border-radius:4px;font-size:11.5px;color:#ffffff;background:{bd};">{html.escape(ev.get('event_type', ev['tier_cn']))}</span>
@@ -1414,13 +1495,13 @@ def build_ah_signal_email(
       <div>
         <div style="font-size:16.5px;font-weight:700;color:#0f172a;">{html.escape(subject)}</div>
         <div style="font-size:12px;color:#64748b;margin-top:3px;">
-          生成时间: {html.escape(live_payload['generated_at_bjt'])} BJT · 中债10Y <b>{macro['cn10y']:.2f}%</b> · 上次调仓 <b>{html.escape(live_payload['last_rebal_date'])}</b> (距下次 {live_payload['days_to_next_rebal']} 交易日)
+          生成时间: {html.escape(live_payload['generated_at_bjt'])} BJT · 中债10Y <b>{macro['cn10y']:.2f}%</b> · 池下行波动 <b>{dvol_pct:.2f}%</b> ({breaker_txt}) · 上次调仓 <b>{html.escape(live_payload['last_rebal_date'])}</b> (距下次 {live_payload['days_to_next_rebal']} 交易日)
         </div>
       </div>
       <div>{btn_html}</div>
     </div>
 
-    <div style="font-size:14px;font-weight:700;margin-bottom:8px;">一、本次触发信号（Top4 调仓 / 广度护盾 / 超涨减半 / 排雷）</div>
+    <div style="font-size:14px;font-weight:700;margin-bottom:8px;">一、本次触发信号（Top4 调仓 / 双护盾 / 超涨减半 / 排雷）</div>
     {cards_html}
 
     <div style="font-size:14px;font-weight:700;margin:14px 0 6px 0;">二、A股高股息 20 龙头精细化排位表（Top4/Buf7/Cap2 + 市场广度护盾 · 单行业≤2只）</div>
@@ -1469,6 +1550,9 @@ def generate_ah_signals_html(
     breadth_cnt = int(live_payload.get("breadth_above_count", 20))
     shield_on = bool(live_payload.get("shield_active", False))
     shield_badge = "🛡️ 防御半仓 (50%)" if shield_on else "🟢 满仓进攻 (100%)"
+    dvol_pct = float(live_payload.get("pool_dvol20_pct", 0.0))
+    breaker_on = bool(live_payload.get("dvol_breaker_active", False))
+    breaker_badge = "🚨 急杀熔断 (0%)" if breaker_on else "🟢 正常"
 
     rows_html = []
     for s in live_payload["signals"]:
@@ -1607,7 +1691,7 @@ def generate_ah_signals_html(
   <div class="top">
     <div>
       <h1>A股高股息 20 龙头月度选股看板 ({html.escape(MODEL_DISPLAY_NAME)})</h1>
-      <div class="sub">信号日期: {html.escape(live_payload['signal_date'])} · 更新时间: {html.escape(live_payload['generated_at_bjt'])} BJT · 1/3价值(含3年股息分位) + 1/3分红质量 + 1/3平滑趋势 · 超涨减半轮换 · Top4/缓冲Top7/单行业≤2只 + MA120广度护盾</div>
+      <div class="sub">信号日期: {html.escape(live_payload['signal_date'])} · 更新时间: {html.escape(live_payload['generated_at_bjt'])} BJT · 1/3价值(含3年股息分位) + 1/3分红质量 + 1/3平滑趋势 · 超涨减半轮换 · Top4/缓冲Top7/单行业≤2只 + 双护盾(MA120广度+20股池下行波动熔断)</div>
     </div>
     <a class="btn" href="index.html">← 返回 五策略总览与白话详解看板</a>
   </div>
@@ -1615,7 +1699,8 @@ def generate_ah_signals_html(
   <div class="kpis">
     <div class="kpi"><div class="kpi-lbl">10年期中国国债收益率 ({html.escape(macro['bond_date'])})</div><div class="kpi-val">{macro['cn10y']:.2f}%</div></div>
     <div class="kpi"><div class="kpi-lbl">当前 Top4 组合平均股息率</div><div class="kpi-val">{avg_dy:.2f}% <span class="muted">(利差 +{avg_dy - macro['cn10y']:.2f}%)</span></div></div>
-    <div class="kpi"><div class="kpi-lbl">MA120 市场广度护盾 (&lt;35%降至半仓)</div><div class="kpi-val">{breadth_pct:.0f}% <span class="muted">({breadth_cnt}/20) · {shield_badge}</span></div></div>
+    <div class="kpi"><div class="kpi-lbl">MA120 慢熊广度护盾 (&lt;35%→半仓)</div><div class="kpi-val">{breadth_pct:.0f}% <span class="muted">({breadth_cnt}/20) · {shield_badge}</span></div></div>
+    <div class="kpi"><div class="kpi-lbl">20股池下行波动熔断 (&gt;24%清仓/&lt;18%恢复)</div><div class="kpi-val">{dvol_pct:.2f}% <span class="muted">· {breaker_badge}</span></div></div>
     <div class="kpi"><div class="kpi-lbl">行业分散度 / 月度倒计时 (上次 {html.escape(live_payload['last_rebal_date'])})</div><div class="kpi-val">{n_sectors}/7 行业 · 距下次 {live_payload['days_to_next_rebal']} 天</div></div>
   </div>
 

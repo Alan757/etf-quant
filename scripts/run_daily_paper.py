@@ -164,6 +164,8 @@ def _load_ah_replay_for_test() -> dict | None:
                 "breadth_pct": st.get("breadth_pct", 100.0),
                 "breadth_above_count": st.get("breadth_above_count", 20),
                 "shield_active": bool(st.get("shield_active", False)),
+                "pool_dvol20_pct": float(st.get("pool_dvol20_pct", 0.0)),
+                "dvol_breaker_active": bool(st.get("dvol_breaker_active", False)),
                 "target_equity_exposure": float(st.get("target_equity_exposure", 1.0)),
                 "macro": st.get("macro") or {},
                 "signals": sigs,

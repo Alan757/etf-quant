@@ -701,10 +701,15 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         w_ah = {s["code"]: round(float(s["target_weight"]), 4) for s in ah_top}
         ev_list = list(ah_events.get("triggered") or [])
         is_rebal_day = str(ah_live.get("signal_date", "")) == str(ah_live.get("last_rebal_date", ""))
+        breaker_hit = any("熔断" in x.get("event_type", "") or x.get("code") == "BREAKER" for x in ev_list)
         shield_hit = any("广度护盾" in x.get("event_type", "") or x.get("code") == "SHIELD" for x in ev_list)
-        ah_allow_trade = (not ah_acct.get("positions")) or bool(ev_list) or is_rebal_day or shield_hit
+        ah_allow_trade = (not ah_acct.get("positions")) or bool(ev_list) or is_rebal_day or shield_hit or breaker_hit
+        breaker_on = bool(ah_live.get("dvol_breaker_active", False))
+        dvol_pct = float(ah_live.get("pool_dvol20_pct", 0.0))
         if any("排雷" in x.get("event_type", "") for x in ev_list):
             ah_reg = "TRAP"
+        elif breaker_hit or breaker_on:
+            ah_reg = "BREAKER"
         elif shield_hit:
             ah_reg = "SHIELD"
         elif any("超涨" in x.get("event_type", "") for x in ev_list):
@@ -719,9 +724,11 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         shield_on = bool(ah_live.get("shield_active", False))
         nxt_d = ah_live.get("days_to_next_rebal", "-")
         shield_txt = "🛡️护盾半仓" if shield_on else "满仓"
+        breaker_txt = "🚨熔断清仓0%" if breaker_on else "波动正常"
         ah_reason = (
             f"V5+鳄鱼两精华[20d] Top{len(ah_top)}均息={avg_dy:.2f}% | "
-            f"广度={breadth_pct:.0f}%({shield_txt}) | 中债10Y={cn10y:.2f}% | 距下次月度调仓{nxt_d}天"
+            f"广度={breadth_pct:.0f}%({shield_txt}) | 池下行波动={dvol_pct:.2f}%({breaker_txt}) | "
+            f"中债10Y={cn10y:.2f}% | 距下次月度调仓{nxt_d}天"
         )
         if div_notes:
             ah_reason += " | " + "、".join(div_notes)
@@ -1120,6 +1127,8 @@ def build_notification_email(
         ah_hl = "/".join(x["name"] for x in ah_triggered[:3])
         if delayed:
             subject = f"[⚠️已过收盘·次日开盘补单] {trade_date} | 高股息月度调仓({ah_hl})"
+        elif any("熔断" in x.get("event_type", "") or x.get("code") == "BREAKER" for x in ah_triggered):
+            subject = f"[🚨高股息急杀熔断切换] {trade_date} | {ah_hl}"
         elif any("排雷" in x.get("event_type", "") for x in ah_triggered):
             subject = f"[🚫高股息排雷警报] {trade_date} | {ah_hl}"
         elif any("广度护盾" in x.get("event_type", "") for x in ah_triggered):
@@ -1224,7 +1233,7 @@ def build_notification_email(
         )
 
     # Plain-text Section 3: AH Monthly Model
-    t_lines.append("\n=== 三、第四策略：A股高股息 Top4/Cap2 + 市场广度护盾 (V5+鳄鱼两精华 · 20交易日) ===")
+    t_lines.append("\n=== 三、第四策略：A股高股息 Top4/Cap2 + 双护盾(广度+急杀熔断 · 20交易日) ===")
     if ah_status == "ERROR":
         t_lines.append(f"- ⚠️ 今日高股息数据拉取异常，已隔离不影响ETF策略: {(ah_result or {}).get('error', '')}")
     elif ah_live:
@@ -1233,9 +1242,11 @@ def build_notification_email(
         b_pct = float(ah_live.get("breadth_pct", 100.0))
         b_cnt = int(ah_live.get("breadth_above_count", 20))
         sh_txt = "🛡️护盾半仓(50%权益)" if ah_live.get("shield_active") else "🟢满仓进攻(100%权益)"
+        dv_pct = float(ah_live.get("pool_dvol20_pct", 0.0))
+        brk_txt = "🚨急杀熔断清仓(0%)" if ah_live.get("dvol_breaker_active") else "🟢波动正常"
         t_lines.append(
             f"信号日: {ah_live.get('signal_date', '')} | 中债10Y: {macro.get('cn10y', 0.0):.2f}% | "
-            f"MA120广度: {b_pct:.0f}%({b_cnt}/20) {sh_txt} | "
+            f"MA120广度: {b_pct:.0f}%({b_cnt}/20) {sh_txt} | 池20日下行波动: {dv_pct:.2f}% {brk_txt} | "
             f"Top4平均股息: {avg_dy:.2f}% | 上次月度调仓: {ah_live.get('last_rebal_date', '')} "
             f"(距下次 {ah_live.get('days_to_next_rebal', 0)} 交易日)"
         )
@@ -1243,7 +1254,7 @@ def build_notification_email(
             for ev in ah_triggered:
                 pw = float(ev.get("prev_weight", 0.0))
                 cw = float(ev.get("target_weight", 0.0))
-                if ev.get("code") == "SHIELD":
+                if ev.get("code") in ("SHIELD", "BREAKER"):
                     t_lines.append(
                         f"  * {ev['name']}({ev['symbol']}) [{ev['sector']}] {ev.get('event_type', ev['tier_cn'])} | "
                         f"目标权益仓位: {pw*100:.0f}%→{cw*100:.0f}% | {ev.get('reason', '')}"
@@ -1478,10 +1489,17 @@ def build_notification_email(
         b_pct = float(ah_live.get("breadth_pct", 100.0))
         b_cnt = int(ah_live.get("breadth_above_count", 20))
         shield_on = bool(ah_live.get("shield_active", False))
+        dv_pct = float(ah_live.get("pool_dvol20_pct", 0.0))
+        brk_on = bool(ah_live.get("dvol_breaker_active", False))
         shield_pill = (
             '<span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#0284c7;color:#fff;font-weight:700;">🛡️ 护盾半仓(50%)</span>'
             if shield_on
             else '<span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#059669;color:#fff;font-weight:700;">🟢 满仓进攻(100%)</span>'
+        )
+        brk_pill = (
+            '<span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#dc2626;color:#fff;font-weight:700;">🚨 急杀熔断(0%)</span>'
+            if brk_on
+            else '<span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#059669;color:#fff;font-weight:700;">🟢 波动正常</span>'
         )
         ah_action_html = ""
         if ah_triggered:
@@ -1490,9 +1508,10 @@ def build_notification_email(
                 bd = ev.get("color", "#2563eb")
                 pw = float(ev.get("prev_weight", 0.0))
                 cw = float(ev.get("target_weight", 0.0))
-                if ev.get("code") == "SHIELD":
+                if ev.get("code") in ("SHIELD", "BREAKER"):
+                    ev_bg = "#fef2f2" if ev.get("code") == "BREAKER" else "#f0f9ff"
                     ev_cards.append(
-                        f'<div style="border:1px solid #e2e8f0;border-left:4px solid {bd};border-radius:6px;padding:8px 10px;margin-bottom:6px;background:#f0f9ff;font-size:12px;">'
+                        f'<div style="border:1px solid #e2e8f0;border-left:4px solid {bd};border-radius:6px;padding:8px 10px;margin-bottom:6px;background:{ev_bg};font-size:12px;">'
                         f'<div style="font-weight:700;color:#0f172a;">{html.escape(ev["name"])}({html.escape(ev["symbol"])}) · {html.escape(ev["sector"])} '
                         f'<span style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:4px;font-size:11px;color:#fff;background:{bd};">{html.escape(ev.get("event_type", ev["tier_cn"]))}</span></div>'
                         f'<div style="color:#334155;margin-top:3px;">目标权益仓位: <b>{pw*100:.0f}% → {cw*100:.0f}%</b> · {html.escape(str(ev.get("reason", "")))}</div>'
@@ -1537,10 +1556,11 @@ def build_notification_email(
             note_bits.append("过热预警(不追高): " + "、".join(hots))
         pool_note = f'<div style="font-size:11px;color:#64748b;margin-top:5px;">池内风控提示：{" ｜ ".join(note_bits)}</div>' if note_bits else ""
         ah_section_html = f"""
-        <div style="font-size:14px;font-weight:700;color:#0f172a;margin:16px 0 6px 0;">三、第四策略：A股高股息 Top4/Cap2 + 市场广度护盾（V5 + 鳄鱼两精华 · 20交易日）</div>
+        <div style="font-size:14px;font-weight:700;color:#0f172a;margin:16px 0 6px 0;">三、第四策略：A股高股息 Top4/Cap2 + 双护盾（广度+急杀下行波动熔断 · 20交易日）</div>
         <div style="font-size:11.5px;color:#475569;margin-bottom:8px;">
           信号日 <b>{html.escape(str(ah_live.get('signal_date', '')))}</b> · 中债10Y <b>{macro.get('cn10y', 0.0):.2f}%</b> ·
           MA120广度 <b>{b_pct:.0f}%({b_cnt}/20)</b> {shield_pill} ·
+          池20日下行波动 <b>{dv_pct:.2f}%</b> {brk_pill} ·
           Top4平均股息 <b>{avg_dy:.2f}%</b> · 距下次月度调仓 <b>{ah_live.get('days_to_next_rebal', 0)}</b> 交易日
         </div>
         {ah_action_html}

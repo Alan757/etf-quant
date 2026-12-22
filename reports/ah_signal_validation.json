@@ -1,7 +1,7 @@
 {
-  "model_name": "V5 + 鳄鱼两精华 · Top4/Cap2 + 市场广度护盾 (20交易日)",
+  "model_name": "V5 + 鳄鱼两精华 · Top4/Cap2 + 双护盾(广度+急杀熔断 · 20交易日)",
   "model_id": "v5_gator2_top4_breadth_20d",
-  "generated_at_bjt": "2026-12-22 11:02:56",
+  "generated_at_bjt": "2026-12-22 22:23:09",
   "params": {
     "top_k": 4,
     "buffer_k": 7,
@@ -12,6 +12,9 @@
     "max_single_weight": 0.35,
     "breadth_min": 0.35,
     "breadth_def_scale": 0.5,
+    "dvol_window": 20,
+    "dvol_breaker_hi": 0.24,
+    "dvol_breaker_lo": 0.18,
     "min_dy_pct": 2.0,
     "max_dps_cut": -0.4,
     "dy_rank_win": 756,
