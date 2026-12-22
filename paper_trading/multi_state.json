@@ -100,66 +100,54 @@
     },
     "ah_div20": {
       "initial_capital": 100000.0,
-      "cash": 12148.21,
+      "cash": 144.02,
       "positions": {
         "sh600036": {
           "code": "sh600036",
           "name": "招商银行",
-          "shares": 500,
+          "shares": 700,
           "avg_cost": 42.7843,
           "last_price": 42.52
         },
         "sh600887": {
           "code": "sh600887",
           "name": "伊利股份",
-          "shares": 500,
+          "shares": 800,
           "avg_cost": 33.9034,
           "last_price": 33.69
         },
         "sh600919": {
           "code": "sh600919",
           "name": "江苏银行",
-          "shares": 1200,
+          "shares": 1800,
           "avg_cost": 13.4013,
           "last_price": 13.19
-        },
-        "sh600886": {
-          "code": "sh600886",
-          "name": "国投电力",
-          "shares": 900,
-          "avg_cost": 15.8116,
-          "last_price": 15.47
-        },
-        "sh601857": {
-          "code": "sh601857",
-          "name": "中国石油",
-          "shares": 800,
-          "avg_cost": 12.3312,
-          "last_price": 12.29
         },
         "sz000333": {
           "code": "sz000333",
           "name": "美的集团",
-          "shares": 100,
+          "shares": 200,
           "avg_cost": 93.3093,
           "last_price": 92.1
         }
       },
       "peak_equity": 100000.0,
-      "prev_equity": 99046.21,
+      "prev_equity": 99022.02,
       "last_regime": "HOLD",
       "last_target_weights": {
-        "sh600919": 0.1664,
-        "sh601857": 0.1063,
-        "sh600887": 0.1925,
-        "sz000333": 0.163,
-        "sh600036": 0.2178,
-        "sh600886": 0.154
+        "sh600919": 0.2249,
+        "sh600887": 0.2603,
+        "sz000333": 0.2204,
+        "sh600036": 0.2945
       },
-      "last_reason": "V5+鳄鱼两精华[20d] Top6均息=4.18% | 中债10Y=1.50% | 距下次月度调仓8天",
+      "last_reason": "V5+鳄鱼两精华[20d] Top4均息=4.42% | 广度=90%(满仓) | 中债10Y=1.51% | 距下次月度调仓8天",
       "credited_dividends": []
     }
   },
   "updated_at_bjt": "2026-12-21 16:30:46",
-  "last_quote_source": "tencent"
+  "last_quote_source": "tencent",
+  "combo_state": {
+    "prev_val": 100123.74,
+    "peak_val": 100123.74
+  }
 }

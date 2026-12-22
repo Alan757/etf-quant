@@ -74,8 +74,15 @@ STRATEGY_SPECS: list[tuple[str, str]] = [
     ("m1_daily", "日频冠军 M1"),
     ("m4_weekly", "周频冠军 M4"),
     ("s15_dividend", "红利冠军 S15"),
-    ("ah_div20", "高股息20龙头"),
+    ("ah_div20", "高股息 Top4(广度护盾)"),
 ]
+
+# Pure weighted composite curve (NO separate holdings/trades/decisions)
+COMBO_SPEC: tuple[str, str, str] = (
+    "combo_m4_ah",
+    "双核组合 50/50",
+    "50% 周频冠军M4 + 50% 高股息Top4(广度护盾)",
+)
 
 BENCH_SPECS: list[tuple[str, str, str]] = [
     ("bench_513100", "sh513100", "纳指ETF (513100)"),
@@ -302,6 +309,7 @@ def _rebalance_account(
     reason: str,
     is_stock: bool = False,
     allow_trade: bool = True,
+    greedy_fill: bool = False,
 ) -> tuple[list[dict[str, Any]], float, float, dict[str, Any], list[str]]:
     """Execute realistic order-book rebalance (SELL at bid1 first, then BUY at ask1, 100-share lots)."""
     positions: dict[str, dict[str, Any]] = acct["positions"]
@@ -468,6 +476,94 @@ def _rebalance_account(
             }
         )
 
+    # 3. Optional greedy leftover-cash integer-lot fill (reduces cash drag on high-price stocks)
+    if greedy_fill and allow_trade:
+        tot_tgt_w = sum(max(0.0, float(v)) for v in target_weights.values() if float(v) >= 0.005)
+        cap_val = equity_pre * min(1.0, tot_tgt_w + 0.02)
+        for _ in range(4):
+            mv_tmp = sum(
+                int(p["shares"]) * float(quotes.get(c, {}).get("price", p.get("last_price", p["avg_cost"])))
+                for c, p in positions.items()
+            )
+            best: tuple[float, str, float] | None = None
+            for code, tw_raw in target_weights.items():
+                tw = max(0.0, float(tw_raw))
+                if tw < 0.005:
+                    continue
+                q = quotes.get(code)
+                if not q or float(q.get("price", 0.0)) <= 0:
+                    continue
+                up_lim = float(q.get("up_limit", 0.0))
+                if up_lim > 0 and float(q["price"]) >= up_lim * 0.999:
+                    continue
+                exec_px = float(q["ask1"]) if float(q.get("ask1", 0.0)) > 0 else float(q["price"])
+                lot_cost = round(exec_px * LOT_SIZE, 2)
+                comm_1 = _calc_commission(lot_cost)
+                if cash < lot_cost + comm_1:
+                    continue
+                if mv_tmp + lot_cost > cap_val + 0.25 * lot_cost:
+                    continue
+                cur_sh = int(positions.get(code, {}).get("shares", 0))
+                cur_w = (cur_sh * float(q["price"])) / equity_pre if equity_pre > 0 else 0.0
+                if cur_w >= min(tw + 0.08, 0.45):
+                    continue
+                deficit = tw - cur_w
+                if best is None or deficit > best[0]:
+                    best = (deficit, code, exec_px)
+            if best is None:
+                break
+            _, code, exec_px = best
+            q = quotes[code]
+            buy_sh = LOT_SIZE
+            amount = round(buy_sh * exec_px, 2)
+            comm = _calc_commission(amount)
+            cash = round(cash - amount - comm, 2)
+            if code in positions:
+                old_sh = int(positions[code]["shares"])
+                old_cost = float(positions[code]["avg_cost"])
+                new_sh = old_sh + buy_sh
+                positions[code]["shares"] = new_sh
+                positions[code]["avg_cost"] = round((old_sh * old_cost + amount + comm) / new_sh, 4)
+                positions[code]["last_price"] = float(q["price"])
+            else:
+                positions[code] = {
+                    "code": code,
+                    "name": _etf_name(code),
+                    "shares": buy_sh,
+                    "avg_cost": round((amount + comm) / buy_sh, 4),
+                    "last_price": float(q["price"]),
+                }
+            # Merge into existing BUY record for the same code to keep trade log crisp
+            merged = False
+            for tr in executed:
+                if tr["action"] == "BUY" and tr["code"] == code:
+                    tot_sh = int(tr["shares"]) + buy_sh
+                    tot_amt = round(float(tr["amount"]) + amount, 2)
+                    tr["shares"] = tot_sh
+                    tr["amount"] = tot_amt
+                    tr["commission"] = round(float(tr["commission"]) + comm, 2)
+                    tr["exec_price"] = round(tot_amt / tot_sh, 4)
+                    merged = True
+                    break
+            if not merged:
+                executed.append(
+                    {
+                        "date": trade_date,
+                        "timestamp_bjt": time_bjt,
+                        "strategy": sid,
+                        "strategy_name": sname,
+                        "action": "BUY",
+                        "code": code,
+                        "name": _etf_name(code),
+                        "shares": buy_sh,
+                        "exec_price": round(exec_px, 4),
+                        "amount": amount,
+                        "commission": comm,
+                        "realized_pnl": 0.0,
+                        "reason": reason + " [余钱凑整]",
+                    }
+                )
+
     mv_post = 0.0
     for code, pos in positions.items():
         q = quotes.get(code)
@@ -600,23 +696,32 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
                     "down_limit": 0.0,
                 }
         div_notes = _credit_stock_dividends(ah_acct, trade_date, prev_run_date)
-        ah_top6 = [s for s in ah_sigs if float(s.get("target_weight", 0.0)) >= 0.01]
-        w_ah = {s["code"]: round(float(s["target_weight"]), 4) for s in ah_top6}
+        ah_top = [s for s in ah_sigs if float(s.get("target_weight", 0.0)) >= 0.01]
+        w_ah = {s["code"]: round(float(s["target_weight"]), 4) for s in ah_top}
         ev_list = list(ah_events.get("triggered") or [])
         is_rebal_day = str(ah_live.get("signal_date", "")) == str(ah_live.get("last_rebal_date", ""))
-        ah_allow_trade = (not ah_acct.get("positions")) or bool(ev_list) or is_rebal_day
+        shield_hit = any("广度护盾" in x.get("event_type", "") or x.get("code") == "SHIELD" for x in ev_list)
+        ah_allow_trade = (not ah_acct.get("positions")) or bool(ev_list) or is_rebal_day or shield_hit
         if any("排雷" in x.get("event_type", "") for x in ev_list):
             ah_reg = "TRAP"
+        elif shield_hit:
+            ah_reg = "SHIELD"
         elif any("超涨" in x.get("event_type", "") for x in ev_list):
             ah_reg = "TRIM"
         elif ev_list or is_rebal_day or not ah_acct.get("positions"):
             ah_reg = "REBAL"
         else:
             ah_reg = "HOLD"
-        avg_dy = float(np.mean([s["dy_pct"] for s in ah_top6])) if ah_top6 else 0.0
+        avg_dy = float(np.mean([s["dy_pct"] for s in ah_top])) if ah_top else 0.0
         cn10y = float((ah_live.get("macro") or {}).get("cn10y", 0.0))
+        breadth_pct = float(ah_live.get("breadth_pct", 100.0))
+        shield_on = bool(ah_live.get("shield_active", False))
         nxt_d = ah_live.get("days_to_next_rebal", "-")
-        ah_reason = f"V5+鳄鱼两精华[20d] Top{len(ah_top6)}均息={avg_dy:.2f}% | 中债10Y={cn10y:.2f}% | 距下次月度调仓{nxt_d}天"
+        shield_txt = "🛡️护盾半仓" if shield_on else "满仓"
+        ah_reason = (
+            f"V5+鳄鱼两精华[20d] Top{len(ah_top)}均息={avg_dy:.2f}% | "
+            f"广度={breadth_pct:.0f}%({shield_txt}) | 中债10Y={cn10y:.2f}% | 距下次月度调仓{nxt_d}天"
+        )
         if div_notes:
             ah_reason += " | " + "、".join(div_notes)
     except Exception as ah_exc:
@@ -658,6 +763,7 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
             reason=reason,
             is_stock=(sid == "ah_div20"),
             allow_trade=(ah_allow_trade if sid == "ah_div20" else True),
+            greedy_fill=(sid == "ah_div20"),
         )
         all_trades.extend(trades)
 
@@ -727,6 +833,30 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
             "skipped_limits": skipped_limits,
             "reason": reason,
         }
+
+    # Strategy #5: pure weighted composite equity curve (50% M4 + 50% AH Top4 Breadth Shield)
+    combo_eq = round(0.5 * float(eq_row["m4_weekly_equity"]) + 0.5 * float(eq_row["ah_div20_equity"]), 2)
+    cs = state.setdefault("combo_state", {"prev_val": INITIAL_PAPER_CAPITAL, "peak_val": INITIAL_PAPER_CAPITAL})
+    c_prev = float(cs.get("prev_val", INITIAL_PAPER_CAPITAL))
+    c_peak = max(float(cs.get("peak_val", INITIAL_PAPER_CAPITAL)), combo_eq)
+    c_cum = (combo_eq / INITIAL_PAPER_CAPITAL) - 1.0
+    c_daily = (combo_eq / c_prev - 1.0) if c_prev > 0 else 0.0
+    c_dd = (combo_eq / c_peak - 1.0) if c_peak > 0 else 0.0
+    cs["prev_val"] = combo_eq
+    cs["peak_val"] = round(c_peak, 2)
+    eq_row["combo_m4_ah_equity"] = combo_eq
+    eq_row["combo_m4_ah_cum_ret"] = round(c_cum, 6)
+    eq_row["combo_m4_ah_daily_ret"] = round(c_daily, 6)
+    eq_row["combo_m4_ah_dd"] = round(c_dd, 6)
+    combo_summary = {
+        "id": COMBO_SPEC[0],
+        "name": COMBO_SPEC[1],
+        "formula": COMBO_SPEC[2],
+        "equity": combo_eq,
+        "cum_ret": round(c_cum, 6),
+        "daily_ret": round(c_daily, 6),
+        "dd": round(c_dd, 6),
+    }
 
     # Update normalized 100,000 RMB benchmarks (with full cum_ret / daily_ret / dd)
     bench_summary: dict[str, dict[str, float]] = {}
@@ -801,6 +931,7 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         "equity_row": eq_row,
         "executed_trades": all_trades,
         "summary_by_strat": summary_by_strat,
+        "combo_summary": combo_summary,
         "bench_summary": bench_summary,
         "prem_513100": prem_513100,
         "prem_513500": prem_513500,
@@ -839,6 +970,7 @@ def build_notification_email(
     time_bjt = result.get("time_bjt", datetime.now(BJT).strftime("%Y-%m-%d %H:%M:%S"))
     delayed = bool(result.get("is_delayed", False)) if is_delayed is None else bool(is_delayed)
     smap = result.get("summary_by_strat", {})
+    combo_sum = result.get("combo_summary") or {}
     bmap = result.get("bench_summary", {})
     all_trades = result.get("executed_trades", [])
     prem_nq = float(result.get("prem_513100", 0.0))
@@ -854,33 +986,35 @@ def build_notification_email(
     ah_is_init = bool(ah_events.get("is_init", False))
     ah_has_real_action = bool(ah_triggered) and (not ah_is_init)
     ah_signals = list(ah_live.get("signals") or [])
-    ah_top6 = [s for s in ah_signals if float(s.get("target_weight", 0.0)) >= 0.01]
+    ah_top = [s for s in ah_signals if float(s.get("target_weight", 0.0)) >= 0.01]
 
     moved_sids = [sid for sid, _ in STRATEGY_SPECS if smap.get(sid, {}).get("trades_count", 0) > 0]
     if all_trades and ah_has_real_action:
         short_names = "/".join(smap[sid]["name"].replace("冠军 ", "") for sid in moved_sids)
-        prefix = "[⚠️已过收盘·次日开盘补单]" if delayed else "[四策略调仓指令]"
-        subject = f"{prefix} {trade_date} | {short_names} {len(all_trades)}笔 + 高股息月度{len(ah_triggered)}项"
+        prefix = "[⚠️已过收盘·次日开盘补单]" if delayed else "[五策略调仓指令]"
+        subject = f"{prefix} {trade_date} | {short_names} {len(all_trades)}笔 + 高股息{len(ah_triggered)}项"
     elif all_trades:
         short_names = "/".join(smap[sid]["name"].replace("冠军 ", "") for sid in moved_sids)
         if delayed:
             subject = f"[⚠️已过收盘·次日开盘补单] {trade_date} | {short_names} 共{len(all_trades)}笔操作"
         else:
-            subject = f"[ETF调仓指令] {trade_date} | {short_names} 共{len(all_trades)}笔操作"
+            subject = f"[五策略调仓指令] {trade_date} | {short_names} 共{len(all_trades)}笔操作"
     elif ah_has_real_action:
         ah_hl = "/".join(x["name"] for x in ah_triggered[:3])
         if delayed:
             subject = f"[⚠️已过收盘·次日开盘补单] {trade_date} | 高股息月度调仓({ah_hl})"
         elif any("排雷" in x.get("event_type", "") for x in ah_triggered):
             subject = f"[🚫高股息排雷警报] {trade_date} | {ah_hl}"
+        elif any("广度护盾" in x.get("event_type", "") for x in ah_triggered):
+            subject = f"[🛡️高股息市场广度护盾切换] {trade_date} | {ah_hl}"
         elif any("超涨" in x.get("event_type", "") for x in ah_triggered):
             subject = f"[✂️高股息超涨减半] {trade_date} | {ah_hl}"
         else:
             subject = f"[高股息月度调仓指令] {trade_date} | {ah_hl} 共{len(ah_triggered)}项"
     elif is_heartbeat:
-        subject = f"[四策略周报·系统正常] {trade_date} | 三ETF + 高股息20龙头月度版"
+        subject = f"[五策略周报·系统正常] {trade_date} | 三ETF + 高股息Top4护盾 + 双核50/50"
     else:
-        subject = f"[四策略日报] {trade_date} | 今日无调仓 · 实时收益汇总"
+        subject = f"[五策略日报] {trade_date} | 今日无调仓 · 实时收益汇总"
 
     # Benchmark reference returns for excess-return columns
     nq_cum = float(bmap.get("bench_513100", {}).get("cum_ret", 0.0))
@@ -915,7 +1049,7 @@ def build_notification_email(
     else:
         t_lines.append("今日四大核心策略均无买卖操作，保持原仓位。")
 
-    t_lines.append("\n=== 二、四大核心策略 vs 纳指/沪深300 实时收益率 (同起点100,000元) ===")
+    t_lines.append("\n=== 二、五大策略 vs 静态持有纳指 / 沪深300 实时收益率 (同起点100,000元) ===")
     for sid, _ in STRATEGY_SPECS:
         si = smap.get(sid)
         if not si:
@@ -926,6 +1060,15 @@ def build_notification_email(
             f"- {si['name']}: {si['equity']:,.2f}元 | 累计 {_fmt_pct_signed(si['cum_ret'])} | "
             f"今日 {_fmt_pct_signed(si['daily_ret'])} | 相对纳指 {_fmt_pct_signed(ex_nq)} | "
             f"相对沪深300 {_fmt_pct_signed(ex_hs)} | 回撤 {si['dd']*100:.2f}% | {si['actual_holding']}"
+        )
+    if combo_sum:
+        ex_nq = float(combo_sum["cum_ret"]) - nq_cum
+        ex_hs = float(combo_sum["cum_ret"]) - hs_cum
+        t_lines.append(
+            f"- ⭐ {combo_sum['name']}: {combo_sum['equity']:,.2f}元 | 累计 {_fmt_pct_signed(combo_sum['cum_ret'])} | "
+            f"今日 {_fmt_pct_signed(combo_sum['daily_ret'])} | 相对纳指 {_fmt_pct_signed(ex_nq)} | "
+            f"相对沪深300 {_fmt_pct_signed(ex_hs)} | 回撤 {combo_sum['dd']*100:.2f}% | "
+            f"加权合成: {combo_sum.get('formula', COMBO_SPEC[2])} (无独立持仓)"
         )
     for bkey, blabel, bhold in BENCH_DISPLAY_ORDER:
         bm = bmap.get(bkey)
@@ -940,15 +1083,19 @@ def build_notification_email(
         )
 
     # Plain-text Section 3: AH Monthly Model
-    t_lines.append("\n=== 三、第四策略：A股高股息20龙头月度选股 (V5+鳄鱼两精华 · 20交易日) ===")
+    t_lines.append("\n=== 三、第四策略：A股高股息 Top4/Cap2 + 市场广度护盾 (V5+鳄鱼两精华 · 20交易日) ===")
     if ah_status == "ERROR":
         t_lines.append(f"- ⚠️ 今日高股息数据拉取异常，已隔离不影响ETF策略: {(ah_result or {}).get('error', '')}")
     elif ah_live:
         macro = ah_live.get("macro") or {}
-        avg_dy = float(np.mean([s["dy_pct"] for s in ah_top6])) if ah_top6 else 0.0
+        avg_dy = float(np.mean([s["dy_pct"] for s in ah_top])) if ah_top else 0.0
+        b_pct = float(ah_live.get("breadth_pct", 100.0))
+        b_cnt = int(ah_live.get("breadth_above_count", 20))
+        sh_txt = "🛡️护盾半仓(50%权益)" if ah_live.get("shield_active") else "🟢满仓进攻(100%权益)"
         t_lines.append(
             f"信号日: {ah_live.get('signal_date', '')} | 中债10Y: {macro.get('cn10y', 0.0):.2f}% | "
-            f"Top6平均股息: {avg_dy:.2f}% | 上次月度调仓: {ah_live.get('last_rebal_date', '')} "
+            f"MA120广度: {b_pct:.0f}%({b_cnt}/20) {sh_txt} | "
+            f"Top4平均股息: {avg_dy:.2f}% | 上次月度调仓: {ah_live.get('last_rebal_date', '')} "
             f"(距下次 {ah_live.get('days_to_next_rebal', 0)} 交易日)"
         )
         if ah_triggered:
@@ -960,9 +1107,9 @@ def build_notification_email(
                     f"({pw*100:.1f}%→{cw*100:.1f}%) | 现价 {ev['price']:.2f} | 股息 {ev['dy_pct']:.2f}%(分位{ev.get('dy_pct_rank_3y_pct',50)}%)"
                 )
         else:
-            t_lines.append("  * 本月持仓期稳态持有，今日无轮换、超涨减半或基本面排雷。")
-        t_lines.append("  当前 Top6 核心持仓:")
-        for s in ah_top6:
+            t_lines.append("  * 本月持仓期稳态持有，今日无轮换、广度护盾切换、超涨减半或基本面排雷。")
+        t_lines.append("  当前 Top4 核心持仓:")
+        for s in ah_top:
             w = float(s["target_weight"])
             t_lines.append(
                 f"    #{s['rank']} {s['name']}({s['symbol']}) [{s['sector']}] {w*100:.1f}% "
@@ -1055,11 +1202,11 @@ def build_notification_email(
     else:
         cards_html = (
             '<div style="border:1px solid #e2e8f0;border-radius:8px;padding:12px 14px;margin-bottom:12px;background:#f8fafc;color:#334155;font-size:13px;">'
-            "今日四大核心策略（<b>M1 日频 / M4 周频 / S15 红利 / 高股息20龙头</b>）均无买卖操作，保持原有持仓。"
+            "今日四个独立交易账户（<b>M1 日频 / M4 周频 / S15 红利 / 高股息 Top4 广度护盾</b>）均无买卖操作，保持原有持仓；策略⑤为纯加权合成曲线，无独立持仓。"
             "</div>"
         )
 
-    # Comparison table rows: 3 core strategies + 5 benchmarks
+    # Comparison table rows: 4 trading accounts + #5 weighted composite + 5 benchmarks
     cmp_rows = []
     for sid, _ in STRATEGY_SPECS:
         si = smap.get(sid)
@@ -1077,6 +1224,21 @@ def build_notification_email(
             f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;color:{_pct_color(ex_hs)};">{_fmt_pct_signed(ex_hs)}</td>'
             f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;color:#16a34a;">{si["dd"]*100:.2f}%</td>'
             f'<td style="padding:6px 8px;border:1px solid #e2e8f0;font-size:11.5px;color:#334155;">{html.escape(si["actual_holding"])}</td>'
+            f"</tr>"
+        )
+    if combo_sum:
+        ex_nq = float(combo_sum["cum_ret"]) - nq_cum
+        ex_hs = float(combo_sum["cum_ret"]) - hs_cum
+        cmp_rows.append(
+            f'<tr style="background:#fdf2f8;">'
+            f'<td style="padding:6px 8px;border:1px solid #fbcfe8;font-weight:700;color:#9d174d;white-space:nowrap;">⭐ {html.escape(combo_sum["name"])}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #fbcfe8;text-align:right;font-weight:700;">{combo_sum["equity"]:,.2f}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #fbcfe8;text-align:right;font-weight:700;color:{_pct_color(combo_sum["cum_ret"])};">{_fmt_pct_signed(combo_sum["cum_ret"])}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #fbcfe8;text-align:right;color:{_pct_color(combo_sum["daily_ret"])};">{_fmt_pct_signed(combo_sum["daily_ret"])}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #fbcfe8;text-align:right;color:{_pct_color(ex_nq)};">{_fmt_pct_signed(ex_nq)}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #fbcfe8;text-align:right;color:{_pct_color(ex_hs)};">{_fmt_pct_signed(ex_hs)}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #fbcfe8;text-align:right;color:#16a34a;">{combo_sum["dd"]*100:.2f}%</td>'
+            f'<td style="padding:6px 8px;border:1px solid #fbcfe8;font-size:11.5px;color:#9d174d;">加权合成：<b>{html.escape(combo_sum.get("formula", COMBO_SPEC[2]))}</b>（无独立持仓）</td>'
             f"</tr>"
         )
     for bkey, blabel, bhold in BENCH_DISPLAY_ORDER:
@@ -1109,7 +1271,15 @@ def build_notification_email(
         )
     elif ah_live:
         macro = ah_live.get("macro") or {}
-        avg_dy = float(np.mean([s["dy_pct"] for s in ah_top6])) if ah_top6 else 0.0
+        avg_dy = float(np.mean([s["dy_pct"] for s in ah_top])) if ah_top else 0.0
+        b_pct = float(ah_live.get("breadth_pct", 100.0))
+        b_cnt = int(ah_live.get("breadth_above_count", 20))
+        shield_on = bool(ah_live.get("shield_active", False))
+        shield_pill = (
+            '<span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#0284c7;color:#fff;font-weight:700;">🛡️ 护盾半仓(50%)</span>'
+            if shield_on
+            else '<span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#059669;color:#fff;font-weight:700;">🟢 满仓进攻(100%)</span>'
+        )
         ah_action_html = ""
         if ah_triggered:
             ev_cards = []
@@ -1128,10 +1298,10 @@ def build_notification_email(
         else:
             ah_action_html = (
                 f'<div style="padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;font-size:12px;color:#334155;margin-bottom:8px;">'
-                f'本日无月度换股、超涨减半或基本面排雷事件（稳态持有期）；距下次月度调仓还有 <b>{ah_live.get("days_to_next_rebal", 0)}</b> 个交易日。</div>'
+                f'本日无月度换股、广度护盾切换、超涨减半或基本面排雷事件（稳态持有期）；距下次月度调仓还有 <b>{ah_live.get("days_to_next_rebal", 0)}</b> 个交易日。</div>'
             )
         ah_rows = []
-        for s in ah_top6:
+        for s in ah_top:
             w = float(s["target_weight"])
             ah_rows.append(
                 f'<tr>'
@@ -1155,11 +1325,11 @@ def build_notification_email(
             note_bits.append("过热预警(不追高): " + "、".join(hots))
         pool_note = f'<div style="font-size:11px;color:#64748b;margin-top:5px;">池内风控提示：{" ｜ ".join(note_bits)}</div>' if note_bits else ""
         ah_section_html = f"""
-        <div style="font-size:14px;font-weight:700;color:#0f172a;margin:16px 0 6px 0;">三、第四策略：A股高股息 20 龙头月度选股（V5 + 鳄鱼两精华 · 20交易日）</div>
+        <div style="font-size:14px;font-weight:700;color:#0f172a;margin:16px 0 6px 0;">三、第四策略：A股高股息 Top4/Cap2 + 市场广度护盾（V5 + 鳄鱼两精华 · 20交易日）</div>
         <div style="font-size:11.5px;color:#475569;margin-bottom:8px;">
           信号日 <b>{html.escape(str(ah_live.get('signal_date', '')))}</b> · 中债10Y <b>{macro.get('cn10y', 0.0):.2f}%</b> ·
-          Top6平均股息 <b>{avg_dy:.2f}%</b> · 上次调仓 <b>{html.escape(str(ah_live.get('last_rebal_date', '')))}</b> ·
-          距下次月度调仓 <b>{ah_live.get('days_to_next_rebal', 0)}</b> 交易日
+          MA120广度 <b>{b_pct:.0f}%({b_cnt}/20)</b> {shield_pill} ·
+          Top4平均股息 <b>{avg_dy:.2f}%</b> · 距下次月度调仓 <b>{ah_live.get('days_to_next_rebal', 0)}</b> 交易日
         </div>
         {ah_action_html}
         <div style="overflow-x:auto;">
@@ -1184,7 +1354,7 @@ def build_notification_email(
 
     hb_note = (
         '<div style="margin-top:10px;font-size:11px;color:#64748b;">'
-        "💓 周五存活心跳：四策略系统运行正常。提醒：GitHub Actions 若连续 60 天无人工仓库提交会自动暂停定时任务，请每 1-2 个月顺手在仓库点一次确认或手动运行。"
+        "💓 周五存活心跳：五策略系统运行正常。提醒：GitHub Actions 若连续 60 天无人工仓库提交会自动暂停定时任务，请每 1-2 个月顺手在仓库点一次确认或手动运行。"
         "</div>"
         if is_heartbeat
         else ""
@@ -1207,10 +1377,10 @@ def build_notification_email(
       {banner_txt}
     </div>
 
-    <div style="font-size:14px;font-weight:700;color:#0f172a;margin-bottom:8px;">一、四大策略调仓前后仓位与操作指令（各 10 万元模拟盘，附 1 万元参考）</div>
+    <div style="font-size:14px;font-weight:700;color:#0f172a;margin-bottom:8px;">一、四交易账户调仓前后仓位与操作指令（各 10 万元模拟盘，附 1 万元参考）</div>
     {cards_html}
 
-    <div style="font-size:14px;font-weight:700;color:#0f172a;margin:14px 0 8px 0;">二、四大核心策略 vs 静态持有纳指 / 沪深300 实时收益率对比（同起点 100,000 元）</div>
+    <div style="font-size:14px;font-weight:700;color:#0f172a;margin:14px 0 8px 0;">二、五大策略 vs 静态持有纳指 / 沪深300 实时收益率对比（同起点 100,000 元）</div>
     <div style="overflow-x:auto;">
       <table style="width:100%;border-collapse:collapse;font-size:12px;">
         <thead>
@@ -1231,7 +1401,7 @@ def build_notification_email(
     {ah_section_html}
     {hb_note}
     <div style="margin-top:12px;padding-top:8px;border-top:1px solid #e2e8f0;font-size:11px;color:#94a3b8;">
-      免责声明：本邮件由自动化模拟盘脚本生成，仅用于量化策略跟踪与复盘研究，不构成任何投资建议。网站内附「四大策略白话详解」与 20 股完整排位表。
+      免责声明：本邮件由自动化模拟盘脚本生成，仅用于量化策略跟踪与复盘研究，不构成任何投资建议。网站内附「五大策略白话详解」与 20 股完整排位表。
     </div>
   </div>
 </body>

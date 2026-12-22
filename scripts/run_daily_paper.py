@@ -21,6 +21,7 @@ from etf_quant.dashboard import generate_dashboard
 from etf_quant.data_fetcher import fetch_realtime_quotes
 from etf_quant.paper_trader import (
     BENCH_SPECS,
+    COMBO_SPEC,
     MULTI_DECISIONS_PATH,
     MULTI_EQUITY_PATH,
     MULTI_STATE_PATH,
@@ -117,6 +118,16 @@ def _build_replay_result_for_test() -> dict:
             "dd": float(eq_last.get(f"{bkey}_dd", 0.0)),
         }
 
+    combo_summary = {
+        "id": COMBO_SPEC[0],
+        "name": COMBO_SPEC[1],
+        "formula": COMBO_SPEC[2],
+        "equity": float(eq_last.get("combo_m4_ah_equity", 100000.0) or 100000.0),
+        "cum_ret": float(eq_last.get("combo_m4_ah_cum_ret", 0.0) or 0.0),
+        "daily_ret": float(eq_last.get("combo_m4_ah_daily_ret", 0.0) or 0.0),
+        "dd": float(eq_last.get("combo_m4_ah_dd", 0.0) or 0.0),
+    }
+
     return {
         "status": "EXECUTED",
         "trade_date": last_date,
@@ -125,6 +136,7 @@ def _build_replay_result_for_test() -> dict:
         "quote_source": state.get("last_quote_source", "tencent"),
         "executed_trades": all_trades,
         "summary_by_strat": smap,
+        "combo_summary": combo_summary,
         "bench_summary": bmap,
         "prem_513100": float(d_sub["prem_513100"].iloc[0]),
         "prem_513500": float(d_sub["prem_513500"].iloc[0]),
@@ -139,15 +151,20 @@ def _load_ah_replay_for_test() -> dict | None:
     try:
         st = json.loads(AH_STATE_PATH.read_text(encoding="utf-8"))
         sigs = st.get("signals") or []
+        top_holds = [s for s in sigs if float(s.get("target_weight", 0.0)) >= 0.01]
         return {
             "status": "EXECUTED",
             "signal_date": st.get("last_signal_date", ""),
             "live": {
-                "model_name": st.get("model_name", "V5 + 鳄鱼两精华 · 月度版 (20交易日)"),
+                "model_name": st.get("model_name", "V5 + 鳄鱼两精华 · Top4/Cap2 + 市场广度护盾 (20交易日)"),
                 "signal_date": st.get("last_signal_date", ""),
                 "generated_at_bjt": st.get("updated_at_bjt", ""),
                 "last_rebal_date": st.get("last_rebal_date", ""),
                 "days_to_next_rebal": st.get("days_to_next_rebal", 0),
+                "breadth_pct": st.get("breadth_pct", 100.0),
+                "breadth_above_count": st.get("breadth_above_count", 20),
+                "shield_active": bool(st.get("shield_active", False)),
+                "target_equity_exposure": float(st.get("target_equity_exposure", 1.0)),
                 "macro": st.get("macro") or {},
                 "signals": sigs,
             },
@@ -155,7 +172,8 @@ def _load_ah_replay_for_test() -> dict | None:
                 "is_init": False,
                 "should_email": False,
                 "triggered": [],
-                "top6": [s for s in sigs if float(s.get("target_weight", 0.0)) >= 0.01],
+                "top4": top_holds,
+                "top6": top_holds,
             },
         }
     except Exception as exc:

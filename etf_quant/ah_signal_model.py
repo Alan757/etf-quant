@@ -1,4 +1,4 @@
-"""Refined, anti-overfitting 20-stock A-share High-Dividend Selection Model (V5 + 鳄鱼两精华 · 月度版).
+"""Refined, anti-overfitting 20-stock A-share High-Dividend Selection Model (V5 + 鳄鱼两精华 · Top4/Cap2 + 市场广度护盾 · 月度版).
 
 Pure A-share high-dividend blue-chip architecture (HK strategy removed per user request):
   - Universe: 20 liquid A-share high-dividend leaders across 7 distinct sectors
@@ -12,14 +12,16 @@ Pure A-share high-dividend blue-chip architecture (HK strategy removed per user 
          + 1/3 Own 3Y Dividend Yield Percentile [Gator Essence #1]
       2. Dividend Quality & Growth (1/3): 50% ROE + 50% 1Y Dividend Growth (DPS YoY)
       3. Institutional Trend Smoothness (1/3): 50% Slope*R^2 (120d) + 50% MA120/MA250 Health
-  - Institutional Portfolio Construction + Gator Essence #2 (Overheated Surge Trim):
-      * Top 6 holdings with Top 9 Rank Buffer (hysteresis band cuts turnover & noise)
+  - Institutional Portfolio Construction + Gator Essence #2 + Market Breadth Shield:
+      * Top 4 holdings with Top 7 Rank Buffer (hysteresis band cuts turnover & noise)
       * Sector diversification cap: max 2 stocks per industry
       * Monthly (20 trading days) scheduled cadence + immediate intra-period trap exit
+      * Market Breadth Shield (drawdown defense): when <35% of the 20-stock universe closes above MA120,
+        scale target equity exposure down to 50% (remaining 50% stays in cash / money-fund yield)
       * Overheated ("lost dividend halo"): DY in bottom 20% of own 3Y history AND 90d return >= +30%:
         never initiate fresh buys; halve existing holding (keep half base) and rotate freed half to
         non-overheated peers (both on rebalance days and intra-period).
-      * Inverse-Volatility (1/vol60) risk-balanced weights (single stock capped at 30%)
+      * Inverse-Volatility (1/vol60) risk-balanced weights (single stock capped at 35%)
 """
 
 from __future__ import annotations
@@ -52,15 +54,20 @@ AH_VALIDATION_JSON_PATH = REPORTS_DIR / "ah_signal_validation.json"
 AH_VALIDATION_MD_PATH = REPORTS_DIR / "ah_signal_validation.md"
 AH_DASHBOARD_PATH = DOCS_DIR / "ah_signals.html"
 
+MODEL_DISPLAY_NAME = "V5 + 鳄鱼两精华 · Top4/Cap2 + 市场广度护盾 (20交易日)"
+MODEL_ID = "v5_gator2_top4_breadth_20d"
+
 # Clean, round, economically grounded parameters (ZERO grid-searched magic decimals)
 DEFAULT_DIV_PARAMS: dict[str, Any] = {
-    "top_k": 6,               # Hold Top 6 high-dividend leaders out of 20
-    "buffer_k": 9,            # Keep existing holdings while still inside Top 9 (anti-churn hysteresis)
+    "top_k": 4,               # Hold Top 4 high-dividend leaders out of 20
+    "buffer_k": 7,            # Keep existing holdings while still inside Top 7 (anti-churn hysteresis)
     "max_per_sector": 2,      # Hard sector cap: at most 2 stocks from any single industry
     "rebal_days": 20,         # Monthly (~1 month / 20 trading days) cadence
     "ma_mid": 120,            # ~6 months medium cycle line & Slope*R^2 window
     "ma_long": 250,           # ~1 year bull/bear line
-    "max_single_weight": 0.30,# Inverse-volatility single-stock cap
+    "max_single_weight": 0.35,# Inverse-volatility single-stock cap
+    "breadth_min": 0.35,      # Market breadth shield trigger: <35% of 20 leaders above MA120
+    "breadth_def_scale": 0.50,# Defensive equity scale when breadth shield activates (50% equity / 50% cash)
     "min_dy_pct": 2.0,        # Minimum TTM cash dividend yield (%)
     "max_dps_cut": -0.40,     # Exclude stocks whose TTM DPS dropped >40% YoY
     "dy_rank_win": 756,       # ~3 years rolling window for own DY historical percentile
@@ -319,9 +326,10 @@ def run_div_selection_history(
     specs: list[AssetSpec] | None = None,
     params: dict[str, Any] | None = None,
     start_date: str = "2019-01-01",
+    end_date: str | None = None,
     rebal_offset: int = 0,
 ) -> dict[str, Any]:
-    """Compute strictly causal V5 + Gator Two-Essence monthly scores, Top-6+Buffer+SectorCap holdings, and weights."""
+    """Compute strictly causal V5 + Gator2 + Market Breadth Shield monthly scores, Top-4+Buffer+Cap2 holdings, and weights."""
     p = dict(DEFAULT_DIV_PARAMS)
     if params:
         p.update(params)
@@ -331,18 +339,23 @@ def run_div_selection_history(
     max_per_sec = int(p["max_per_sector"])
     rebal_days = int(p["rebal_days"])
     max_w = float(p["max_single_weight"])
+    breadth_min = float(p.get("breadth_min", 0.35))
+    breadth_def_scale = float(p.get("breadth_def_scale", 0.50))
 
     use_specs = specs if specs is not None else A_DIV_UNIVERSE
     codes = [s.code for s in use_specs]
     sec_map = {s.code: s.sector for s in use_specs}
     dates = sorted(
-        d for d in set().union(*[set(frames[c]["date"].astype(str)) for c in codes]) if d >= start_date
+        d
+        for d in set().union(*[set(frames[c]["date"].astype(str)) for c in codes])
+        if d >= start_date and (end_date is None or d <= end_date)
     )
 
     ret_mat = pd.DataFrame(index=dates, columns=codes, dtype=float)
     vol_mat = pd.DataFrame(index=dates, columns=codes, dtype=float)
     fund_mat = pd.DataFrame(False, index=dates, columns=codes)
     hot_mat = pd.DataFrame(False, index=dates, columns=codes)
+    ma120_ok_mat = pd.DataFrame(False, index=dates, columns=codes)
     feat_names = ["div_spread", "roe_to_pb", "dy_pct_rank_3y", "roe", "dps_yoy", "slope_r2", "trend_health"]
     mats = {k: pd.DataFrame(index=dates, columns=codes, dtype=float) for k in feat_names}
 
@@ -353,8 +366,12 @@ def run_div_selection_history(
         vol_mat[c] = df["vol60"].reindex(dates).ffill().fillna(0.20)
         fund_mat[c] = (df["fund_ok"] & df.index.isin(elig)).reindex(dates, fill_value=False).astype(bool)
         hot_mat[c] = (df["overheated"] & df.index.isin(elig)).reindex(dates, fill_value=False).astype(bool)
+        ma120_ok_mat[c] = (df["ma_mid"].notna() & (df["close"] > df["ma_mid"])).reindex(dates, fill_value=False).astype(bool)
         for k in feat_names:
             mats[k][c] = df[k].where(df.index.isin(elig), np.nan).reindex(dates)
+
+    breadth120 = ma120_ok_mat.mean(axis=1)
+    shield_active = (breadth120 < breadth_min) if (breadth_min > 0 and breadth_def_scale < 0.999) else pd.Series(False, index=dates)
 
     def _cs_rank(mat: pd.DataFrame) -> pd.DataFrame:
         return mat.rank(axis=1, pct=True, ascending=True).fillna(0.5)
@@ -443,7 +460,9 @@ def run_div_selection_history(
                     if peers:
                         pw = cur_w.loc[peers]
                         cur_w.loc[peers] = (pw + freed * (pw / pw.sum())).clip(upper=max_w)
-        w_mat.loc[d] = cur_w
+        # Keep base cur_w unscaled so exiting breadth shield restores full weight cleanly
+        eff_w = cur_w * (breadth_def_scale if bool(shield_active.loc[d]) else 1.0)
+        w_mat.loc[d] = eff_w
 
     return {
         "dates": dates,
@@ -455,6 +474,9 @@ def run_div_selection_history(
         "p_trend": p_trend,
         "fund_mat": fund_mat,
         "hot_mat": hot_mat,
+        "ma120_ok_mat": ma120_ok_mat,
+        "breadth120": breadth120,
+        "shield_active": shield_active,
         "trimmed_codes": sorted(trimmed_flags),
         "rebal_dates": rebal_dates,
     }
@@ -487,6 +509,37 @@ def _calc_perf_metrics(nav: pd.Series, exec_w: pd.Series) -> dict[str, float]:
     }
 
 
+def _build_true_tr_mat(
+    ds: dict[str, Any],
+    frames: dict[str, pd.DataFrame],
+    specs: list[AssetSpec],
+    dates: list[str],
+) -> pd.DataFrame:
+    """Compute true ex-date cash-dividend total return matrix using raw_close + div_rmb."""
+    codes = [s.code for s in specs]
+    true_r = pd.DataFrame(0.0, index=dates, columns=codes, dtype=float)
+    if not dates:
+        return true_r
+    d0, d1 = dates[0], dates[-1]
+    for sp in specs:
+        c = sp.code
+        df = frames[c].set_index("date")
+        raw = df["raw_close"].reindex(dates).ffill()
+        div_s = pd.Series(0.0, index=dates, dtype=float)
+        ddf = ds["assets"][c].get("dividends")
+        if ddf is not None and not ddf.empty:
+            work = ddf.dropna(subset=["ex_date", "dps_rmb"]).copy()
+            work["ex_date"] = work["ex_date"].astype(str).str[:10]
+            for ex, dps in work.groupby("ex_date")["dps_rmb"].sum().items():
+                if d0 <= ex <= d1 and float(dps) > 0:
+                    mapped = next((dt for dt in dates if dt >= ex), None)
+                    if mapped is not None:
+                        div_s.loc[mapped] += float(dps)
+        tr = (raw + div_s) / raw.shift(1) - 1.0
+        true_r[c] = tr.replace([np.inf, -np.inf], np.nan).fillna(0.0)
+    return true_r
+
+
 def _eval_portfolio(
     ds: dict[str, Any],
     params: dict[str, Any],
@@ -495,6 +548,9 @@ def _eval_portfolio(
     rebal_offset: int = 0,
     specs: list[AssetSpec] | None = None,
     cached_frames: dict[str, pd.DataFrame] | None = None,
+    use_true_tr: bool = False,
+    cash_yield_annual: float = 0.022,
+    true_ret_cache: pd.DataFrame | None = None,
 ) -> dict[str, Any]:
     use_specs = specs if specs is not None else A_DIV_UNIVERSE
     frames = (
@@ -509,11 +565,22 @@ def _eval_portfolio(
         start_date="2019-01-01",
         rebal_offset=rebal_offset,
     )
-    w_mat, ret_mat = rot["w_mat"], rot["ret_mat"]
+    w_mat = rot["w_mat"]
+    if use_true_tr:
+        codes = [s.code for s in use_specs]
+        ret_mat = (
+            true_ret_cache[codes]
+            if true_ret_cache is not None
+            else _build_true_tr_mat(ds, frames, use_specs, rot["dates"])
+        )
+    else:
+        ret_mat = rot["ret_mat"]
     exec_w = w_mat.shift(1).fillna(0.0)
     dw = exec_w.diff().abs().fillna(0.0).sum(axis=1)
     to_yr = float(dw.sum() / max(len(rot["dates"]) / 252.0, 0.1))
-    port_r = (exec_w * ret_mat.fillna(0.0)).sum(axis=1) - dw * cost_rate
+    cash_w = (1.0 - exec_w.sum(axis=1)).clip(lower=0.0) if use_true_tr else 0.0
+    daily_cash_r = ((1.0 + cash_yield_annual) ** (1.0 / 252.0) - 1.0) if use_true_tr else 0.0
+    port_r = (exec_w * ret_mat.fillna(0.0)).sum(axis=1) + cash_w * daily_cash_r - dw * cost_rate
     bh_r = ret_mat.mean(axis=1).fillna(0.0)
 
     def _seg(rs: pd.Series, rb: pd.Series, ws: pd.Series) -> tuple[dict[str, float], dict[str, float]]:
@@ -551,10 +618,20 @@ def _avg_offset_evals(
     offsets: tuple[int, ...] = (0, 4, 8, 12, 16),
     cost_rate: float = 0.0015,
     cached_frames: dict[str, pd.DataFrame] | None = None,
+    use_true_tr: bool = False,
+    true_ret_cache: pd.DataFrame | None = None,
 ) -> dict[str, Any]:
     """Average portfolio metrics across 5 evenly-spaced monthly start-day offsets."""
     runs = [
-        _eval_portfolio(ds, params, cost_rate=cost_rate, rebal_offset=off, cached_frames=cached_frames)
+        _eval_portfolio(
+            ds,
+            params,
+            cost_rate=cost_rate,
+            rebal_offset=off,
+            cached_frames=cached_frames,
+            use_true_tr=use_true_tr,
+            true_ret_cache=true_ret_cache,
+        )
         for off in offsets
     ]
 
@@ -583,12 +660,24 @@ def run_validation_suite(
     datasets: dict[str, Any] | None = None,
     use_cache: bool = True,
 ) -> dict[str, Any]:
-    """Run 5-layer anti-overfitting validation on the V5 + Gator2 Monthly (20d) model."""
+    """Run 5-layer anti-overfitting validation on Top4/Cap2 + Market Breadth Shield (20d) in both true TR and hfq."""
     ds = datasets if datasets is not None else load_all_ah_datasets(use_cache=use_cache)
     base_frames = {sp.code: build_stock_features(sp, ds, params=DEFAULT_DIV_PARAMS) for sp in A_DIV_UNIVERSE}
+    dates_all = sorted(
+        d for d in set().union(*[set(base_frames[c]["date"].astype(str)) for c in base_frames]) if d >= "2019-01-01"
+    )
+    true_ret_cache = _build_true_tr_mat(ds, base_frames, A_DIV_UNIVERSE, dates_all)
     base_res = _eval_portfolio(ds, DEFAULT_DIV_PARAMS, cached_frames=base_frames)
     offsets = (0, 4, 8, 12, 16)
     avg5_res = _avg_offset_evals(ds, DEFAULT_DIV_PARAMS, offsets=offsets, cached_frames=base_frames)
+    avg5_true_res = _avg_offset_evals(
+        ds,
+        DEFAULT_DIV_PARAMS,
+        offsets=offsets,
+        cached_frames=base_frames,
+        use_true_tr=True,
+        true_ret_cache=true_ret_cache,
+    )
 
     # CSI Dividend Index (H00922) Total Return benchmark for reference
     csi_bench: dict[str, Any] = {}
@@ -611,18 +700,17 @@ def run_validation_suite(
     except Exception:
         pass
 
-    # Layer 2: +-20% Parameter Perturbation + Double Transaction Cost Stress Test (5-offset avg where feasible)
+    # Layer 2: +-20% Parameter Perturbation + Ablation + Double Transaction Cost Stress Test (5-offset avg)
     f_fast = {sp.code: build_stock_features(sp, ds, params={**DEFAULT_DIV_PARAMS, "ma_mid": 96, "ma_long": 200}) for sp in A_DIV_UNIVERSE}
     f_slow = {sp.code: build_stock_features(sp, ds, params={**DEFAULT_DIV_PARAMS, "ma_mid": 144, "ma_long": 300}) for sp in A_DIV_UNIVERSE}
     perturbs: list[tuple[str, dict[str, pd.DataFrame], dict[str, Any], float]] = [
-        ("Baseline Monthly (20d, Top6, Buf9, Cap2)", base_frames, {}, 0.0015),
+        ("Top4/Buf7/Cap2 + 市场广度护盾 (当前上线)", base_frames, {}, 0.0015),
+        ("Top4/Buf7/Cap2 无护盾 (对照)", base_frames, {"breadth_min": 0.0, "breadth_def_scale": 1.0}, 0.0015),
+        ("Top6/Buf9/Cap2 无护盾 (上一版)", base_frames, {"top_k": 6, "buffer_k": 9, "max_single_weight": 0.30, "breadth_min": 0.0, "breadth_def_scale": 1.0}, 0.0015),
+        ("Top3/Buf6/Cap1 + 广度护盾", base_frames, {"top_k": 3, "buffer_k": 6, "max_per_sector": 1, "max_single_weight": 0.40}, 0.0015),
         ("Bi-Monthly Cadence (40d)", base_frames, {"rebal_days": 40}, 0.0015),
-        ("Faster Rebal (-25%: 15d)", base_frames, {"rebal_days": 15}, 0.0015),
-        ("Slower Rebal (+50%: 30d)", base_frames, {"rebal_days": 30}, 0.0015),
         ("MA Faster (-20%: 96/200)", f_fast, {"ma_mid": 96, "ma_long": 200}, 0.0015),
         ("MA Slower (+20%: 144/300)", f_slow, {"ma_mid": 144, "ma_long": 300}, 0.0015),
-        ("Concentrated (Top 5 / Buf 8)", base_frames, {"top_k": 5, "buffer_k": 8}, 0.0015),
-        ("Broader (Top 7 / Buf 10)", base_frames, {"top_k": 7, "buffer_k": 10}, 0.0015),
         ("Double Cost Stress (30bps one-way!)", base_frames, {}, 0.0030),
     ]
     stress_rows = []
@@ -630,6 +718,15 @@ def run_validation_suite(
         cfg = dict(DEFAULT_DIV_PARAMS)
         cfg.update(ov)
         r = _avg_offset_evals(ds, cfg, offsets=offsets, cost_rate=cr, cached_frames=fr)
+        rt = _avg_offset_evals(
+            ds,
+            cfg,
+            offsets=offsets,
+            cost_rate=cr,
+            cached_frames=fr,
+            use_true_tr=True,
+            true_ret_cache=true_ret_cache,
+        )
         stress_rows.append(
             {
                 "scenario": lbl,
@@ -641,6 +738,11 @@ def run_validation_suite(
                 "early_cagr": r["early_strategy"]["cagr"],
                 "oos_cagr": r["oos_strategy"]["cagr"],
                 "oos_sharpe": r["oos_strategy"]["sharpe"],
+                "true_cagr": rt["full_strategy"]["cagr"],
+                "true_sharpe": rt["full_strategy"]["sharpe"],
+                "true_max_dd": rt["full_strategy"]["max_dd"],
+                "true_calmar": rt["full_strategy"]["calmar"],
+                "true_oos_cagr": rt["oos_strategy"]["cagr"],
             }
         )
 
@@ -648,12 +750,23 @@ def run_validation_suite(
     offset_rows = []
     for off in offsets:
         ro = _eval_portfolio(ds, DEFAULT_DIV_PARAMS, rebal_offset=off, cached_frames=base_frames)
+        rto = _eval_portfolio(
+            ds,
+            DEFAULT_DIV_PARAMS,
+            rebal_offset=off,
+            cached_frames=base_frames,
+            use_true_tr=True,
+            true_ret_cache=true_ret_cache,
+        )
         offset_rows.append(
             {
                 "offset": off,
                 "cagr": ro["full_strategy"]["cagr"],
                 "sharpe": ro["full_strategy"]["sharpe"],
                 "max_dd": ro["full_strategy"]["max_dd"],
+                "true_cagr": rto["full_strategy"]["cagr"],
+                "true_sharpe": rto["full_strategy"]["sharpe"],
+                "true_max_dd": rto["full_strategy"]["max_dd"],
             }
         )
 
@@ -676,13 +789,14 @@ def run_validation_suite(
         )
 
     out = {
-        "model_name": "V5 + 鳄鱼两精华 · 月度版 (20交易日)",
-        "model_id": "v5_gator2_20d",
+        "model_name": MODEL_DISPLAY_NAME,
+        "model_id": MODEL_ID,
         "generated_at_bjt": datetime.now(BJT).strftime("%Y-%m-%d %H:%M:%S"),
         "params": DEFAULT_DIV_PARAMS,
         "universe_size": len(A_DIV_UNIVERSE),
         "sectors": sectors,
         "portfolio": avg5_res,
+        "portfolio_true_tr": avg5_true_res,
         "portfolio_offset0": base_res,
         "csi_dividend_bench": csi_bench,
         "stress_tests": stress_rows,
@@ -697,20 +811,40 @@ def run_validation_suite(
 
 def _write_validation_markdown(val: dict[str, Any]) -> None:
     p = val["portfolio"]
+    pt = val.get("portfolio_true_tr") or {}
     csi = val.get("csi_dividend_bench") or {}
     lines = [
-        "# A股高股息 20 龙头选股模型验证报告 (V5 + 鳄鱼两精华 · 月度版 20交易日)",
+        f"# A股高股息 20 龙头选股模型验证报告 ({val.get('model_name', MODEL_DISPLAY_NAME)})",
         "",
         f"- 生成时间: `{val['generated_at_bjt']} BJT`",
         "- 战略聚焦: 纯 **A 股 7 大行业 20 只高股息核心龙头**（电力公用 / 银行 / 煤炭 / 油气 / 通信 / 交运收租 / 消费家电）。",
-        "- 核心规则: 严格因果（`NOTICE_DATE` 公告日 + 除息日 + `T+1` 执行 + 单边 `15bps` 成本）；**1/3 价值安全垫（含鳄鱼精华①自身 3 年股息率历史分位） + 1/3 分红质量 + 1/3 平滑趋势（`Slope*R²` + 双均线）**，叠加 **Top6 持股 / Top9 缓冲 / 单行业≤2只 / 月度（20交易日）调仓 / 鳄鱼精华②超涨失光环（90日涨≥30%且股息跌至3年最低20%分位）减半轮换 + 反波动配权**。",
-        "- 主表口径: **5 组均匀错位起始日（0/4/8/12/16 交易日）平均**，消除日历运气。",
+        "- 核心规则: 严格因果（`NOTICE_DATE` 公告日 + 除息日 + `T+1` 执行 + 单边 `15bps` 成本）；**1/3 价值安全垫（含鳄鱼精华①自身 3 年股息率历史分位） + 1/3 分红质量 + 1/3 平滑趋势（`Slope*R²` + 双均线）**，叠加 **Top4 持股 / Top7 缓冲 / 单行业≤2只 / 月度（20交易日）调仓 / 市场广度护盾（站上MA120占比<35%时权益降至50%） / 鳄鱼精华②超涨失光环减半轮换 + 反波动配权（单股上限35%）**。",
+        "- 双口径透明度: 同时呈现 **真实含息口径（`raw_close + 除息日现金分红 + 现金 2.2% 年化`）** 与 **保守 `hfq` 复权口径**（5 组均匀错位起始日 0/4/8/12/16 平均）。",
         "",
-        "## 一、核心组合绩效：V5+鳄鱼两精华(20d) vs 20股等权持有 vs 中证红利指数 (2019–2026)",
-        "",
-        "| 区间 | **融合月度版(5偏移均值)** | 20股等权持有 | 中证红利(H00922) | **策略夏普** | 20股夏普 | 中证红利夏普 | **策略最大回撤** | 20股回撤 | 中证红利回撤 |",
-        "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
+    if pt:
+        lines.extend([
+            "## 一（A）、真实含息全收益口径（`raw_close + 除息日分红 + 现金2.2%`，5偏移均值）",
+            "",
+            "| 区间 | **Top4+广度护盾(含息)** | 20股等权(含息) | 中证红利(H00922) | **策略夏普** | **策略回撤** | **Calmar** | 平均权益仓位 |",
+            "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        ])
+        for seg, slabel in (("full", "全样本 2019-2026"), ("early", "前半段 2019-2022"), ("oos", "样本外 2023-2026")):
+            ms, mb = pt[f"{seg}_strategy"], pt[f"{seg}_buy_hold"]
+            mc = csi.get(seg, {})
+            c_ret = f"{mc['cagr']*100:+.2f}%" if mc else "-"
+            lines.append(
+                f"| {slabel} | **{ms['cagr']*100:+.2f}%** | {mb['cagr']*100:+.2f}% | {c_ret} | "
+                f"**{ms['sharpe']:.2f}** | **{ms['max_dd']*100:.2f}%** | **{ms['calmar']:.2f}** | {ms['avg_pos']*100:.1f}% |"
+            )
+        lines.append("")
+
+    lines.extend([
+        "## 一（B）、保守 `hfq` 口径绩效对比（腾讯后复权，5偏移均值）",
+        "",
+        "| 区间 | **Top4+广度护盾(hfq)** | 20股等权(hfq) | 中证红利(H00922) | **策略夏普** | 20股夏普 | 中证红利夏普 | **策略最大回撤** | 20股回撤 | 中证红利回撤 |",
+        "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ])
     for seg, slabel in (("full", "全样本 2019-2026"), ("early", "前半段 2019-2022"), ("oos", "样本外 2023-2026")):
         ms = p[f"{seg}_strategy"]
         mb = p[f"{seg}_buy_hold"]
@@ -724,34 +858,38 @@ def _write_validation_markdown(val: dict[str, Any]) -> None:
             f"**{ms['max_dd']*100:.2f}%** | {mb['max_dd']*100:.2f}% | {c_dd} |"
         )
 
-    yrs = p.get("years") or {}
+    yrs = (pt or p).get("years") or {}
+    hfq_yrs = p.get("years") or {}
     csi_yrs = csi.get("years") or {}
     if yrs:
         lines.extend(["", "## 二、分年度收益率对比（2019–2026，5 偏移均值）", ""])
         hdr = "| 标的 | " + " | ".join(sorted(yrs.keys())) + " |"
         sep = "| :--- | " + " | ".join("---:" for _ in sorted(yrs.keys())) + " |"
-        row_s = "| **V5+鳄鱼两精华(20d)** | " + " | ".join(f"{yrs[y]*100:+.1f}%" for y in sorted(yrs.keys())) + " |"
+        row_t = "| **Top4+广度护盾(真实含息)** | " + " | ".join(f"{yrs[y]*100:+.1f}%" for y in sorted(yrs.keys())) + " |"
+        row_h = "| Top4+广度护盾(保守hfq) | " + " | ".join(f"{hfq_yrs[y]*100:+.1f}%" for y in sorted(yrs.keys())) + " |"
         row_c = "| 中证红利(H00922) | " + " | ".join(
             f"{csi_yrs[y]*100:+.1f}%" if y in csi_yrs else "-" for y in sorted(yrs.keys())
         ) + " |"
-        lines.extend([hdr, sep, row_s, row_c])
+        lines.extend([hdr, sep, row_t, row_h, row_c])
 
     lines.extend(
         [
             "",
-            "## 三、±20% 参数扰动与双倍成本（30bps）防过拟合压力测试（5偏移均值）",
+            "## 三、方案消融、±20% 参数扰动与双倍成本（30bps）压力测试（5偏移均值）",
             "",
-            "| 压力测试场景 | 全样本年化 | 夏普 | 最大回撤 | Calmar | 年换手 | 19-22年化 | 23-26样本外年化 | 23-26夏普 |",
+            "| 压力测试场景 | 真实含息年化 | 含息夏普 | 含息回撤 | 含息OOS | 保守hfq年化 | hfq夏普 | hfq回撤 | 年换手 |",
             "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
         ]
     )
     for r in val["stress_tests"]:
         lines.append(
-            f"| {r['scenario']} | {r['cagr']*100:+.2f}% | {r['sharpe']:.2f} | {r['max_dd']*100:.2f}% | "
-            f"{r['calmar']:.2f} | {r['turnover_yr']:.1f}x | {r['early_cagr']*100:+.2f}% | {r['oos_cagr']*100:+.2f}% | {r['oos_sharpe']:.2f} |"
+            f"| {r['scenario']} | **{r.get('true_cagr', r['cagr'])*100:+.2f}%** | {r.get('true_sharpe', r['sharpe']):.2f} | "
+            f"{r.get('true_max_dd', r['max_dd'])*100:.2f}% | {r.get('true_oos_cagr', r['oos_cagr'])*100:+.2f}% | "
+            f"{r['cagr']*100:+.2f}% | {r['sharpe']:.2f} | {r['max_dd']*100:.2f}% | {r['turnover_yr']:.1f}x |"
         )
 
     offs = val["rebal_offsets"]
+    mean_tc = float(np.mean([x.get("true_cagr", x["cagr"]) for x in offs])) * 100.0
     mean_oc = float(np.mean([x["cagr"] for x in offs])) * 100.0
     mean_os = float(np.mean([x["sharpe"] for x in offs]))
     jk = val["sector_jackknife"]
@@ -763,9 +901,9 @@ def _write_validation_markdown(val: dict[str, Any]) -> None:
             "",
             "## 四、防日历运气与留一行业（Leave-One-Sector-Out）审计",
             "",
-            f"- **月度调仓起始日偏移测试（偏移 0/4/8/12/16 交易日）**：5 组偏移全部大幅跑赢 20 股等权持有（+11.62% / 夏普 1.00），平均年化 **{mean_oc:+.2f}%**，平均夏普 **{mean_os:.2f}**："
-            + " / ".join(f"+{x['offset']}d: {x['cagr']*100:+.2f}% (Sh {x['sharpe']:.2f})" for x in offs),
-            f"- **留一行业审计（依次删掉 7 大行业中的任意 1 个行业）**：年化 **{jk_c_wins}/{len(jk)} 胜出**、夏普 **{jk_s_wins}/{len(jk)} 胜出**，证明收益不依赖某一个幸运板块：",
+            f"- **月度调仓起始日偏移测试（偏移 0/4/8/12/16 交易日）**：真实含息平均 **{mean_tc:+.2f}%**、保守 `hfq` 平均 **{mean_oc:+.2f}%**（夏普 {mean_os:.2f}）："
+            + " / ".join(f"+{x['offset']}d: {x.get('true_cagr', x['cagr'])*100:+.2f}% (hfq {x['cagr']*100:+.2f}%)" for x in offs),
+            f"- **留一行业审计（依次删掉 7 大行业中的任意 1 个行业，hfq）**：年化 **{jk_c_wins}/{len(jk)} 胜出**、夏普 **{jk_s_wins}/{len(jk)} 胜出**：",
             "",
             "| 剔除行业 | 策略年化 | 剩余等权持有 | 策略夏普 | 剩余等权夏普 | 策略回撤 | 剩余等权回撤 |",
             "| :--- | ---: | ---: | ---: | ---: | ---: | ---: |",
@@ -783,20 +921,45 @@ def _write_validation_markdown(val: dict[str, Any]) -> None:
 # =============================================================================
 # LIVE SIGNAL EVALUATION, EVENT DETECTION, & SEPARATE EMAIL ALERT
 # =============================================================================
-def evaluate_live_ah_signals(use_cache: bool = True) -> dict[str, Any]:
-    """Compute live V5 20-stock A-share high-dividend scores, Top-6 weights, and trap diagnostics."""
+def evaluate_live_ah_signals(
+    use_cache: bool = True,
+    *,
+    use_live_quotes: bool = True,
+    as_of_date: str | None = None,
+) -> dict[str, Any]:
+    """Compute live V5 Top4/Cap2 + Market Breadth Shield scores, weights, and trap diagnostics."""
     ds = load_all_ah_datasets(use_cache=use_cache)
     live_quotes: dict[str, dict[str, Any]] = {}
-    try:
-        live_quotes = fetch_ah_live_quotes()
-    except Exception as exc:
-        print(f"Warning: live A-share quotes fetch failed, using latest cached close: {exc}")
+    if use_live_quotes:
+        try:
+            live_quotes = fetch_ah_live_quotes()
+        except Exception as exc:
+            print(f"Warning: live A-share quotes fetch failed, using latest cached close: {exc}")
 
     now_bjt = datetime.now(BJT).strftime("%Y-%m-%d %H:%M:%S")
-    latest_bond = ds["bonds"].iloc[-1]
+    bonds_df = ds["bonds"]
+    if as_of_date:
+        b_sub = bonds_df[bonds_df["date"].astype(str).str[:10] <= as_of_date]
+        latest_bond = b_sub.iloc[-1] if not b_sub.empty else bonds_df.iloc[-1]
+    else:
+        latest_bond = bonds_df.iloc[-1]
 
     frames = {sp.code: build_stock_features(sp, ds, params=DEFAULT_DIV_PARAMS, live_quotes=live_quotes) for sp in A_DIV_UNIVERSE}
-    rot = run_div_selection_history(frames, specs=A_DIV_UNIVERSE, params=DEFAULT_DIV_PARAMS, start_date="2019-01-01")
+    if as_of_date:
+        trimmed_frames: dict[str, pd.DataFrame] = {}
+        for sp in A_DIV_UNIVERSE:
+            sub = frames[sp.code][frames[sp.code]["date"].astype(str).str[:10] <= as_of_date].copy()
+            sub.attrs["fail_reasons"] = frames[sp.code].attrs.get("fail_reasons", [])
+            trimmed_frames[sp.code] = sub
+        frames = trimmed_frames
+
+    rot = run_div_selection_history(
+        frames,
+        specs=A_DIV_UNIVERSE,
+        params=DEFAULT_DIV_PARAMS,
+        start_date="2019-01-01",
+        end_date=as_of_date,
+    )
 
     latest_w = rot["w_mat"].iloc[-1]
     latest_sc = rot["score_mat"].iloc[-1]
@@ -808,6 +971,11 @@ def evaluate_live_ah_signals(use_cache: bool = True) -> dict[str, Any]:
     last_rebal_date = str(rot["rebal_dates"][-1]) if rot["rebal_dates"] else latest_date
     days_since_rebal = (len(rot["dates"]) - 1) % int(DEFAULT_DIV_PARAMS["rebal_days"])
     days_to_next_rebal = int(DEFAULT_DIV_PARAMS["rebal_days"]) - days_since_rebal
+
+    breadth_pct = round(float(rot["breadth120"].iloc[-1]) * 100.0, 1)
+    breadth_above_count = int(rot["ma120_ok_mat"].iloc[-1].sum())
+    shield_active = bool(rot["shield_active"].iloc[-1])
+    target_equity_exposure = round(float(latest_w.sum()), 4)
 
     # Live eligible ranking order (excluded trap stocks go to bottom)
     sort_keys = {}
@@ -845,11 +1013,11 @@ def evaluate_live_ah_signals(use_cache: bool = True) -> dict[str, Any]:
         if not fok:
             tier, tier_cn, color = "FUND_TRAP", "🚫排雷剔除", "#991b1b"
         elif is_trimmed:
-            tier, tier_cn, color = "TOP6_TRIMMED", "✂️超涨减半底仓", "#ea580c"
+            tier, tier_cn, color = "TOP4_TRIMMED", "✂️超涨减半底仓", "#ea580c"
         elif w >= 0.01:
-            tier, tier_cn, color = "TOP6_HOLD", "🟢Top6核心持有", "#dc2626"
+            tier, tier_cn, color = "TOP4_HOLD", ("🛡️Top4护盾持有" if shield_active else "🟢Top4核心持有"), ("#0284c7" if shield_active else "#dc2626")
         elif rk <= int(DEFAULT_DIV_PARAMS["buffer_k"]):
-            tier, tier_cn, color = "CANDIDATE", "🟡候补观察(前9)", "#d97706"
+            tier, tier_cn, color = "CANDIDATE", f"🟡候补观察(前{int(DEFAULT_DIV_PARAMS['buffer_k'])})", "#d97706"
         else:
             tier, tier_cn, color = "STANDBY", "⚪轮出观望", "#64748b"
 
@@ -911,14 +1079,18 @@ def evaluate_live_ah_signals(use_cache: bool = True) -> dict[str, Any]:
 
     signals.sort(key=lambda x: x["rank"])
     return {
-        "model_name": "V5 + 鳄鱼两精华 · 月度版 (20交易日)",
-        "model_id": "v5_gator2_20d",
+        "model_name": MODEL_DISPLAY_NAME,
+        "model_id": MODEL_ID,
         "rebal_days": int(DEFAULT_DIV_PARAMS["rebal_days"]),
         "signal_date": latest_date,
         "generated_at_bjt": now_bjt,
         "last_rebal_date": last_rebal_date,
         "days_since_rebal": int(days_since_rebal),
         "days_to_next_rebal": int(days_to_next_rebal),
+        "breadth_pct": breadth_pct,
+        "breadth_above_count": breadth_above_count,
+        "shield_active": shield_active,
+        "target_equity_exposure": target_equity_exposure,
         "macro": {
             "bond_date": str(latest_bond["date"])[:10],
             "cn10y": round(float(latest_bond["cn10y"]), 3),
@@ -931,11 +1103,43 @@ def detect_signal_events(
     live_payload: dict[str, Any],
     prev_state: dict[str, Any] | None,
 ) -> dict[str, Any]:
-    """Edge-triggered event detector: emails ONLY on Top-6 rotation, overheated half-trim, or trap exit."""
+    """Edge-triggered event detector: emails ONLY on Top-4 rotation, breadth-shield flip, overheated half-trim, or trap exit."""
     is_init = not prev_state or not prev_state.get("assets")
     prev_assets = (prev_state or {}).get("assets", {})
+    prev_shield = bool((prev_state or {}).get("shield_active", False))
+    cur_shield = bool(live_payload.get("shield_active", False))
+    breadth_pct = float(live_payload.get("breadth_pct", 100.0))
 
     triggered: list[dict[str, Any]] = []
+    if not is_init and cur_shield != prev_shield:
+        triggered.append(
+            {
+                "code": "SHIELD",
+                "symbol": "BREADTH",
+                "name": "市场广度护盾",
+                "sector": "全池风控",
+                "rank": 0,
+                "price": breadth_pct,
+                "chg_pct": 0.0,
+                "dy_pct": 0.0,
+                "dy_pct_rank_3y_pct": 0,
+                "ret90_pct": 0.0,
+                "prev_weight": 0.50 if prev_shield else 1.00,
+                "target_weight": 0.50 if cur_shield else 1.00,
+                "color": "#0284c7" if cur_shield else "#059669",
+                "tier_cn": "🛡️护盾降仓" if cur_shield else "🟢解除护盾",
+                "event_type": (
+                    f"🛡️ 触发市场广度护盾(权益降至50%，站上MA120={breadth_pct:.0f}%)"
+                    if cur_shield
+                    else f"🟢 解除市场广度护盾(恢复满仓，站上MA120={breadth_pct:.0f}%)"
+                ),
+                "reason": (
+                    f"20只龙头中站上MA120比例 {breadth_pct:.1f}% "
+                    f"({'<' if cur_shield else '>='} {float(DEFAULT_DIV_PARAMS['breadth_min'])*100:.0f}% 阈值)"
+                ),
+            }
+        )
+
     for item in live_payload["signals"]:
         code = item["code"]
         cur_w = float(item["target_weight"])
@@ -945,7 +1149,7 @@ def detect_signal_events(
         old = prev_assets.get(code, {})
         prev_w = float(old.get("target_weight", 0.0)) if old else 0.0
         prev_tier = str(old.get("tier", "NONE"))
-        prev_trimmed = bool(old.get("is_trimmed", prev_tier == "TOP6_TRIMMED")) if old else False
+        prev_trimmed = bool(old.get("is_trimmed", prev_tier in ("TOP6_TRIMMED", "TOP4_TRIMMED"))) if old else False
 
         if is_init:
             if cur_w >= 0.01:
@@ -978,36 +1182,42 @@ def detect_signal_events(
             elif entered:
                 ev = dict(item)
                 ev["prev_weight"] = prev_w
-                ev["event_type"] = f"🟢 月度轮入Top6核心组合 (0%→{cur_w*100:.1f}%)"
+                ev["event_type"] = f"🟢 月度轮入Top4核心组合 (0%→{cur_w*100:.1f}%)"
                 ev["prev_tier"] = prev_tier
                 triggered.append(ev)
             elif exited:
                 ev = dict(item)
                 ev["prev_weight"] = prev_w
-                ev["event_type"] = f"🔴 月度轮出Top6核心组合 ({prev_w*100:.1f}%→0%)"
+                ev["event_type"] = f"🔴 月度轮出Top4核心组合 ({prev_w*100:.1f}%→0%)"
                 ev["prev_tier"] = prev_tier
                 triggered.append(ev)
 
+    top_holds = [s for s in live_payload["signals"] if s["target_weight"] >= 0.01]
     return {
         "is_init": is_init,
         "should_email": len(triggered) > 0,
         "triggered": triggered,
-        "top6": [s for s in live_payload["signals"] if s["target_weight"] >= 0.01],
+        "top4": top_holds,
+        "top6": top_holds,  # backward-compatible alias
     }
 
 
 def persist_ah_signal_state(live_payload: dict[str, Any], events: dict[str, Any]) -> None:
-    """Persist latest state JSON (including full signals for offline dashboard/email) and history CSV."""
+    """Persist latest state JSON (including full signals & breadth shield state) and history CSV."""
     ensure_dirs()
     state_obj = {
-        "model_name": live_payload.get("model_name", "V5 + 鳄鱼两精华 · 月度版 (20交易日)"),
-        "model_id": live_payload.get("model_id", "v5_gator2_20d"),
+        "model_name": live_payload.get("model_name", MODEL_DISPLAY_NAME),
+        "model_id": live_payload.get("model_id", MODEL_ID),
         "rebal_days": live_payload.get("rebal_days", int(DEFAULT_DIV_PARAMS["rebal_days"])),
         "last_signal_date": live_payload["signal_date"],
         "updated_at_bjt": live_payload["generated_at_bjt"],
         "last_rebal_date": live_payload["last_rebal_date"],
         "days_since_rebal": live_payload.get("days_since_rebal", 0),
         "days_to_next_rebal": live_payload["days_to_next_rebal"],
+        "breadth_pct": live_payload.get("breadth_pct", 100.0),
+        "breadth_above_count": live_payload.get("breadth_above_count", 20),
+        "shield_active": bool(live_payload.get("shield_active", False)),
+        "target_equity_exposure": float(live_payload.get("target_equity_exposure", 1.0)),
         "macro": live_payload["macro"],
         "last_triggered_count": len(events["triggered"]),
         "signals": live_payload["signals"],
@@ -1085,19 +1295,23 @@ def build_ah_signal_email(
         tag = "[测试·高股息月度选股]"
     elif any("排雷" in x.get("event_type", "") for x in triggered):
         tag = "[🚫高股息排雷警报]"
+    elif any("广度护盾" in x.get("event_type", "") for x in triggered):
+        tag = "[🛡️高股息市场广度护盾切换]"
     elif any("超涨" in x.get("event_type", "") for x in triggered):
         tag = "[✂️高股息超涨减半]"
     elif any("轮入" in x.get("event_type", "") or "轮出" in x.get("event_type", "") for x in triggered):
-        tag = "[🔔高股息Top6月度调仓]"
+        tag = "[🔔高股息Top4月度调仓]"
     else:
-        tag = "[🟢高股息Top6初始组合]"
+        tag = "[🟢高股息Top4初始组合]"
 
-    hl = " / ".join(x["name"] for x in triggered[:4]) if triggered else "当前Top6持仓快照"
+    hl = " / ".join(x["name"] for x in triggered[:4]) if triggered else "当前Top4持仓快照"
     subject = f"{tag} {sig_date} | {hl}"
 
+    shield_txt = "🛡️ 防御半仓(50%权益)" if live_payload.get("shield_active") else "🟢 满仓进攻(100%权益)"
     t_lines = [
         subject,
         f"生成时间: {live_payload['generated_at_bjt']} BJT | 中债10Y={macro['cn10y']:.2f}% | "
+        f"广度={live_payload.get('breadth_pct', 0):.0f}%({live_payload.get('breadth_above_count', 0)}/20站上MA120) {shield_txt} | "
         f"上次调仓日={live_payload['last_rebal_date']} (距下次月度调仓 {live_payload['days_to_next_rebal']} 交易日)",
         "",
         "【一、本次触发调仓/预警信号】",
@@ -1113,7 +1327,7 @@ def build_ah_signal_email(
         t_lines.append("- 本日无调仓、超涨减半或排雷预警。")
 
     t_lines.append("")
-    t_lines.append("【二、A股高股息 20 龙头排位表（V5+鳄鱼两精华 · 月度20日 · Top6/缓冲Top9/单行业≤2只）】")
+    t_lines.append("【二、A股高股息 20 龙头排位表（V5+鳄鱼两精华 · 月度20日 · Top4/缓冲Top7/单行业≤2只 + 广度护盾）】")
     for s in live_payload["signals"]:
         t_lines.append(
             f"- #{s['rank']:2d} {s['name']}({s['symbol']}) [{s['sector']}]: {s['tier_cn']} | "
@@ -1182,10 +1396,10 @@ def build_ah_signal_email(
       <div>{btn_html}</div>
     </div>
 
-    <div style="font-size:14px;font-weight:700;margin-bottom:8px;">一、本次触发信号（仅在 Top6 调仓或排雷时单独推送）</div>
+    <div style="font-size:14px;font-weight:700;margin-bottom:8px;">一、本次触发信号（Top4 调仓 / 广度护盾 / 超涨减半 / 排雷）</div>
     {cards_html}
 
-    <div style="font-size:14px;font-weight:700;margin:14px 0 6px 0;">二、A股高股息 20 龙头精细化排位表（1/3价值 + 1/3分红质量 + 1/3平滑趋势 · 单行业≤2只）</div>
+    <div style="font-size:14px;font-weight:700;margin:14px 0 6px 0;">二、A股高股息 20 龙头精细化排位表（Top4/Buf7/Cap2 + 市场广度护盾 · 单行业≤2只）</div>
     <div style="overflow-x:auto;">
       <table style="width:100%;border-collapse:collapse;font-size:12px;">
         <thead>
@@ -1205,7 +1419,7 @@ def build_ah_signal_email(
     </div>
 
     <div style="margin-top:12px;padding-top:8px;border-top:1px solid #e2e8f0;font-size:11px;color:#94a3b8;">
-      注：本邮件独立于 3 策略 ETF 模拟盘，仅在高股息 Top6 发生轮动调仓或持仓触发基本面排雷时推送。仅作量化研究参考，不构成投资建议。
+      注：仅在高股息 Top4 发生轮动调仓、市场广度护盾切换、超涨减半或排雷时触发。仅作量化研究参考，不构成投资建议。
     </div>
   </div>
 </body>
@@ -1224,9 +1438,13 @@ def generate_ah_signals_html(
         val = json.loads(AH_VALIDATION_JSON_PATH.read_text(encoding="utf-8"))
 
     macro = live_payload["macro"]
-    top6 = [s for s in live_payload["signals"] if s["target_weight"] >= 0.01]
-    avg_dy = float(np.mean([s["dy_pct"] for s in top6])) if top6 else 0.0
-    n_sectors = len(set(s["sector"] for s in top6))
+    top_holds = [s for s in live_payload["signals"] if s["target_weight"] >= 0.01]
+    avg_dy = float(np.mean([s["dy_pct"] for s in top_holds])) if top_holds else 0.0
+    n_sectors = len(set(s["sector"] for s in top_holds))
+    breadth_pct = float(live_payload.get("breadth_pct", 100.0))
+    breadth_cnt = int(live_payload.get("breadth_above_count", 20))
+    shield_on = bool(live_payload.get("shield_active", False))
+    shield_badge = "🛡️ 防御半仓 (50%)" if shield_on else "🟢 满仓进攻 (100%)"
 
     rows_html = []
     for s in live_payload["signals"]:
@@ -1248,21 +1466,27 @@ def generate_ah_signals_html(
     val_section = ""
     if val and val.get("portfolio"):
         p = val["portfolio"]
+        pt = val.get("portfolio_true_tr") or {}
         csi = val.get("csi_dividend_bench") or {}
         p_rows = []
         for seg, slabel in (("full", "全样本 2019-2026"), ("early", "前半段 2019-2022"), ("oos", "样本外 2023-2026")):
             ms, mb = p[f"{seg}_strategy"], p[f"{seg}_buy_hold"]
+            mts = pt.get(f"{seg}_strategy", {})
             mc = csi.get(seg, {})
+            t_cagr = f"{mts['cagr']*100:+.2f}%" if mts else "-"
+            t_dd = f"{mts['max_dd']*100:.2f}%" if mts else "-"
             p_rows.append(
                 f"<tr><td>{slabel}</td>"
+                f"<td class='num'><b>{t_cagr}</b></td><td class='num'>{t_dd}</td>"
                 f"<td class='num'><b>{ms['cagr']*100:+.2f}%</b></td><td class='num'>{mb['cagr']*100:+.2f}%</td><td class='num'>{mc.get('cagr',0)*100:+.2f}%</td>"
-                f"<td class='num'><b>{ms['sharpe']:.2f}</b></td><td class='num'>{mb['sharpe']:.2f}</td><td class='num'>{mc.get('sharpe',0):.2f}</td>"
-                f"<td class='num'><b>{ms['max_dd']*100:.2f}%</b></td><td class='num'>{mb['max_dd']*100:.2f}%</td><td class='num'>{mc.get('max_dd',0)*100:.2f}%</td></tr>"
+                f"<td class='num'><b>{ms['sharpe']:.2f}</b></td><td class='num'>{mc.get('sharpe',0):.2f}</td>"
+                f"<td class='num'><b>{ms['max_dd']*100:.2f}%</b></td></tr>"
             )
         st_rows = "".join(
-            f"<tr><td>{html.escape(r['scenario'])}</td><td class='num'>{r['cagr']*100:+.2f}%</td>"
-            f"<td class='num'>{r['sharpe']:.2f}</td><td class='num'>{r['max_dd']*100:.2f}%</td>"
-            f"<td class='num'>{r['turnover_yr']:.1f}x</td><td class='num'>{r['oos_cagr']*100:+.2f}%</td></tr>"
+            f"<tr><td>{html.escape(r['scenario'])}</td>"
+            f"<td class='num'><b>{r.get('true_cagr', r['cagr'])*100:+.2f}%</b></td><td class='num'>{r.get('true_max_dd', r['max_dd'])*100:.2f}%</td>"
+            f"<td class='num'>{r['cagr']*100:+.2f}%</td><td class='num'>{r['sharpe']:.2f}</td>"
+            f"<td class='num'>{r['turnover_yr']:.1f}x</td><td class='num'>{r.get('true_oos_cagr', r['oos_cagr'])*100:+.2f}%</td></tr>"
             for r in val.get("stress_tests", [])
         )
         jk_rows = "".join(
@@ -1271,25 +1495,34 @@ def generate_ah_signals_html(
             for x in val.get("sector_jackknife", [])
         )
         offs = val.get("rebal_offsets", [])
-        off_txt = " · ".join(f"+{x['offset']}日: {x['cagr']*100:+.2f}% (夏普 {x['sharpe']:.2f})" for x in offs)
-        yrs = p.get("years") or {}
+        off_txt = " · ".join(
+            f"+{x['offset']}日: 含息{x.get('true_cagr', x['cagr'])*100:+.2f}% / hfq {x['cagr']*100:+.2f}%"
+            for x in offs
+        )
+        yrs = (pt or p).get("years") or {}
+        hfq_yrs = p.get("years") or {}
         csi_yrs = csi.get("years") or {}
         yr_strip = ""
         if yrs:
             yr_cols = "".join(f"<th class='num'>{y}</th>" for y in sorted(yrs))
-            yr_s = "".join(f"<td class='num'><b>{yrs[y]*100:+.1f}%</b></td>" for y in sorted(yrs))
+            yr_t = "".join(f"<td class='num'><b>{yrs[y]*100:+.1f}%</b></td>" for y in sorted(yrs))
+            yr_h = "".join(f"<td class='num'>{hfq_yrs[y]*100:+.1f}%</td>" if y in hfq_yrs else "<td class='num'>-</td>" for y in sorted(yrs))
             yr_c = "".join(f"<td class='num'>{csi_yrs[y]*100:+.1f}%</td>" if y in csi_yrs else "<td class='num'>-</td>" for y in sorted(yrs))
             yr_strip = f"""
             <div style="margin-top:12px;">
               <h3 style="font-size:13.5px;margin:0 0 6px 0;">分年度收益率（2019–2026，5 偏移均值）</h3>
-              <div class="table-wrap"><table><thead><tr><th>标的</th>{yr_cols}</tr></thead><tbody><tr><td><b>V5+鳄鱼两精华(20d)</b></td>{yr_s}</tr><tr><td>中证红利(H00922)</td>{yr_c}</tr></tbody></table></div>
+              <div class="table-wrap"><table><thead><tr><th>标的</th>{yr_cols}</tr></thead><tbody>
+                <tr><td><b>Top4+广度护盾(真实含息)</b></td>{yr_t}</tr>
+                <tr><td>Top4+广度护盾(保守hfq)</td>{yr_h}</tr>
+                <tr><td>中证红利(H00922)</td>{yr_c}</tr>
+              </tbody></table></div>
             </div>"""
         val_section = f"""
         <section class="card">
-          <h2>二、严格因果回测 &amp; 5重反过拟合审计 (2019–2026 · 5偏移均值 · T+1执行 · 15bps成本)</h2>
+          <h2>二、严格因果回测 &amp; 双口径反过拟合审计 (2019–2026 · 5偏移均值 · T+1执行 · 15bps成本)</h2>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>区间</th><th class="num">融合月度年化</th><th class="num">20股等权</th><th class="num">中证红利</th><th class="num">策略夏普</th><th class="num">20股夏普</th><th class="num">中证红利夏普</th><th class="num">策略回撤</th><th class="num">20股回撤</th><th class="num">中证红利回撤</th></tr></thead>
+              <thead><tr><th>区间</th><th class="num">真实含息年化</th><th class="num">含息回撤</th><th class="num">保守hfq年化</th><th class="num">20股hfq</th><th class="num">中证红利</th><th class="num">hfq夏普</th><th class="num">红利夏普</th><th class="num">hfq回撤</th></tr></thead>
               <tbody>{''.join(p_rows)}</tbody>
             </table>
           </div>
@@ -1297,11 +1530,11 @@ def generate_ah_signals_html(
           <div style="margin-top:10px;padding:8px 12px;background:#f8fafc;border-radius:6px;font-size:12px;color:#334155;">
             <b>防日历运气测试（月度调仓起始日偏移 0/4/8/12/16 交易日）：</b>{html.escape(off_txt)}
           </div>
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(420px,1fr));gap:14px;margin-top:14px;">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(440px,1fr));gap:14px;margin-top:14px;">
             <div>
-              <h3 style="font-size:13.5px;margin:0 0 6px 0;">±20% 参数扰动 + 双倍成本(30bps)压力测试</h3>
+              <h3 style="font-size:13.5px;margin:0 0 6px 0;">消融 + ±20% 参数扰动 + 双倍成本(30bps)压力测试</h3>
               <table>
-                <thead><tr><th>场景</th><th class="num">年化</th><th class="num">夏普</th><th class="num">回撤</th><th class="num">换手</th><th class="num">23-26 OOS</th></tr></thead>
+                <thead><tr><th>场景</th><th class="num">真实含息</th><th class="num">含息回撤</th><th class="num">hfq年化</th><th class="num">hfq夏普</th><th class="num">换手</th><th class="num">23-26含息</th></tr></thead>
                 <tbody>{st_rows}</tbody>
               </table>
             </div>
@@ -1349,17 +1582,17 @@ def generate_ah_signals_html(
 <div class="wrap">
   <div class="top">
     <div>
-      <h1>A股高股息 20 龙头月度选股看板 (V5 + 鳄鱼两精华 · 20交易日)</h1>
-      <div class="sub">信号日期: {html.escape(live_payload['signal_date'])} · 更新时间: {html.escape(live_payload['generated_at_bjt'])} BJT · 1/3价值(含3年股息分位) + 1/3分红质量 + 1/3平滑趋势 · 超涨减半轮换 · Top6/缓冲Top9/单行业≤2只</div>
+      <h1>A股高股息 20 龙头月度选股看板 ({html.escape(MODEL_DISPLAY_NAME)})</h1>
+      <div class="sub">信号日期: {html.escape(live_payload['signal_date'])} · 更新时间: {html.escape(live_payload['generated_at_bjt'])} BJT · 1/3价值(含3年股息分位) + 1/3分红质量 + 1/3平滑趋势 · 超涨减半轮换 · Top4/缓冲Top7/单行业≤2只 + MA120广度护盾</div>
     </div>
-    <a class="btn" href="index.html">← 返回 四策略总览与白话详解看板</a>
+    <a class="btn" href="index.html">← 返回 五策略总览与白话详解看板</a>
   </div>
 
   <div class="kpis">
     <div class="kpi"><div class="kpi-lbl">10年期中国国债收益率 ({html.escape(macro['bond_date'])})</div><div class="kpi-val">{macro['cn10y']:.2f}%</div></div>
-    <div class="kpi"><div class="kpi-lbl">当前 Top6 组合平均股息率</div><div class="kpi-val">{avg_dy:.2f}% <span class="muted">(利差 +{avg_dy - macro['cn10y']:.2f}%)</span></div></div>
-    <div class="kpi"><div class="kpi-lbl">行业分散度 (单行业硬顶≤2只)</div><div class="kpi-val">覆盖 {n_sectors} / 7 大行业</div></div>
-    <div class="kpi"><div class="kpi-lbl">月度调仓倒计时 (上次 {html.escape(live_payload['last_rebal_date'])})</div><div class="kpi-val">距下次 {live_payload['days_to_next_rebal']} 交易日</div></div>
+    <div class="kpi"><div class="kpi-lbl">当前 Top4 组合平均股息率</div><div class="kpi-val">{avg_dy:.2f}% <span class="muted">(利差 +{avg_dy - macro['cn10y']:.2f}%)</span></div></div>
+    <div class="kpi"><div class="kpi-lbl">MA120 市场广度护盾 (&lt;35%降至半仓)</div><div class="kpi-val">{breadth_pct:.0f}% <span class="muted">({breadth_cnt}/20) · {shield_badge}</span></div></div>
+    <div class="kpi"><div class="kpi-lbl">行业分散度 / 月度倒计时 (上次 {html.escape(live_payload['last_rebal_date'])})</div><div class="kpi-val">{n_sectors}/7 行业 · 距下次 {live_payload['days_to_next_rebal']} 天</div></div>
   </div>
 
   <section class="card">
@@ -1422,6 +1655,7 @@ def run_ah_signal_cycle(
 
     last_date = str((prev_state or {}).get("last_signal_date", ""))
     if not force and last_date == live_payload["signal_date"]:
+        top_holds = [s for s in live_payload["signals"] if s["target_weight"] >= 0.01]
         return {
             "status": "ALREADY_UPDATED",
             "signal_date": live_payload["signal_date"],
@@ -1433,7 +1667,8 @@ def run_ah_signal_cycle(
                 "is_init": False,
                 "should_email": False,
                 "triggered": [],
-                "top6": [s for s in live_payload["signals"] if s["target_weight"] >= 0.01],
+                "top4": top_holds,
+                "top6": top_holds,
             },
         }
 
