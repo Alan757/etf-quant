@@ -1,0 +1,231 @@
+"""Comprehensive essence audit & regression test suite for Strategy 6 (HS300-Pro) & Strategy 7 (Combo Pro)."""
+
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+from etf_quant.ah_data_fetcher import AssetSpec
+from etf_quant.hs300_div_fetcher import (
+    HS300_CONSTITUENTS_PATH,
+    HS300_DIV_CACHE_DIR,
+    HS300_STOCK_META_PATH,
+    load_active_pool_specs,
+    load_hs300_active_dataset,
+)
+from etf_quant.hs300_div_model import (
+    DEFAULT_HS300_DIV_PARAMS,
+    HS300_DASHBOARD_PATH,
+    HS300_STATE_PATH,
+    enrich_hs300_features,
+    evaluate_hs300_live_signals,
+    select_hs300_top20_pool,
+)
+from etf_quant.paper_trader import (
+    COMBO_SPEC,
+    COMBO_V2_SPEC,
+    MULTI_DECISIONS_PATH,
+    MULTI_EQUITY_PATH,
+    MULTI_STATE_PATH,
+    MULTI_TRADES_PATH,
+    STRATEGY_SPECS,
+    _calc_fifo_div_tax,
+    _credit_stock_dividends,
+    _etf_name,
+    _init_account,
+    _rebalance_account,
+    compute_combo_balance,
+)
+
+
+class TestHS300DivAndCombo7(unittest.TestCase):
+    def test_01_strategy_specs_and_pool(self) -> None:
+        ids = [s[0] for s in STRATEGY_SPECS]
+        self.assertEqual(ids, ["m1_daily", "m4_weekly", "s15_dividend", "ah_div20", "hs300_div20"])
+        self.assertEqual(COMBO_SPEC[0], "combo_m4_ah")
+        self.assertEqual(COMBO_V2_SPEC[0], "combo_m4_hs300")
+
+        pool, tag, rdate = load_active_pool_specs()
+        self.assertEqual(len(pool), 20)
+        self.assertEqual(tag, "2026-05")
+        self.assertTrue(len(rdate) == 10)
+        # Verify Chinese names resolve for every pool stock
+        for sp in pool:
+            self.assertNotEqual(_etf_name(sp.code), sp.code)
+
+    def test_02_parity_rules_annualized_roe_and_payout(self) -> None:
+        pool, _, _ = load_active_pool_specs()
+        ds, _ = load_hs300_active_dataset(pool, use_cache=True, refresh_quotes=False)
+        non_bank = next(sp for sp in pool if not sp.is_bank)
+        df = enrich_hs300_features(non_bank, ds, as_of_date="2026-12-23")
+        for col in ("roe_ann", "eps_ann", "roe_3y_avg", "roe_to_pb_ann", "payout_ratio", "decay_r2_fail", "eff_fund_ok", "vol250", "avg_turn60"):
+            self.assertIn(col, df.columns)
+        # Verify annualized ROE/PB equals roe_ann / pb where pb > 0.1
+        valid = df[(df["pb"] > 0.1) & df["roe_ann"].notna()]
+        self.assertGreater(len(valid), 100)
+        diff = np.nanmax(np.abs(valid["roe_to_pb_ann"] - (valid["roe_ann"] / valid["pb"])))
+        self.assertLess(diff, 1e-8)
+
+        # Verify pure-cash parameter lock (NO bond ETFs, P1 -12/-6 -> 50%, F2 22/16 -> 0%, G4 20%, G5a buf 12)
+        p = DEFAULT_HS300_DIV_PARAMS
+        self.assertEqual(p["buffer_k"], 12)
+        self.assertEqual(p["ret90_no_chase"], 0.20)
+        self.assertEqual(p["dd_brake_trigger"], -0.12)
+        self.assertEqual(p["dd_brake_release"], -0.06)
+        self.assertEqual(p["dd_brake_scale"], 0.50)
+        self.assertEqual(p["dvol_trigger"], 0.22)
+        self.assertEqual(p["dvol_release"], 0.16)
+
+    def test_03_reset_failsafe_under_12_stocks(self) -> None:
+        # Simulate broken/empty candidate fetch -> must return [] so caller keeps previous pool
+        res = select_hs300_top20_pool({}, [], ["sz000651"], as_of_date="2027-01-04")
+        self.assertEqual(res, [])
+
+    def test_04_chain_link_continuity_and_shield_hysteresis(self) -> None:
+        pool, tag, _ = load_active_pool_specs()
+        ds, _ = load_hs300_active_dataset(pool, use_cache=True, refresh_quotes=False)
+        st = json.loads(HS300_STATE_PATH.read_text(encoding="utf-8"))
+        # Re-evaluating the same signal date (2026-12-23) must be strictly idempotent on pool_index_history
+        live1 = evaluate_hs300_live_signals(ds, pool, st, as_of_date="2026-12-23", pool_reset_tag=tag)
+        live2 = evaluate_hs300_live_signals(ds, pool, {**st, "pool_index_history": live1["pool_index_history"]}, as_of_date="2026-12-23", pool_reset_tag=tag)
+        self.assertAlmostEqual(
+            live1["pool_index_history"]["2026-12-23"],
+            live2["pool_index_history"]["2026-12-23"],
+            places=8,
+        )
+        # Verify P1 brake (-12% -> 0.50) and F2 breaker (>22% -> 0.00) hysteresis flags
+        fake_dd_st = dict(st)
+        hist = dict(st["pool_index_history"])
+        max_k = max(hist.keys())
+        peak_v = max(list(hist.values())[-250:])
+        # Drop pool index below -13% from peak -> dd_brake must activate
+        hist[max_k] = round(peak_v * 0.85, 8)
+        earlier_k = sorted(hist.keys())[-2]
+        hist[earlier_k] = round(peak_v * 0.85, 8)
+        fake_dd_st["pool_index_history"] = hist
+        fake_dd_st["dd_brake_active"] = False
+        live_dd = evaluate_hs300_live_signals(ds, pool, fake_dd_st, as_of_date="2026-12-23", pool_reset_tag=tag)
+        self.assertTrue(live_dd["dd_brake_active"])
+        self.assertEqual(live_dd["target_equity_exposure"], 0.50)
+
+        # Inject severe 20d downside shock -> F2 breaker must cut to 0% pure cash
+        fake_dv_st = dict(fake_dd_st)
+        fake_dv_st["pool_ret_history"] = {k: -0.025 for k in sorted(st["pool_ret_history"].keys())[-25:]}
+        fake_dv_st["dvol_breaker_active"] = False
+        live_dv = evaluate_hs300_live_signals(ds, pool, fake_dv_st, as_of_date="2026-12-23", pool_reset_tag=tag)
+        self.assertTrue(live_dv["dvol_breaker_active"])
+        self.assertEqual(live_dv["target_equity_exposure"], 0.0)
+        self.assertEqual(sum(s["target_weight"] for s in live_dv["signals"]), 0.0)
+
+    def test_05_greedy_fill_and_dual_cache_div_tax(self) -> None:
+        m_st = json.loads(MULTI_STATE_PATH.read_text(encoding="utf-8"))
+        hs_acct = m_st["accounts"]["hs300_div20"]
+        # Must hold all 4 target stocks including high-priced 山西汾酒 (600809) with >85% utilization
+        self.assertEqual(len(hs_acct["positions"]), 4)
+        self.assertIn("sh600809", hs_acct["positions"])
+        util = 1.0 - float(hs_acct["cash"]) / float(hs_acct["prev_equity"])
+        self.assertGreater(util, 0.90)
+
+        # Test dual-cache dividend crediting + FIFO tax on a HS300-only stock (601838 成都银行)
+        acct = _init_account(100000.0)
+        acct["positions"]["sh601838"] = {
+            "code": "sh601838",
+            "name": "成都银行",
+            "shares": 1000,
+            "avg_cost": 15.0,
+            "last_price": 15.0,
+            "lots": [{"buy_date": "2025-07-01", "shares": 1000, "unpaid_dps": 0.0}],
+        }
+        div_csv = HS300_DIV_CACHE_DIR / "div_601838.csv"
+        self.assertTrue(div_csv.exists())
+        ddf = pd.read_csv(div_csv)
+        ex_sample = str(ddf["ex_date"].iloc[-1])[:10]
+        prev_day = (pd.to_datetime(ex_sample) - pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+        cash_before = float(acct["cash"])
+        notes = _credit_stock_dividends(acct, ex_sample, prev_day, default_buy_date="2025-07-01")
+        self.assertTrue(len(notes) >= 1)
+        self.assertGreater(float(acct["cash"]), cash_before)
+        # Selling within 10 days of buy_date triggers 20% FIFO tax
+        acct["positions"]["sh601838"]["lots"][0]["buy_date"] = prev_day
+        tax = _calc_fifo_div_tax(acct["positions"]["sh601838"], 1000, ex_sample, prev_day)
+        self.assertGreater(tax, 0.0)
+
+    def test_06_backfill_ledgers_and_zero_mutation_vs_baseline(self) -> None:
+        snap_dir = Path(r"C:\Users\nrlin2\.gemini\antigravity\brain\9976e66c-e7e1-4d72-aebf-c83590d91d02\scratch\pre_7strat_snapshot")
+        base_eq = pd.read_csv(snap_dir / "multi_equity_curve.csv")
+        cur_eq = pd.read_csv(MULTI_EQUITY_PATH)
+        self.assertEqual(len(base_eq), len(cur_eq))
+        for col in base_eq.columns:
+            if col == "date":
+                self.assertTrue((base_eq[col].astype(str) == cur_eq[col].astype(str)).all())
+            else:
+                diff = np.max(np.abs(base_eq[col].astype(float).to_numpy() - cur_eq[col].astype(float).to_numpy()))
+                self.assertLessEqual(diff, 1e-12, f"Baseline column mutated: {col} ({diff})")
+        for new_col in ("hs300_div20_equity", "combo_m4_hs300_equity"):
+            self.assertIn(new_col, cur_eq.columns)
+            self.assertTrue(np.isfinite(cur_eq[new_col].astype(float)).all())
+
+        base_st = json.loads((snap_dir / "multi_state.json").read_text(encoding="utf-8"))
+        cur_st = json.loads(MULTI_STATE_PATH.read_text(encoding="utf-8"))
+        for sid in ("m1_daily", "m4_weekly", "s15_dividend", "ah_div20"):
+            self.assertEqual(base_st["accounts"][sid], cur_st["accounts"][sid])
+        self.assertEqual(base_st["combo_state"], cur_st["combo_state"])
+
+    def test_07_dashboard_js_dom_and_workflow(self) -> None:
+        idx_html = (REPO_ROOT / "docs" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("被套天数", idx_html)
+        self.assertIn("回撤修复", idx_html)
+        self.assertIn("combo_m4_hs300", idx_html)
+        self.assertTrue(HS300_DASHBOARD_PATH.exists())
+        hs_html = HS300_DASHBOARD_PATH.read_text(encoding="utf-8")
+        self.assertIn("被套天数", hs_html)
+        self.assertIn("回撤修复", hs_html)
+
+        # Extract inline <script> and validate syntax with node if installed
+        m = re.search(r"<script>(.*)</script>", idx_html, re.S)
+        self.assertIsNotNone(m)
+        js_code = m.group(1)
+        # Cross-check every literal getElementById("...") exists as id="..." in HTML
+        html_no_js = idx_html[: m.start()] + idx_html[m.end() :]
+        ids_in_html = set(re.findall(r'id="([^"]+)"', html_no_js))
+        for gid in set(re.findall(r'getElementById\("([^"]+)"\)', js_code)):
+            self.assertIn(gid, ids_in_html, f"Missing DOM element id='{gid}' referenced in JS!")
+
+        with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tf:
+            tf.write(js_code)
+            tmp_js = tf.name
+        try:
+            proc = subprocess.run(["node", "--check", tmp_js], capture_output=True, text=True)
+            if proc.returncode != 0:
+                self.fail(f"JS syntax error: {proc.stderr}")
+        except FileNotFoundError:
+            pass
+        finally:
+            Path(tmp_js).unlink(missing_ok=True)
+
+        # Workflow check: must include docs/hs300_div_signals.html in git add & keep workflow_dispatch + cron
+        wf = (REPO_ROOT / ".github" / "workflows" / "daily_paper.yml").read_text(encoding="utf-8")
+        self.assertIn("docs/hs300_div_signals.html", wf)
+        self.assertIn("workflow_dispatch:", wf)
+        self.assertIn('cron: "52 6 * * 1-5"', wf)
+        self.assertIn('cron: "24 7 * * 1-5"', wf)
+
+    def test_08_cache_size_and_required_files(self) -> None:
+        self.assertTrue(HS300_CONSTITUENTS_PATH.exists())
+        self.assertTrue(HS300_STOCK_META_PATH.exists())
+        total_bytes = sum(p.stat().st_size for p in HS300_DIV_CACHE_DIR.rglob("*") if p.is_file())
+        # Keep repo lean (< 25 MB for all 20 stocks x 19y klines + fin/div + json meta)
+        self.assertLess(total_bytes, 25 * 1024 * 1024, f"Cache too large: {total_bytes/1e6:.2f} MB")
+
+
+if __name__ == "__main__":
+    unittest.main()

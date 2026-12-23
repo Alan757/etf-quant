@@ -1,0 +1,1807 @@
+{
+  "updated_date": "2026-12-23",
+  "source": "seeded_hs300_2026_dec",
+  "count": 300,
+  "constituents": [
+    {
+      "symbol": "000001",
+      "code": "sz000001",
+      "name": "平安银行",
+      "sector_raw": "银行"
+    },
+    {
+      "symbol": "000063",
+      "code": "sz000063",
+      "name": "中兴通讯",
+      "sector_raw": "通信设备"
+    },
+    {
+      "symbol": "000100",
+      "code": "sz000100",
+      "name": "TCL科技",
+      "sector_raw": "电子元件"
+    },
+    {
+      "symbol": "000157",
+      "code": "sz000157",
+      "name": "中联重科",
+      "sector_raw": "专用设备"
+    },
+    {
+      "symbol": "000166",
+      "code": "sz000166",
+      "name": "申万宏源",
+      "sector_raw": "非银行金融"
+    },
+    {
+      "symbol": "000300",
+      "code": "sz000300",
+      "name": "000300",
+      "sector_raw": "其他"
+    },
+    {
+      "symbol": "000301",
+      "code": "sz000301",
+      "name": "东方盛虹",
+      "sector_raw": "石油天然气"
+    },
+    {
+      "symbol": "000333",
+      "code": "sz000333",
+      "name": "美的集团",
+      "sector_raw": "白色家电"
+    },
+    {
+      "symbol": "000338",
+      "code": "sz000338",
+      "name": "潍柴动力",
+      "sector_raw": "汽车"
+    },
+    {
+      "symbol": "000408",
+      "code": "sz000408",
+      "name": "藏格矿业",
+      "sector_raw": "化肥农药"
+    },
+    {
+      "symbol": "000425",
+      "code": "sz000425",
+      "name": "徐工机械",
+      "sector_raw": "专用设备"
+    },
+    {
+      "symbol": "000538",
+      "code": "sz000538",
+      "name": "云南白药",
+      "sector_raw": "中药生产"
+    },
+    {
+      "symbol": "000568",
+      "code": "sz000568",
+      "name": "泸州老窖",
+      "sector_raw": "饮料"
+    },
+    {
+      "symbol": "000617",
+      "code": "sz000617",
+      "name": "中油资本",
+      "sector_raw": "非银行金融"
+    },
+    {
+      "symbol": "000625",
+      "code": "sz000625",
+      "name": "长安汽车",
+      "sector_raw": "汽车"
+    },
+    {
+      "symbol": "000630",
+      "code": "sz000630",
+      "name": "铜陵有色",
+      "sector_raw": "基本金属"
+    },
+    {
+      "symbol": "000651",
+      "code": "sz000651",
+      "name": "格力电器",
+      "sector_raw": "白色家电"
+    },
+    {
+      "symbol": "000657",
+      "code": "sz000657",
+      "name": "中钨高新",
+      "sector_raw": "稀有金属"
+    },
+    {
+      "symbol": "000708",
+      "code": "sz000708",
+      "name": "中信特钢",
+      "sector_raw": "钢铁"
+    },
+    {
+      "symbol": "000725",
+      "code": "sz000725",
+      "name": "京东方A",
+      "sector_raw": "电子器件"
+    },
+    {
+      "symbol": "000768",
+      "code": "sz000768",
+      "name": "中航西飞",
+      "sector_raw": "航空航天装备"
+    },
+    {
+      "symbol": "000776",
+      "code": "sz000776",
+      "name": "广发证券",
+      "sector_raw": "非银行金融"
+    },
+    {
+      "symbol": "000792",
+      "code": "sz000792",
+      "name": "盐湖股份",
+      "sector_raw": "化肥农药"
+    },
+    {
+      "symbol": "000807",
+      "code": "sz000807",
+      "name": "云铝股份",
+      "sector_raw": "基本金属"
+    },
+    {
+      "symbol": "000858",
+      "code": "sz000858",
+      "name": "五粮液",
+      "sector_raw": "饮料"
+    },
+    {
+      "symbol": "000895",
+      "code": "sz000895",
+      "name": "双汇发展",
+      "sector_raw": "食品"
+    },
+    {
+      "symbol": "000938",
+      "code": "sz000938",
+      "name": "紫光股份",
+      "sector_raw": "计算机软件"
+    },
+    {
+      "symbol": "000958",
+      "code": "sz000958",
+      "name": "电投产融",
+      "sector_raw": "电力"
+    },
+    {
+      "symbol": "000963",
+      "code": "sz000963",
+      "name": "华东医药",
+      "sector_raw": "医药商业"
+    },
+    {
+      "symbol": "000975",
+      "code": "sz000975",
+      "name": "山金国际",
+      "sector_raw": "贵金属"
+    },
+    {
+      "symbol": "000977",
+      "code": "sz000977",
+      "name": "浪潮信息",
+      "sector_raw": "计算机硬件"
+    },
+    {
+      "symbol": "000988",
+      "code": "sz000988",
+      "name": "华工科技",
+      "sector_raw": "电子设备制造"
+    },
+    {
+      "symbol": "001248",
+      "code": "sz001248",
+      "name": "华润新能源",
+      "sector_raw": "电力"
+    },
+    {
+      "symbol": "001280",
+      "code": "sz001280",
+      "name": "中国铀业",
+      "sector_raw": "稀有金属"
+    },
+    {
+      "symbol": "001309",
+      "code": "sz001309",
+      "name": "德明利",
+      "sector_raw": "半导体"
+    },
+    {
+      "symbol": "001399",
+      "code": "sz001399",
+      "name": "惠科股份",
+      "sector_raw": "半导体"
+    },
+    {
+      "symbol": "001965",
+      "code": "sz001965",
+      "name": "招商公路",
+      "sector_raw": "公路铁路"
+    },
+    {
+      "symbol": "001979",
+      "code": "sz001979",
+      "name": "招商蛇口",
+      "sector_raw": "房地产开发"
+    },
+    {
+      "symbol": "002001",
+      "code": "sz002001",
+      "name": "新和成",
+      "sector_raw": "保健护理"
+    },
+    {
+      "symbol": "002008",
+      "code": "sz002008",
+      "name": "大族激光",
+      "sector_raw": "电子设备制造"
+    },
+    {
+      "symbol": "002027",
+      "code": "sz002027",
+      "name": "分众传媒",
+      "sector_raw": "互联网服务"
+    },
+    {
+      "symbol": "002028",
+      "code": "sz002028",
+      "name": "思源电气",
+      "sector_raw": "输变电设备"
+    },
+    {
+      "symbol": "002049",
+      "code": "sz002049",
+      "name": "紫光国微",
+      "sector_raw": "半导体"
+    },
+    {
+      "symbol": "002050",
+      "code": "sz002050",
+      "name": "三花智控",
+      "sector_raw": "通用设备"
+    },
+    {
+      "symbol": "002074",
+      "code": "sz002074",
+      "name": "国轩高科",
+      "sector_raw": "电源设备"
+    },
+    {
+      "symbol": "002080",
+      "code": "sz002080",
+      "name": "中材科技",
+      "sector_raw": "合成纤维及树脂"
+    },
+    {
+      "symbol": "002128",
+      "code": "sz002128",
+      "name": "电投能源",
+      "sector_raw": "煤炭"
+    },
+    {
+      "symbol": "002142",
+      "code": "sz002142",
+      "name": "宁波银行",
+      "sector_raw": "银行"
+    },
+    {
+      "symbol": "002156",
+      "code": "sz002156",
+      "name": "通富微电",
+      "sector_raw": "半导体"
+    },
+    {
+      "symbol": "002179",
+      "code": "sz002179",
+      "name": "中航光电",
+      "sector_raw": "电子设备制造"
+    },
+    {
+      "symbol": "002202",
+      "code": "sz002202",
+      "name": "金风科技",
+      "sector_raw": "电源设备"
+    },
+    {
+      "symbol": "002230",
+      "code": "sz002230",
+      "name": "科大讯飞",
+      "sector_raw": "计算机软件"
+    },
+    {
+      "symbol": "002236",
+      "code": "sz002236",
+      "name": "大华股份",
+      "sector_raw": "计算机硬件"
+    },
+    {
+      "symbol": "002241",
+      "code": "sz002241",
+      "name": "歌尔股份",
+      "sector_raw": "电子设备制造"
+    },
+    {
+      "symbol": "002281",
+      "code": "sz002281",
+      "name": "光迅科技",
+      "sector_raw": "通信设备"
+    },
+    {
+      "symbol": "002294",
+      "code": "sz002294",
+      "name": "信立泰",
+      "sector_raw": "化学制药"
+    },
+    {
+      "symbol": "002304",
+      "code": "sz002304",
+      "name": "洋河股份",
+      "sector_raw": "饮料"
+    },
+    {
+      "symbol": "002311",
+      "code": "sz002311",
+      "name": "海大集团",
+      "sector_raw": "畜牧业"
+    },
+    {
+      "symbol": "002352",
+      "code": "sz002352",
+      "name": "顺丰控股",
+      "sector_raw": "物流"
+    },
+    {
+      "symbol": "002353",
+      "code": "sz002353",
+      "name": "杰瑞股份",
+      "sector_raw": "石油天然气"
+    },
+    {
+      "symbol": "002371",
+      "code": "sz002371",
+      "name": "北方华创",
+      "sector_raw": "半导体"
+    },
+    {
+      "symbol": "002379",
+      "code": "sz002379",
+      "name": "宏桥控股",
+      "sector_raw": "基本金属"
+    },
+    {
+      "symbol": "002384",
+      "code": "sz002384",
+      "name": "东山精密",
+      "sector_raw": "电子器件"
+    },
+    {
+      "symbol": "002415",
+      "code": "sz002415",
+      "name": "海康威视",
+      "sector_raw": "计算机硬件"
+    },
+    {
+      "symbol": "002422",
+      "code": "sz002422",
+      "name": "科伦药业",
+      "sector_raw": "化学制药"
+    },
+    {
+      "symbol": "002460",
+      "code": "sz002460",
+      "name": "赣锋锂业",
+      "sector_raw": "稀有金属"
+    },
+    {
+      "symbol": "002463",
+      "code": "sz002463",
+      "name": "沪电股份",
+      "sector_raw": "电子元件"
+    },
+    {
+      "symbol": "002466",
+      "code": "sz002466",
+      "name": "天齐锂业",
+      "sector_raw": "稀有金属"
+    },
+    {
+      "symbol": "002475",
+      "code": "sz002475",
+      "name": "立讯精密",
+      "sector_raw": "消费电子设备"
+    },
+    {
+      "symbol": "002493",
+      "code": "sz002493",
+      "name": "荣盛石化",
+      "sector_raw": "石油天然气"
+    },
+    {
+      "symbol": "002532",
+      "code": "sz002532",
+      "name": "天山铝业",
+      "sector_raw": "基本金属"
+    },
+    {
+      "symbol": "002558",
+      "code": "sz002558",
+      "name": "巨人网络",
+      "sector_raw": "互联网服务"
+    },
+    {
+      "symbol": "002594",
+      "code": "sz002594",
+      "name": "比亚迪",
+      "sector_raw": "汽车"
+    },
+    {
+      "symbol": "002600",
+      "code": "sz002600",
+      "name": "领益智造",
+      "sector_raw": "电子元件"
+    },
+    {
+      "symbol": "002602",
+      "code": "sz002602",
+      "name": "世纪华通",
+      "sector_raw": "互联网服务"
+    },
+    {
+      "symbol": "002625",
+      "code": "sz002625",
+      "name": "光启技术",
+      "sector_raw": "航空航天装备"
+    },
+    {
+      "symbol": "002648",
+      "code": "sz002648",
+      "name": "卫星化学",
+      "sector_raw": "化学原料"
+    },
+    {
+      "symbol": "002709",
+      "code": "sz002709",
+      "name": "天赐材料",
+      "sector_raw": "金属非金属新材料"
+    },
+    {
+      "symbol": "002714",
+      "code": "sz002714",
+      "name": "牧原股份",
+      "sector_raw": "畜牧业"
+    },
+    {
+      "symbol": "002736",
+      "code": "sz002736",
+      "name": "国信证券",
+      "sector_raw": "非银行金融"
+    },
+    {
+      "symbol": "002837",
+      "code": "sz002837",
+      "name": "英维克",
+      "sector_raw": "专用设备"
+    },
+    {
+      "symbol": "002916",
+      "code": "sz002916",
+      "name": "深南电路",
+      "sector_raw": "电子元件"
+    },
+    {
+      "symbol": "002920",
+      "code": "sz002920",
+      "name": "德赛西威",
+      "sector_raw": "汽车"
+    },
+    {
+      "symbol": "002938",
+      "code": "sz002938",
+      "name": "鹏鼎控股",
+      "sector_raw": "电子元件"
+    },
+    {
+      "symbol": "003816",
+      "code": "sz003816",
+      "name": "中国广核",
+      "sector_raw": "电力"
+    },
+    {
+      "symbol": "300014",
+      "code": "sz300014",
+      "name": "亿纬锂能",
+      "sector_raw": "电源设备"
+    },
+    {
+      "symbol": "300015",
+      "code": "sz300015",
+      "name": "爱尔眼科",
+      "sector_raw": "医疗服务"
+    },
+    {
+      "symbol": "300033",
+      "code": "sz300033",
+      "name": "同花顺",
+      "sector_raw": "互联网金融"
+    },
+    {
+      "symbol": "300059",
+      "code": "sz300059",
+      "name": "东方财富",
+      "sector_raw": "互联网金融"
+    },
+    {
+      "symbol": "300124",
+      "code": "sz300124",
+      "name": "汇川技术",
+      "sector_raw": "机器人"
+    },
+    {
+      "symbol": "300274",
+      "code": "sz300274",
+      "name": "阳光电源",
+      "sector_raw": "电源设备"
+    },
+    {
+      "symbol": "300308",
+      "code": "sz300308",
+      "name": "中际旭创",
+      "sector_raw": "通信设备"
+    },
+    {
+      "symbol": "300316",
+      "code": "sz300316",
+      "name": "晶盛机电",
+      "sector_raw": "电源设备"
+    },
+    {
+      "symbol": "300394",
+      "code": "sz300394",
+      "name": "天孚通信",
+      "sector_raw": "光电子器件"
+    },
+    {
+      "symbol": "300408",
+      "code": "sz300408",
+      "name": "三环集团",
+      "sector_raw": "电子元件"
+    },
+    {
+      "symbol": "300418",
+      "code": "sz300418",
+      "name": "昆仑万维",
+      "sector_raw": "互联网服务"
+    },
+    {
+      "symbol": "300433",
+      "code": "sz300433",
+      "name": "蓝思科技",
+      "sector_raw": "电子设备制造"
+    },
+    {
+      "symbol": "300442",
+      "code": "sz300442",
+      "name": "润泽科技",
+      "sector_raw": "通信运营"
+    },
+    {
+      "symbol": "300450",
+      "code": "sz300450",
+      "name": "先导智能",
+      "sector_raw": "通用设备"
+    },
+    {
+      "symbol": "300476",
+      "code": "sz300476",
+      "name": "胜宏科技",
+      "sector_raw": "电子元件"
+    },
+    {
+      "symbol": "300498",
+      "code": "sz300498",
+      "name": "温氏股份",
+      "sector_raw": "畜牧业"
+    },
+    {
+      "symbol": "300502",
+      "code": "sz300502",
+      "name": "新易盛",
+      "sector_raw": "通信设备"
+    },
+    {
+      "symbol": "300604",
+      "code": "sz300604",
+      "name": "长川科技",
+      "sector_raw": "半导体"
+    },
+    {
+      "symbol": "300661",
+      "code": "sz300661",
+      "name": "圣邦股份",
+      "sector_raw": "半导体"
+    },
+    {
+      "symbol": "300750",
+      "code": "sz300750",
+      "name": "宁德时代",
+      "sector_raw": "电源设备"
+    },
+    {
+      "symbol": "300760",
+      "code": "sz300760",
+      "name": "迈瑞医疗",
+      "sector_raw": "医疗器械"
+    },
+    {
+      "symbol": "300803",
+      "code": "sz300803",
+      "name": "指南针",
+      "sector_raw": "互联网金融"
+    },
+    {
+      "symbol": "300857",
+      "code": "sz300857",
+      "name": "协创数据",
+      "sector_raw": "消费电子设备"
+    },
+    {
+      "symbol": "300866",
+      "code": "sz300866",
+      "name": "安克创新",
+      "sector_raw": "消费电子设备"
+    },
+    {
+      "symbol": "300999",
+      "code": "sz300999",
+      "name": "金龙鱼",
+      "sector_raw": "农业"
+    },
+    {
+      "symbol": "301165",
+      "code": "sz301165",
+      "name": "锐捷网络",
+      "sector_raw": "通信设备"
+    },
+    {
+      "symbol": "301200",
+      "code": "sz301200",
+      "name": "大族数控",
+      "sector_raw": "专用设备"
+    },
+    {
+      "symbol": "301269",
+      "code": "sz301269",
+      "name": "华大九天",
+      "sector_raw": "计算机软件"
+    },
+    {
+      "symbol": "301308",
+      "code": "sz301308",
+      "name": "江波龙",
+      "sector_raw": "电子设备制造"
+    },
+    {
+      "symbol": "301377",
+      "code": "sz301377",
+      "name": "鼎泰高科",
+      "sector_raw": "金属制品"
+    },
+    {
+      "symbol": "301526",
+      "code": "sz301526",
+      "name": "国际复材",
+      "sector_raw": "合成纤维及树脂"
+    },
+    {
+      "symbol": "302132",
+      "code": "sz302132",
+      "name": "中航成飞",
+      "sector_raw": "航空航天装备"
+    },
+    {
+      "symbol": "600000",
+      "code": "sh600000",
+      "name": "浦发银行",
+      "sector_raw": "银行"
+    },
+    {
+      "symbol": "600009",
+      "code": "sh600009",
+      "name": "上海机场",
+      "sector_raw": "航空机场"
+    },
+    {
+      "symbol": "600010",
+      "code": "sh600010",
+      "name": "包钢股份",
+      "sector_raw": "钢铁"
+    },
+    {
+      "symbol": "600011",
+      "code": "sh600011",
+      "name": "华能国际",
+      "sector_raw": "电力"
+    },
+    {
+      "symbol": "600015",
+      "code": "sh600015",
+      "name": "华夏银行",
+      "sector_raw": "银行"
+    },
+    {
+      "symbol": "600016",
+      "code": "sh600016",
+      "name": "民生银行",
+      "sector_raw": "银行"
+    },
+    {
+      "symbol": "600018",
+      "code": "sh600018",
+      "name": "上港集团",
+      "sector_raw": "港口航运"
+    },
+    {
+      "symbol": "600019",
+      "code": "sh600019",
+      "name": "宝钢股份",
+      "sector_raw": "钢铁"
+    },
+    {
+      "symbol": "600023",
+      "code": "sh600023",
+      "name": "浙能电力",
+      "sector_raw": "电力"
+    },
+    {
+      "symbol": "600025",
+      "code": "sh600025",
+      "name": "华能水电",
+      "sector_raw": "电力"
+    },
+    {
+      "symbol": "600026",
+      "code": "sh600026",
+      "name": "中远海能",
+      "sector_raw": "港口航运"
+    },
+    {
+      "symbol": "600027",
+      "code": "sh600027",
+      "name": "华电国际",
+      "sector_raw": "电力"
+    },
+    {
+      "symbol": "600028",
+      "code": "sh600028",
+      "name": "中国石化",
+      "sector_raw": "石油天然气"
+    },
+    {
+      "symbol": "600029",
+      "code": "sh600029",
+      "name": "南方航空",
+      "sector_raw": "航空机场"
+    },
+    {
+      "symbol": "600030",
+      "code": "sh600030",
+      "name": "中信证券",
+      "sector_raw": "非银行金融"
+    },
+    {
+      "symbol": "600031",
+      "code": "sh600031",
+      "name": "三一重工",
+      "sector_raw": "专用设备"
+    },
+    {
+      "symbol": "600036",
+      "code": "sh600036",
+      "name": "招商银行",
+      "sector_raw": "银行"
+    },
+    {
+      "symbol": "600039",
+      "code": "sh600039",
+      "name": "四川路桥",
+      "sector_raw": "建筑施工"
+    },
+    {
+      "symbol": "600048",
+      "code": "sh600048",
+      "name": "保利发展",
+      "sector_raw": "房地产开发"
+    },
+    {
+      "symbol": "600050",
+      "code": "sh600050",
+      "name": "中国联通",
+      "sector_raw": "通信运营"
+    },
+    {
+      "symbol": "600089",
+      "code": "sh600089",
+      "name": "特变电工",
+      "sector_raw": "输变电设备"
+    },
+    {
+      "symbol": "600104",
+      "code": "sh600104",
+      "name": "上汽集团",
+      "sector_raw": "汽车"
+    },
+    {
+      "symbol": "600111",
+      "code": "sh600111",
+      "name": "北方稀土",
+      "sector_raw": "稀有金属"
+    },
+    {
+      "symbol": "600115",
+      "code": "sh600115",
+      "name": "中国东航",
+      "sector_raw": "航空机场"
+    },
+    {
+      "symbol": "600118",
+      "code": "sh600118",
+      "name": "中国卫星",
+      "sector_raw": "航空航天装备"
+    },
+    {
+      "symbol": "600150",
+      "code": "sh600150",
+      "name": "中国船舶",
+      "sector_raw": "船舶与海洋装备"
+    },
+    {
+      "symbol": "600160",
+      "code": "sh600160",
+      "name": "巨化股份",
+      "sector_raw": "化学原料"
+    },
+    {
+      "symbol": "600176",
+      "code": "sh600176",
+      "name": "中国巨石",
+      "sector_raw": "合成纤维及树脂"
+    },
+    {
+      "symbol": "600183",
+      "code": "sh600183",
+      "name": "生益科技",
+      "sector_raw": "电子元件"
+    },
+    {
+      "symbol": "600188",
+      "code": "sh600188",
+      "name": "兖矿能源",
+      "sector_raw": "煤炭"
+    },
+    {
+      "symbol": "600196",
+      "code": "sh600196",
+      "name": "复星医药",
+      "sector_raw": "生物医药"
+    },
+    {
+      "symbol": "600219",
+      "code": "sh600219",
+      "name": "南山铝业",
+      "sector_raw": "基本金属"
+    },
+    {
+      "symbol": "600221",
+      "code": "sh600221",
+      "name": "海航控股",
+      "sector_raw": "航空机场"
+    },
+    {
+      "symbol": "600233",
+      "code": "sh600233",
+      "name": "圆通速递",
+      "sector_raw": "物流"
+    },
+    {
+      "symbol": "600236",
+      "code": "sh600236",
+      "name": "桂冠电力",
+      "sector_raw": "电力"
+    },
+    {
+      "symbol": "600276",
+      "code": "sh600276",
+      "name": "恒瑞医药",
+      "sector_raw": "化学制药"
+    },
+    {
+      "symbol": "600309",
+      "code": "sh600309",
+      "name": "万华化学",
+      "sector_raw": "化学原料"
+    },
+    {
+      "symbol": "600346",
+      "code": "sh600346",
+      "name": "恒力石化",
+      "sector_raw": "石油天然气"
+    },
+    {
+      "symbol": "600362",
+      "code": "sh600362",
+      "name": "江西铜业",
+      "sector_raw": "基本金属"
+    },
+    {
+      "symbol": "600372",
+      "code": "sh600372",
+      "name": "中航机载",
+      "sector_raw": "航空航天装备"
+    },
+    {
+      "symbol": "600406",
+      "code": "sh600406",
+      "name": "国电南瑞",
+      "sector_raw": "输变电设备"
+    },
+    {
+      "symbol": "600415",
+      "code": "sh600415",
+      "name": "小商品城",
+      "sector_raw": "贸易"
+    },
+    {
+      "symbol": "600426",
+      "code": "sh600426",
+      "name": "华鲁恒升",
+      "sector_raw": "化肥农药"
+    },
+    {
+      "symbol": "600436",
+      "code": "sh600436",
+      "name": "片仔癀",
+      "sector_raw": "中药生产"
+    },
+    {
+      "symbol": "600438",
+      "code": "sh600438",
+      "name": "通威股份",
+      "sector_raw": "电源设备"
+    },
+    {
+      "symbol": "600460",
+      "code": "sh600460",
+      "name": "士兰微",
+      "sector_raw": "半导体"
+    },
+    {
+      "symbol": "600482",
+      "code": "sh600482",
+      "name": "中国动力",
+      "sector_raw": "船舶与海洋装备"
+    },
+    {
+      "symbol": "600489",
+      "code": "sh600489",
+      "name": "中金黄金",
+      "sector_raw": "贵金属"
+    },
+    {
+      "symbol": "600519",
+      "code": "sh600519",
+      "name": "贵州茅台",
+      "sector_raw": "饮料"
+    },
+    {
+      "symbol": "600522",
+      "code": "sh600522",
+      "name": "中天科技",
+      "sector_raw": "通信设备"
+    },
+    {
+      "symbol": "600547",
+      "code": "sh600547",
+      "name": "山东黄金",
+      "sector_raw": "贵金属"
+    },
+    {
+      "symbol": "600549",
+      "code": "sh600549",
+      "name": "厦门钨业",
+      "sector_raw": "稀有金属"
+    },
+    {
+      "symbol": "600584",
+      "code": "sh600584",
+      "name": "长电科技",
+      "sector_raw": "半导体"
+    },
+    {
+      "symbol": "600585",
+      "code": "sh600585",
+      "name": "海螺水泥",
+      "sector_raw": "水泥"
+    },
+    {
+      "symbol": "600660",
+      "code": "sh600660",
+      "name": "福耀玻璃",
+      "sector_raw": "汽车"
+    },
+    {
+      "symbol": "600674",
+      "code": "sh600674",
+      "name": "川投能源",
+      "sector_raw": "电力"
+    },
+    {
+      "symbol": "600690",
+      "code": "sh600690",
+      "name": "海尔智家",
+      "sector_raw": "白色家电"
+    },
+    {
+      "symbol": "600741",
+      "code": "sh600741",
+      "name": "华域汽车",
+      "sector_raw": "汽车"
+    },
+    {
+      "symbol": "600760",
+      "code": "sh600760",
+      "name": "中航沈飞",
+      "sector_raw": "航空航天装备"
+    },
+    {
+      "symbol": "600795",
+      "code": "sh600795",
+      "name": "国电电力",
+      "sector_raw": "电力"
+    },
+    {
+      "symbol": "600803",
+      "code": "sh600803",
+      "name": "新奥股份",
+      "sector_raw": "燃气"
+    },
+    {
+      "symbol": "600809",
+      "code": "sh600809",
+      "name": "山西汾酒",
+      "sector_raw": "饮料"
+    },
+    {
+      "symbol": "600875",
+      "code": "sh600875",
+      "name": "东方电气",
+      "sector_raw": "电源设备"
+    },
+    {
+      "symbol": "600886",
+      "code": "sh600886",
+      "name": "国投电力",
+      "sector_raw": "电力"
+    },
+    {
+      "symbol": "600887",
+      "code": "sh600887",
+      "name": "伊利股份",
+      "sector_raw": "食品"
+    },
+    {
+      "symbol": "600893",
+      "code": "sh600893",
+      "name": "航发动力",
+      "sector_raw": "航空航天装备"
+    },
+    {
+      "symbol": "600900",
+      "code": "sh600900",
+      "name": "长江电力",
+      "sector_raw": "电力"
+    },
+    {
+      "symbol": "600905",
+      "code": "sh600905",
+      "name": "三峡能源",
+      "sector_raw": "电力"
+    },
+    {
+      "symbol": "600919",
+      "code": "sh600919",
+      "name": "江苏银行",
+      "sector_raw": "银行"
+    },
+    {
+      "symbol": "600926",
+      "code": "sh600926",
+      "name": "杭州银行",
+      "sector_raw": "银行"
+    },
+    {
+      "symbol": "600930",
+      "code": "sh600930",
+      "name": "华电新能",
+      "sector_raw": "电力"
+    },
+    {
+      "symbol": "600938",
+      "code": "sh600938",
+      "name": "中国海油",
+      "sector_raw": "石油天然气"
+    },
+    {
+      "symbol": "600941",
+      "code": "sh600941",
+      "name": "中国移动",
+      "sector_raw": "通信运营"
+    },
+    {
+      "symbol": "600958",
+      "code": "sh600958",
+      "name": "东方证券",
+      "sector_raw": "非银行金融"
+    },
+    {
+      "symbol": "600989",
+      "code": "sh600989",
+      "name": "宝丰能源",
+      "sector_raw": "化学原料"
+    },
+    {
+      "symbol": "600999",
+      "code": "sh600999",
+      "name": "招商证券",
+      "sector_raw": "非银行金融"
+    },
+    {
+      "symbol": "601006",
+      "code": "sh601006",
+      "name": "大秦铁路",
+      "sector_raw": "公路铁路"
+    },
+    {
+      "symbol": "601009",
+      "code": "sh601009",
+      "name": "南京银行",
+      "sector_raw": "银行"
+    },
+    {
+      "symbol": "601012",
+      "code": "sh601012",
+      "name": "隆基绿能",
+      "sector_raw": "电源设备"
+    },
+    {
+      "symbol": "601018",
+      "code": "sh601018",
+      "name": "宁波港",
+      "sector_raw": "港口航运"
+    },
+    {
+      "symbol": "601066",
+      "code": "sh601066",
+      "name": "中信建投",
+      "sector_raw": "非银行金融"
+    },
+    {
+      "symbol": "601077",
+      "code": "sh601077",
+      "name": "渝农商行",
+      "sector_raw": "银行"
+    },
+    {
+      "symbol": "601088",
+      "code": "sh601088",
+      "name": "中国神华",
+      "sector_raw": "煤炭"
+    },
+    {
+      "symbol": "601100",
+      "code": "sh601100",
+      "name": "恒立液压",
+      "sector_raw": "通用设备"
+    },
+    {
+      "symbol": "601111",
+      "code": "sh601111",
+      "name": "中国国航",
+      "sector_raw": "航空机场"
+    },
+    {
+      "symbol": "601127",
+      "code": "sh601127",
+      "name": "赛力斯",
+      "sector_raw": "汽车"
+    },
+    {
+      "symbol": "601138",
+      "code": "sh601138",
+      "name": "工业富联",
+      "sector_raw": "消费电子设备"
+    },
+    {
+      "symbol": "601166",
+      "code": "sh601166",
+      "name": "兴业银行",
+      "sector_raw": "银行"
+    },
+    {
+      "symbol": "601168",
+      "code": "sh601168",
+      "name": "西部矿业",
+      "sector_raw": "基本金属"
+    },
+    {
+      "symbol": "601169",
+      "code": "sh601169",
+      "name": "北京银行",
+      "sector_raw": "银行"
+    },
+    {
+      "symbol": "601186",
+      "code": "sh601186",
+      "name": "中国铁建",
+      "sector_raw": "基础建设"
+    },
+    {
+      "symbol": "601211",
+      "code": "sh601211",
+      "name": "国泰海通",
+      "sector_raw": "非银行金融"
+    },
+    {
+      "symbol": "601225",
+      "code": "sh601225",
+      "name": "陕西煤业",
+      "sector_raw": "煤炭"
+    },
+    {
+      "symbol": "601229",
+      "code": "sh601229",
+      "name": "上海银行",
+      "sector_raw": "银行"
+    },
+    {
+      "symbol": "601238",
+      "code": "sh601238",
+      "name": "广汽集团",
+      "sector_raw": "汽车"
+    },
+    {
+      "symbol": "601288",
+      "code": "sh601288",
+      "name": "农业银行",
+      "sector_raw": "银行"
+    },
+    {
+      "symbol": "601318",
+      "code": "sh601318",
+      "name": "中国平安",
+      "sector_raw": "非银行金融"
+    },
+    {
+      "symbol": "601319",
+      "code": "sh601319",
+      "name": "中国人保",
+      "sector_raw": "非银行金融"
+    },
+    {
+      "symbol": "601328",
+      "code": "sh601328",
+      "name": "交通银行",
+      "sector_raw": "银行"
+    },
+    {
+      "symbol": "601336",
+      "code": "sh601336",
+      "name": "新华保险",
+      "sector_raw": "非银行金融"
+    },
+    {
+      "symbol": "601360",
+      "code": "sh601360",
+      "name": "三六零",
+      "sector_raw": "计算机软件"
+    },
+    {
+      "symbol": "601377",
+      "code": "sh601377",
+      "name": "兴业证券",
+      "sector_raw": "非银行金融"
+    },
+    {
+      "symbol": "601390",
+      "code": "sh601390",
+      "name": "中国中铁",
+      "sector_raw": "基础建设"
+    },
+    {
+      "symbol": "601398",
+      "code": "sh601398",
+      "name": "工商银行",
+      "sector_raw": "银行"
+    },
+    {
+      "symbol": "601456",
+      "code": "sh601456",
+      "name": "国联民生",
+      "sector_raw": "非银行金融"
+    },
+    {
+      "symbol": "601600",
+      "code": "sh601600",
+      "name": "中国铝业",
+      "sector_raw": "基本金属"
+    },
+    {
+      "symbol": "601601",
+      "code": "sh601601",
+      "name": "中国太保",
+      "sector_raw": "非银行金融"
+    },
+    {
+      "symbol": "601618",
+      "code": "sh601618",
+      "name": "中国中冶",
+      "sector_raw": "建筑施工"
+    },
+    {
+      "symbol": "601628",
+      "code": "sh601628",
+      "name": "中国人寿",
+      "sector_raw": "非银行金融"
+    },
+    {
+      "symbol": "601633",
+      "code": "sh601633",
+      "name": "长城汽车",
+      "sector_raw": "汽车"
+    },
+    {
+      "symbol": "601658",
+      "code": "sh601658",
+      "name": "邮储银行",
+      "sector_raw": "银行"
+    },
+    {
+      "symbol": "601668",
+      "code": "sh601668",
+      "name": "中国建筑",
+      "sector_raw": "建筑施工"
+    },
+    {
+      "symbol": "601669",
+      "code": "sh601669",
+      "name": "中国电建",
+      "sector_raw": "基础建设"
+    },
+    {
+      "symbol": "601688",
+      "code": "sh601688",
+      "name": "华泰证券",
+      "sector_raw": "非银行金融"
+    },
+    {
+      "symbol": "601689",
+      "code": "sh601689",
+      "name": "拓普集团",
+      "sector_raw": "汽车"
+    },
+    {
+      "symbol": "601698",
+      "code": "sh601698",
+      "name": "中国卫通",
+      "sector_raw": "通信运营"
+    },
+    {
+      "symbol": "601727",
+      "code": "sh601727",
+      "name": "上海电气",
+      "sector_raw": "电源设备"
+    },
+    {
+      "symbol": "601728",
+      "code": "sh601728",
+      "name": "中国电信",
+      "sector_raw": "通信运营"
+    },
+    {
+      "symbol": "601766",
+      "code": "sh601766",
+      "name": "中国中车",
+      "sector_raw": "铁路设备"
+    },
+    {
+      "symbol": "601788",
+      "code": "sh601788",
+      "name": "光大证券",
+      "sector_raw": "非银行金融"
+    },
+    {
+      "symbol": "601800",
+      "code": "sh601800",
+      "name": "中国交建",
+      "sector_raw": "基础建设"
+    },
+    {
+      "symbol": "601816",
+      "code": "sh601816",
+      "name": "京沪高铁",
+      "sector_raw": "公路铁路"
+    },
+    {
+      "symbol": "601818",
+      "code": "sh601818",
+      "name": "光大银行",
+      "sector_raw": "银行"
+    },
+    {
+      "symbol": "601825",
+      "code": "sh601825",
+      "name": "沪农商行",
+      "sector_raw": "银行"
+    },
+    {
+      "symbol": "601838",
+      "code": "sh601838",
+      "name": "成都银行",
+      "sector_raw": "银行"
+    },
+    {
+      "symbol": "601857",
+      "code": "sh601857",
+      "name": "中国石油",
+      "sector_raw": "石油天然气"
+    },
+    {
+      "symbol": "601868",
+      "code": "sh601868",
+      "name": "中国能建",
+      "sector_raw": "基础建设"
+    },
+    {
+      "symbol": "601869",
+      "code": "sh601869",
+      "name": "长飞光纤",
+      "sector_raw": "通信设备"
+    },
+    {
+      "symbol": "601872",
+      "code": "sh601872",
+      "name": "招商轮船",
+      "sector_raw": "港口航运"
+    },
+    {
+      "symbol": "601877",
+      "code": "sh601877",
+      "name": "正泰电器",
+      "sector_raw": "输变电设备"
+    },
+    {
+      "symbol": "601881",
+      "code": "sh601881",
+      "name": "中国银河",
+      "sector_raw": "非银行金融"
+    },
+    {
+      "symbol": "601888",
+      "code": "sh601888",
+      "name": "中国中免",
+      "sector_raw": "零售"
+    },
+    {
+      "symbol": "601898",
+      "code": "sh601898",
+      "name": "中煤能源",
+      "sector_raw": "煤炭"
+    },
+    {
+      "symbol": "601899",
+      "code": "sh601899",
+      "name": "紫金矿业",
+      "sector_raw": "贵金属"
+    },
+    {
+      "symbol": "601901",
+      "code": "sh601901",
+      "name": "方正证券",
+      "sector_raw": "非银行金融"
+    },
+    {
+      "symbol": "601916",
+      "code": "sh601916",
+      "name": "浙商银行",
+      "sector_raw": "银行"
+    },
+    {
+      "symbol": "601919",
+      "code": "sh601919",
+      "name": "中远海控",
+      "sector_raw": "港口航运"
+    },
+    {
+      "symbol": "601939",
+      "code": "sh601939",
+      "name": "建设银行",
+      "sector_raw": "银行"
+    },
+    {
+      "symbol": "601985",
+      "code": "sh601985",
+      "name": "中国核电",
+      "sector_raw": "电力"
+    },
+    {
+      "symbol": "601988",
+      "code": "sh601988",
+      "name": "中国银行",
+      "sector_raw": "银行"
+    },
+    {
+      "symbol": "601995",
+      "code": "sh601995",
+      "name": "中金公司",
+      "sector_raw": "非银行金融"
+    },
+    {
+      "symbol": "601998",
+      "code": "sh601998",
+      "name": "中信银行",
+      "sector_raw": "银行"
+    },
+    {
+      "symbol": "603019",
+      "code": "sh603019",
+      "name": "中科曙光",
+      "sector_raw": "计算机硬件"
+    },
+    {
+      "symbol": "603228",
+      "code": "sh603228",
+      "name": "景旺电子",
+      "sector_raw": "电子元件"
+    },
+    {
+      "symbol": "603256",
+      "code": "sh603256",
+      "name": "宏和科技",
+      "sector_raw": "合成纤维及树脂"
+    },
+    {
+      "symbol": "603259",
+      "code": "sh603259",
+      "name": "药明康德",
+      "sector_raw": "化学制药"
+    },
+    {
+      "symbol": "603260",
+      "code": "sh603260",
+      "name": "合盛硅业",
+      "sector_raw": "化学制品"
+    },
+    {
+      "symbol": "603268",
+      "code": "sh603268",
+      "name": "恒力重工",
+      "sector_raw": "船舶与海洋装备"
+    },
+    {
+      "symbol": "603288",
+      "code": "sh603288",
+      "name": "海天味业",
+      "sector_raw": "食品"
+    },
+    {
+      "symbol": "603296",
+      "code": "sh603296",
+      "name": "华勤技术",
+      "sector_raw": "消费电子设备"
+    },
+    {
+      "symbol": "603501",
+      "code": "sh603501",
+      "name": "豪威集团",
+      "sector_raw": "半导体"
+    },
+    {
+      "symbol": "603799",
+      "code": "sh603799",
+      "name": "华友钴业",
+      "sector_raw": "稀有金属"
+    },
+    {
+      "symbol": "603893",
+      "code": "sh603893",
+      "name": "瑞芯微",
+      "sector_raw": "半导体"
+    },
+    {
+      "symbol": "603986",
+      "code": "sh603986",
+      "name": "兆易创新",
+      "sector_raw": "半导体"
+    },
+    {
+      "symbol": "603993",
+      "code": "sh603993",
+      "name": "洛阳钼业",
+      "sector_raw": "基本金属"
+    },
+    {
+      "symbol": "605117",
+      "code": "sh605117",
+      "name": "德业股份",
+      "sector_raw": "电源设备"
+    },
+    {
+      "symbol": "605499",
+      "code": "sh605499",
+      "name": "东鹏饮料",
+      "sector_raw": "饮料"
+    },
+    {
+      "symbol": "688008",
+      "code": "sh688008",
+      "name": "澜起科技",
+      "sector_raw": "电子设备制造"
+    },
+    {
+      "symbol": "688012",
+      "code": "sh688012",
+      "name": "中微公司",
+      "sector_raw": "半导体"
+    },
+    {
+      "symbol": "688036",
+      "code": "sh688036",
+      "name": "传音控股",
+      "sector_raw": "消费电子设备"
+    },
+    {
+      "symbol": "688041",
+      "code": "sh688041",
+      "name": "海光信息",
+      "sector_raw": "半导体"
+    },
+    {
+      "symbol": "688047",
+      "code": "sh688047",
+      "name": "龙芯中科",
+      "sector_raw": "半导体"
+    },
+    {
+      "symbol": "688072",
+      "code": "sh688072",
+      "name": "拓荆科技",
+      "sector_raw": "半导体"
+    },
+    {
+      "symbol": "688082",
+      "code": "sh688082",
+      "name": "盛美上海",
+      "sector_raw": "电子设备制造"
+    },
+    {
+      "symbol": "688111",
+      "code": "sh688111",
+      "name": "金山办公",
+      "sector_raw": "计算机软件"
+    },
+    {
+      "symbol": "688120",
+      "code": "sh688120",
+      "name": "华海清科",
+      "sector_raw": "电子设备制造"
+    },
+    {
+      "symbol": "688126",
+      "code": "sh688126",
+      "name": "沪硅产业",
+      "sector_raw": "半导体"
+    },
+    {
+      "symbol": "688183",
+      "code": "sh688183",
+      "name": "生益电子",
+      "sector_raw": "电子设备制造"
+    },
+    {
+      "symbol": "688223",
+      "code": "sh688223",
+      "name": "晶科能源",
+      "sector_raw": "电源设备"
+    },
+    {
+      "symbol": "688249",
+      "code": "sh688249",
+      "name": "晶合集成",
+      "sector_raw": "半导体"
+    },
+    {
+      "symbol": "688256",
+      "code": "sh688256",
+      "name": "寒武纪",
+      "sector_raw": "半导体"
+    },
+    {
+      "symbol": "688271",
+      "code": "sh688271",
+      "name": "联影医疗",
+      "sector_raw": "医疗器械"
+    },
+    {
+      "symbol": "688347",
+      "code": "sh688347",
+      "name": "华虹宏力",
+      "sector_raw": "半导体"
+    },
+    {
+      "symbol": "688361",
+      "code": "sh688361",
+      "name": "中科飞测",
+      "sector_raw": "专用设备"
+    },
+    {
+      "symbol": "688396",
+      "code": "sh688396",
+      "name": "华润微",
+      "sector_raw": "半导体"
+    },
+    {
+      "symbol": "688498",
+      "code": "sh688498",
+      "name": "源杰科技",
+      "sector_raw": "电子设备制造"
+    },
+    {
+      "symbol": "688506",
+      "code": "sh688506",
+      "name": "百利天恒",
+      "sector_raw": "生物医药"
+    },
+    {
+      "symbol": "688521",
+      "code": "sh688521",
+      "name": "芯原股份",
+      "sector_raw": "半导体"
+    },
+    {
+      "symbol": "688525",
+      "code": "sh688525",
+      "name": "佰维存储",
+      "sector_raw": "电子设备制造"
+    },
+    {
+      "symbol": "688702",
+      "code": "sh688702",
+      "name": "盛科通信",
+      "sector_raw": "半导体"
+    },
+    {
+      "symbol": "688729",
+      "code": "sh688729",
+      "name": "屹唐股份",
+      "sector_raw": "专用设备"
+    },
+    {
+      "symbol": "688783",
+      "code": "sh688783",
+      "name": "西安奕材",
+      "sector_raw": "半导体"
+    },
+    {
+      "symbol": "688981",
+      "code": "sh688981",
+      "name": "中芯国际",
+      "sector_raw": "半导体"
+    }
+  ]
+}

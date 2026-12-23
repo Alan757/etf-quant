@@ -1,0 +1,150 @@
+{
+  "last_reset_tag": "2026-05",
+  "last_reset_date": "2026-05-06",
+  "updated_at_bjt": "2026-12-24 01:00:59",
+  "source": "continuous_2026_05_backfill",
+  "pool_size": 20,
+  "note": "Exact parity with F2_Dvol22_16 continuous offset=0 trajectory",
+  "pool": [
+    {
+      "code": "sz000651",
+      "symbol": "000651",
+      "name": "格力电器",
+      "sector": "消费家电",
+      "is_bank": false
+    },
+    {
+      "code": "sz000895",
+      "symbol": "000895",
+      "name": "双汇发展",
+      "sector": "食品",
+      "is_bank": false
+    },
+    {
+      "code": "sh600887",
+      "symbol": "600887",
+      "name": "伊利股份",
+      "sector": "消费家电",
+      "is_bank": false
+    },
+    {
+      "code": "sz000999",
+      "symbol": "000999",
+      "name": "华润三九",
+      "sector": "化学制药",
+      "is_bank": false
+    },
+    {
+      "code": "sz000333",
+      "symbol": "000333",
+      "name": "美的集团",
+      "sector": "消费家电",
+      "is_bank": false
+    },
+    {
+      "code": "sz002027",
+      "symbol": "002027",
+      "name": "分众传媒",
+      "sector": "互联网服务",
+      "is_bank": false
+    },
+    {
+      "code": "sz000568",
+      "symbol": "000568",
+      "name": "泸州老窖",
+      "sector": "饮料",
+      "is_bank": false
+    },
+    {
+      "code": "sz000001",
+      "symbol": "000001",
+      "name": "平安银行",
+      "sector": "银行",
+      "is_bank": true
+    },
+    {
+      "code": "sh601838",
+      "symbol": "601838",
+      "name": "成都银行",
+      "sector": "银行",
+      "is_bank": true
+    },
+    {
+      "code": "sh601169",
+      "symbol": "601169",
+      "name": "北京银行",
+      "sector": "银行",
+      "is_bank": true
+    },
+    {
+      "code": "sh600377",
+      "symbol": "600377",
+      "name": "宁沪高速",
+      "sector": "交运收租",
+      "is_bank": false
+    },
+    {
+      "code": "sh600941",
+      "symbol": "600941",
+      "name": "中国移动",
+      "sector": "通信运营",
+      "is_bank": false
+    },
+    {
+      "code": "sh600018",
+      "symbol": "600018",
+      "name": "上港集团",
+      "sector": "港口航运",
+      "is_bank": false
+    },
+    {
+      "code": "sh601225",
+      "symbol": "601225",
+      "name": "陕西煤业",
+      "sector": "煤炭能源",
+      "is_bank": false
+    },
+    {
+      "code": "sh601166",
+      "symbol": "601166",
+      "name": "兴业银行",
+      "sector": "银行",
+      "is_bank": true
+    },
+    {
+      "code": "sh600900",
+      "symbol": "600900",
+      "name": "长江电力",
+      "sector": "电力公用",
+      "is_bank": false
+    },
+    {
+      "code": "sh600027",
+      "symbol": "600027",
+      "name": "华电国际",
+      "sector": "电力",
+      "is_bank": false
+    },
+    {
+      "code": "sh600809",
+      "symbol": "600809",
+      "name": "山西汾酒",
+      "sector": "饮料",
+      "is_bank": false
+    },
+    {
+      "code": "sh603369",
+      "symbol": "603369",
+      "name": "今世缘",
+      "sector": "饮料",
+      "is_bank": false
+    },
+    {
+      "code": "sh600600",
+      "symbol": "600600",
+      "name": "青岛啤酒",
+      "sector": "饮料",
+      "is_bank": false
+    }
+  ]
+}

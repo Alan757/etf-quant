@@ -1,0 +1,934 @@
+"""Data fetcher & cache manager for Strategy 6 (HS300 dynamic 20-stock high-dividend pool).
+
+Zero extra mandatory dependencies (pure requests + pandas + numpy, compatible with
+GitHub Actions ubuntu-latest Python 3.11 without xlrd/openpyxl).
+
+Fast daily path (normal trading days):
+  - Fetches ONLY the 20 active pool stocks (~3-5s total).
+  - Reuses shared China 10Y bond yields from data/cache/ah/bond_yields.csv.
+  - Uses explicit date-metadata freshness (data/cache/hs300_div/fund_meta.json)
+    with 7-day weekday staggering + 12-day hard cap + 2-fail per-host circuit breaker.
+  - Overlays live Tencent qt.gtimg.cn quotes (bid1/ask1/price/turnover) with Sina fallback.
+
+Semi-annual reset path (first trading day of Jan & May):
+  - Multi-source HS300 constituent refresh:
+      1. EastMoney CSI 300 constituent API (datacenter-web / push2)
+      2. Official CSI 000300cons.xls (ONLY if optional xlrd is installed)
+      3. Local cached data/cache/hs300_div/hs300_constituents.json fallback
+  - Stage 1 fast batch pre-filter via Tencent quotes (300 stocks -> ~100 candidates).
+  - Stage 2 bounded parallel fetch (max_workers=4, time budget guard) with multi-source
+    failover (EM datacenter -> EM F10 -> Sina -> Yahoo -> local cache).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+import requests
+
+from etf_quant.ah_data_fetcher import (
+    AH_CACHE_DIR,
+    AssetSpec,
+    EM_F10_HEADERS,
+    EM_HEADERS,
+    SINA_HEADERS,
+    TX_HEADERS,
+    _expected_prev_biz_date,
+    _fetch_a_dividends_sina,
+    _fetch_a_dividends_yahoo,
+    _fetch_a_financials_em_f10,
+    _fetch_a_financials_sina,
+    _safe_float,
+    _symbol_to_em_secucode,
+    fetch_bond_yields,
+)
+from etf_quant.config import DATA_CACHE_DIR, PAPER_DIR, ensure_dirs
+from etf_quant.data_fetcher import _fetch_tencent_kline_chunk, _stitch_chunks
+
+BJT = timezone(timedelta(hours=8))
+
+HS300_DIV_CACHE_DIR = DATA_CACHE_DIR / "hs300_div"
+HS300_CONSTITUENTS_PATH = HS300_DIV_CACHE_DIR / "hs300_constituents.json"
+HS300_STOCK_META_PATH = HS300_DIV_CACHE_DIR / "hs300_stock_meta.json"
+HS300_FUND_META_PATH = HS300_DIV_CACHE_DIR / "fund_meta.json"
+HS300_POOL_STATE_PATH = PAPER_DIR / "hs300_div_pool.json"
+
+HS300_CHUNK_RANGES: list[tuple[str, str]] = [
+    ("2017-01-01", "2018-12-31"),
+    ("2018-12-01", "2020-12-31"),
+    ("2020-12-01", "2022-12-31"),
+    ("2022-12-01", "2024-12-31"),
+    ("2024-12-01", "2027-12-31"),
+]
+
+# In-memory cache for fast _etf_name lookups
+_META_MEM_CACHE: dict[str, dict[str, Any]] | None = None
+
+# Independent per-host circuit breakers for this fetcher
+_CB_THRESHOLD = 2
+_HOST_FAILS: dict[str, int] = {}
+
+
+def reset_hs300_circuit_breakers() -> None:
+    _HOST_FAILS.clear()
+
+
+def _cb_open(host: str) -> bool:
+    return _HOST_FAILS.get(host, 0) >= _CB_THRESHOLD
+
+
+def _cb_ok(host: str) -> None:
+    _HOST_FAILS[host] = 0
+
+
+def _cb_fail(host: str) -> None:
+    _HOST_FAILS[host] = _HOST_FAILS.get(host, 0) + 1
+    if _HOST_FAILS[host] == _CB_THRESHOLD:
+        print(f"Warning: [hs300_div] circuit breaker OPENED for '{host}' after {_CB_THRESHOLD} failures.")
+
+
+def ensure_hs300_dirs() -> None:
+    ensure_dirs()
+    HS300_DIV_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+
+
+def symbol_to_code(symbol: str) -> str:
+    sym = str(symbol).strip().zfill(6)
+    return ("sh" if sym.startswith(("5", "6", "9")) else "sz") + sym
+
+
+def normalize_kline_turnover(kl: pd.DataFrame) -> pd.DataFrame:
+    """Ensure kline turnover is in RMB yuan (Tencent fqkline sometimes stores shares/lots or small scale)."""
+    if kl is None or kl.empty or "raw_close" not in kl.columns:
+        return kl
+    out = kl.copy()
+    if "turnover" not in out.columns:
+        if "volume" in out.columns:
+            out["turnover"] = pd.to_numeric(out["volume"], errors="coerce").fillna(0.0) * 100.0 * pd.to_numeric(out["raw_close"], errors="coerce").fillna(0.0)
+        else:
+            out["turnover"] = 0.0
+        return out
+    t_vals = pd.to_numeric(out["turnover"], errors="coerce").fillna(0.0)
+    v_vals = pd.to_numeric(out["volume"], errors="coerce").fillna(0.0) if "volume" in out.columns else pd.Series(0.0, index=out.index)
+    rc = pd.to_numeric(out["raw_close"], errors="coerce").fillna(0.0)
+    valid = (t_vals > 0) & (v_vals > 0) & (rc > 0)
+    if valid.any():
+        ratio = float(np.median((t_vals[valid] / (v_vals[valid] * rc[valid])).to_numpy(dtype=float)))
+        # Tencent A-share daily volume is in lots (100 shares): true turnover ~= vol * 100 * price
+        if 0.05 <= ratio <= 5.0:
+            out["turnover"] = t_vals * 100.0
+        elif ratio < 0.05:
+            out["turnover"] = v_vals * 100.0 * rc
+    else:
+        out["turnover"] = t_vals
+    return out
+
+
+def load_hs300_stock_meta(force_reload: bool = False) -> dict[str, dict[str, Any]]:
+    global _META_MEM_CACHE
+    if _META_MEM_CACHE is not None and not force_reload:
+        return _META_MEM_CACHE
+    if not HS300_STOCK_META_PATH.exists():
+        _META_MEM_CACHE = {}
+        return _META_MEM_CACHE
+    try:
+        raw = json.loads(HS300_STOCK_META_PATH.read_text(encoding="utf-8"))
+        _META_MEM_CACHE = raw if isinstance(raw, dict) else {}
+    except Exception:
+        _META_MEM_CACHE = {}
+    return _META_MEM_CACHE
+
+
+def save_hs300_stock_meta(meta: dict[str, dict[str, Any]]) -> None:
+    global _META_MEM_CACHE
+    ensure_hs300_dirs()
+    HS300_STOCK_META_PATH.write_text(
+        json.dumps(meta, ensure_ascii=False, indent=2, sort_keys=True),
+        encoding="utf-8",
+    )
+    _META_MEM_CACHE = dict(meta)
+
+
+def lookup_hs300_stock_name(code: str) -> str | None:
+    if not code or len(code) < 8:
+        return None
+    sym = code[2:]
+    meta = load_hs300_stock_meta()
+    info = meta.get(sym)
+    if info and info.get("name"):
+        return str(info["name"])
+    # Fallback to pool file names
+    if HS300_POOL_STATE_PATH.exists():
+        try:
+            pdata = json.loads(HS300_POOL_STATE_PATH.read_text(encoding="utf-8"))
+            for sp in pdata.get("pool") or []:
+                if sp.get("code") == code and sp.get("name"):
+                    return str(sp["name"])
+        except Exception:
+            pass
+    return None
+
+
+def load_active_pool_specs() -> tuple[list[AssetSpec], str, str]:
+    """Return (pool_specs, last_reset_tag, last_reset_date) from paper_trading/hs300_div_pool.json."""
+    if not HS300_POOL_STATE_PATH.exists():
+        return [], "", ""
+    raw = json.loads(HS300_POOL_STATE_PATH.read_text(encoding="utf-8"))
+    specs: list[AssetSpec] = []
+    for item in raw.get("pool") or []:
+        specs.append(
+            AssetSpec(
+                code=str(item["code"]),
+                symbol=str(item["symbol"]),
+                name=str(item["name"]),
+                pool="HS300_DIV",
+                sector=str(item.get("sector") or "其他"),
+                is_bank=bool(item.get("is_bank", False)),
+            )
+        )
+    return specs, str(raw.get("last_reset_tag") or ""), str(raw.get("last_reset_date") or "")
+
+
+def save_active_pool_specs(
+    specs: list[AssetSpec],
+    reset_tag: str,
+    reset_date: str,
+    *,
+    source: str = "live",
+    note: str = "",
+) -> None:
+    ensure_hs300_dirs()
+    payload = {
+        "last_reset_tag": reset_tag,
+        "last_reset_date": reset_date,
+        "updated_at_bjt": datetime.now(BJT).strftime("%Y-%m-%d %H:%M:%S"),
+        "source": source,
+        "pool_size": len(specs),
+        "note": note,
+        "pool": [
+            {
+                "code": s.code,
+                "symbol": s.symbol,
+                "name": s.name,
+                "sector": s.sector,
+                "is_bank": bool(s.is_bank),
+            }
+            for s in specs
+        ],
+    }
+    HS300_POOL_STATE_PATH.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _load_fund_meta() -> dict[str, str]:
+    if not HS300_FUND_META_PATH.exists():
+        return {}
+    try:
+        data = json.loads(HS300_FUND_META_PATH.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _save_fund_meta_batch(updates: dict[str, str]) -> None:
+    if not updates:
+        return
+    ensure_hs300_dirs()
+    meta = _load_fund_meta()
+    meta.update(updates)
+    HS300_FUND_META_PATH.write_text(json.dumps(meta, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
+
+
+def _save_fund_meta(key: str, date_str: str | None = None) -> None:
+    _save_fund_meta_batch({key: date_str or datetime.now(BJT).strftime("%Y-%m-%d")})
+
+
+def _is_fund_cache_fresh(
+    key: str,
+    max_age_days: int = 7,
+    *,
+    stagger_bucket: int | None = None,
+    today: date | None = None,
+) -> bool:
+    meta = _load_fund_meta()
+    last_s = str(meta.get(key, ""))[:10]
+    if len(last_s) != 10:
+        return False
+    try:
+        last_dt = datetime.strptime(last_s, "%Y-%m-%d").date()
+    except ValueError:
+        return False
+    today_dt = today if today is not None else datetime.now(BJT).date()
+    age_days = (today_dt - last_dt).days
+    if age_days < max_age_days:
+        return True
+    if age_days >= max_age_days + 5:
+        return False
+    if stagger_bucket is not None and today_dt.weekday() != stagger_bucket:
+        return True
+    return False
+
+
+def _seed_from_ah_cache_if_missing(filename: str) -> Path:
+    """Copy existing AH cache file into HS300 cache dir if missing locally."""
+    dst = HS300_DIV_CACHE_DIR / filename
+    if dst.exists() and dst.stat().st_size > 20:
+        return dst
+    src = AH_CACHE_DIR / filename
+    if src.exists() and src.stat().st_size > 20:
+        try:
+            shutil.copy2(src, dst)
+        except Exception:
+            return src
+    return dst
+
+
+def fetch_hs300_constituents(use_cache: bool = True, max_age_days: int = 30) -> list[dict[str, Any]]:
+    """Fetch current HS300 constituent list (multi-source, ZERO mandatory xlrd dependency)."""
+    ensure_hs300_dirs()
+    cached: list[dict[str, Any]] = []
+    cached_date = ""
+    if HS300_CONSTITUENTS_PATH.exists():
+        try:
+            obj = json.loads(HS300_CONSTITUENTS_PATH.read_text(encoding="utf-8"))
+            if isinstance(obj, dict):
+                cached = list(obj.get("constituents") or [])
+                cached_date = str(obj.get("updated_date") or "")
+            elif isinstance(obj, list):
+                cached = obj
+        except Exception:
+            cached = []
+
+    if use_cache and len(cached) >= 250 and len(cached_date) == 10:
+        try:
+            age = (datetime.now(BJT).date() - datetime.strptime(cached_date, "%Y-%m-%d").date()).days
+            if age < max_age_days:
+                return cached
+        except ValueError:
+            pass
+
+    live: list[dict[str, Any]] = []
+    source_used = ""
+
+    # Source 1: EastMoney BK0500 HS300 constituents (paginated, push2 caps pz at 100/page)
+    if not live:
+        try:
+            rows = []
+            seen_em: set[str] = set()
+            for pn in range(1, 5):
+                url = (
+                    "https://push2.eastmoney.com/api/qt/clist/get"
+                    f"?pn={pn}&pz=100&po=1&np=1&ut=bd1d9ddb04089700cf9c27f6f7426281"
+                    "&fltt=2&invt=2&fid=f12&fs=b:BK0500"
+                    "&fields=f12,f13,f14,f100"
+                )
+                d_obj = {}
+                last_e: Exception | None = None
+                for attempt in range(3):
+                    try:
+                        r = requests.get(url, headers=EM_HEADERS, timeout=12)
+                        r.raise_for_status()
+                        d_obj = r.json().get("data") or {}
+                        last_e = None
+                        break
+                    except Exception as exc_p:
+                        last_e = exc_p
+                        time.sleep(0.4 * (attempt + 1))
+                if last_e is not None:
+                    raise last_e
+                time.sleep(0.15)
+                diff = d_obj.get("diff") or []
+                if not isinstance(diff, list) or not diff:
+                    break
+                for it in diff:
+                    sym = str(it.get("f12") or "").strip().zfill(6)
+                    if not re.match(r"^\d{6}$", sym) or sym in seen_em:
+                        continue
+                    seen_em.add(sym)
+                    rows.append({
+                        "symbol": sym,
+                        "code": symbol_to_code(sym),
+                        "name": str(it.get("f14") or "").strip(),
+                        "sector_raw": str(it.get("f100") or "").strip(),
+                    })
+                total = int(d_obj.get("total") or 0)
+                if total > 0 and len(seen_em) >= total:
+                    break
+            if len(rows) >= 250:
+                live = rows
+                source_used = "em_bk0500"
+        except Exception as exc:
+            print(f"Warning: [hs300_div] EM BK0500 constituents failed: {exc}")
+
+    # Source 2: EastMoney datacenter-web RPT_INDEX_CONSTITUENT (000300)
+    if not live:
+        try:
+            url = (
+                "https://datacenter-web.eastmoney.com/api/data/v1/get"
+                "?reportName=RPT_INDEX_CONSTITUENT"
+                "&columns=SECURITY_CODE,SECURITY_NAME_ABBR,INDEX_CODE,INDUSTRY"
+                "&filter=(INDEX_CODE%3D%22000300%22)"
+                "&pageNumber=1&pageSize=400"
+            )
+            r = requests.get(url, headers=EM_HEADERS, timeout=12)
+            r.raise_for_status()
+            data = ((r.json().get("result") or {}).get("data")) or []
+            rows = []
+            for it in data:
+                sym = str(it.get("SECURITY_CODE") or "").strip().zfill(6)
+                if not re.match(r"^\d{6}$", sym):
+                    continue
+                rows.append({
+                    "symbol": sym,
+                    "code": symbol_to_code(sym),
+                    "name": str(it.get("SECURITY_NAME_ABBR") or "").strip(),
+                    "sector_raw": str(it.get("INDUSTRY") or "").strip(),
+                })
+            if len(rows) >= 250:
+                live = rows
+                source_used = "em_rpt_index_con"
+        except Exception as exc:
+            print(f"Warning: [hs300_div] EM RPT_INDEX_CONSTITUENT failed: {exc}")
+
+    # Source 3: Official CSI 000300cons.xls (ONLY when optional xlrd is installed)
+    if not live:
+        try:
+            import io
+            import xlrd  # noqa: F401
+            url = (
+                "https://csi-web-dev.oss-cn-shanghai-finance-1-pub.aliyuncs.com/"
+                "static/html/csindex/public/uploads/file/autofile/cons/000300cons.xls"
+            )
+            r = requests.get(url, timeout=15)
+            r.raise_for_status()
+            df = pd.read_excel(io.BytesIO(r.content), dtype=str)
+            sym_col = next((c for c in df.columns if "代码" in str(c) or "Constituent Code" in str(c)), None)
+            name_col = next((c for c in df.columns if "简称" in str(c) or "Constituent Name" in str(c)), None)
+            if sym_col:
+                rows = []
+                for _, row in df.iterrows():
+                    sym = str(row[sym_col]).strip().zfill(6)
+                    if re.match(r"^\d{6}$", sym):
+                        rows.append({
+                            "symbol": sym,
+                            "code": symbol_to_code(sym),
+                            "name": str(row[name_col]).strip() if name_col else "",
+                            "sector_raw": "",
+                        })
+                if len(rows) >= 250:
+                    live = rows
+                    source_used = "csi_xls"
+        except ImportError:
+            pass
+        except Exception as exc:
+            print(f"Warning: [hs300_div] CSI 000300cons.xls failed: {exc}")
+
+    if len(live) >= 250:
+        # Deduplicate while preserving order
+        seen = set()
+        uniq = []
+        for it in live:
+            if it["symbol"] not in seen:
+                seen.add(it["symbol"])
+                uniq.append(it)
+        if len(uniq) >= 250:
+            payload = {
+                "updated_date": datetime.now(BJT).strftime("%Y-%m-%d"),
+                "source": source_used,
+                "count": len(uniq),
+                "constituents": uniq,
+            }
+            HS300_CONSTITUENTS_PATH.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            # Update sector/name meta if missing
+            meta = load_hs300_stock_meta()
+            changed = False
+            for it in uniq:
+                sym = it["symbol"]
+                if sym not in meta:
+                    sec_raw = str(it.get("sector_raw") or "").strip() or "其他"
+                    is_bank = "银行" in sec_raw or "银行" in str(it.get("name") or "")
+                    meta[sym] = {
+                        "code": it["code"],
+                        "name": it["name"],
+                        "sector": sec_raw,
+                        "is_bank": is_bank,
+                    }
+                    changed = True
+            if changed:
+                save_hs300_stock_meta(meta)
+            print(f"Info: [hs300_div] refreshed {len(uniq)} HS300 constituents from {source_used}.")
+            return uniq
+
+    if len(cached) >= 250:
+        print(f"Warning: [hs300_div] using cached HS300 constituents ({len(cached)} stocks, date={cached_date}).")
+        return cached
+    return []
+
+
+def _fetch_sina_batch_quotes(codes: list[str]) -> dict[str, dict[str, Any]]:
+    quotes: dict[str, dict[str, Any]] = {}
+    for i in range(0, len(codes), 80):
+        chunk = codes[i : i + 80]
+        try:
+            url = "https://hq.sinajs.cn/list=" + ",".join(chunk)
+            r = requests.get(url, headers=SINA_HEADERS, timeout=10)
+            r.raise_for_status()
+            r.encoding = "gbk"
+            for line in r.text.strip().splitlines():
+                m = re.match(r'var hq_str_([a-z]{2}\d{5,6})="(.*)";?', line.strip())
+                if not m:
+                    continue
+                fc = m.group(1)
+                p = m.group(2).split(",")
+                if len(p) < 32:
+                    continue
+                price = _safe_float(p[3], 0.0)
+                if price <= 0:
+                    continue
+                prev_c = _safe_float(p[2], 0.0)
+                bid1 = _safe_float(p[6], price)
+                ask1 = _safe_float(p[7], price)
+                q_date = p[30].strip()[:10]
+                q_time = p[31].strip()
+                quotes[fc] = {
+                    "code": fc,
+                    "symbol": fc[2:],
+                    "name": p[0].strip(),
+                    "price": price,
+                    "prev_close": prev_c,
+                    "open": _safe_float(p[1], price),
+                    "high": _safe_float(p[4], price),
+                    "low": _safe_float(p[5], price),
+                    "bid1": bid1 if bid1 > 0 else price,
+                    "ask1": ask1 if ask1 > 0 else price,
+                    "chg_pct": ((price / prev_c) - 1.0) * 100.0 if prev_c > 0 else 0.0,
+                    "volume": _safe_float(p[8], 0.0) / 100.0,
+                    "turnover": _safe_float(p[9], 0.0),
+                    "pe_ttm": np.nan,
+                    "pb": np.nan,
+                    "dy_pct": np.nan,
+                    "quote_ts": f"{q_date} {q_time}",
+                    "quote_date": q_date,
+                    "source": "sina",
+                }
+        except Exception as exc:
+            print(f"Warning: [hs300_div] Sina batch quote chunk failed: {exc}")
+    return quotes
+
+
+def fetch_tencent_batch_quotes(codes: list[str]) -> dict[str, dict[str, Any]]:
+    """Fetch batch live quotes (incl. bid1/ask1/pb/pe/dy) via Tencent qt.gtimg.cn + Sina fallback."""
+    if not codes:
+        return {}
+    quotes: dict[str, dict[str, Any]] = {}
+    for i in range(0, len(codes), 80):
+        chunk = codes[i : i + 80]
+        try:
+            url = "https://qt.gtimg.cn/q=" + ",".join(chunk)
+            r = requests.get(url, headers=TX_HEADERS, timeout=10)
+            r.raise_for_status()
+            r.encoding = "gbk"
+            for line in r.text.strip().splitlines():
+                if "~" not in line or '=""' in line:
+                    continue
+                m = re.match(r'v_([a-z]{2}\d{5,6})="(.*)";?', line.strip())
+                if not m:
+                    continue
+                fc = m.group(1)
+                p = m.group(2).split("~")
+                if len(p) < 48:
+                    continue
+
+                def _f(idx: int, default: float = np.nan) -> float:
+                    return _safe_float(p[idx], default) if idx < len(p) else default
+
+                price = _f(3, 0.0)
+                if price <= 0:
+                    continue
+                ts_raw = p[30].strip() if len(p) > 30 else ""
+                q_date = f"{ts_raw[:4]}-{ts_raw[4:6]}-{ts_raw[6:8]}" if len(ts_raw) >= 8 else ""
+                bid1 = _f(9, price)
+                ask1 = _f(19, price)
+                quotes[fc] = {
+                    "code": fc,
+                    "symbol": p[2].strip() or fc[2:],
+                    "name": p[1].strip(),
+                    "price": price,
+                    "prev_close": _f(4, 0.0),
+                    "open": _f(5, price),
+                    "high": _f(33, price),
+                    "low": _f(34, price),
+                    "bid1": bid1 if (np.isfinite(bid1) and bid1 > 0) else price,
+                    "ask1": ask1 if (np.isfinite(ask1) and ask1 > 0) else price,
+                    "chg_pct": _f(32, 0.0),
+                    "volume": _f(6, 0.0),
+                    "turnover": _f(37, 0.0) * 10000.0,
+                    "pe_ttm": _f(39, np.nan),
+                    "pb": _f(46, np.nan),
+                    "dy_pct": _f(64, np.nan),
+                    "quote_ts": ts_raw,
+                    "quote_date": q_date,
+                    "source": "tencent",
+                }
+        except Exception as exc:
+            print(f"Warning: [hs300_div] Tencent batch quote chunk failed: {exc}")
+
+    missing = [c for c in codes if c not in quotes or quotes[c].get("price", 0.0) <= 0]
+    if missing:
+        sina_q = _fetch_sina_batch_quotes(missing)
+        quotes.update(sina_q)
+    return quotes
+
+
+def fetch_hs300_kline(code: str, use_cache: bool = True) -> pd.DataFrame:
+    """Fetch/incrementally update A-share stock daily kline (raw + hfq + turnover in RMB)."""
+    ensure_hs300_dirs()
+    cache_path = _seed_from_ah_cache_if_missing(f"kline_{code}.csv")
+    cached_df: pd.DataFrame | None = None
+    if cache_path.exists() and cache_path.stat().st_size > 40:
+        try:
+            tmp = pd.read_csv(cache_path)
+            if not tmp.empty and "close" in tmp.columns and "raw_close" in tmp.columns:
+                tmp["date"] = tmp["date"].astype(str).str[:10]
+                cached_df = normalize_kline_turnover(tmp)
+        except Exception:
+            cached_df = None
+
+    prev_biz = _expected_prev_biz_date()
+    if use_cache and cached_df is not None and not cached_df.empty:
+        last_d = str(cached_df["date"].iloc[-1])[:10]
+        if last_d >= prev_biz and len(cached_df) >= 200:
+            return cached_df
+
+    # Incremental refresh (only last chunk if cache is long, else full history from 2017)
+    try:
+        if cached_df is not None and len(cached_df) >= 200:
+            last_dt = datetime.strptime(str(cached_df["date"].iloc[-1])[:10], "%Y-%m-%d").date()
+            start_s = (last_dt - timedelta(days=20)).strftime("%Y-%m-%d")
+            end_s = (datetime.now(BJT).date() + timedelta(days=3)).strftime("%Y-%m-%d")
+            raw_new = _fetch_tencent_kline_chunk(code, start_s, end_s, "")
+            hfq_new = _fetch_tencent_kline_chunk(code, start_s, end_s, "hfq")
+            if raw_new is not None and not raw_new.empty and hfq_new is not None and not hfq_new.empty:
+                m = pd.merge(
+                    raw_new[["date", "open", "close", "high", "low", "volume"]].rename(
+                        columns={"open": "raw_open", "close": "raw_close", "high": "raw_high", "low": "raw_low"}
+                    ),
+                    hfq_new[["date", "open", "close", "high", "low"]],
+                    on="date",
+                    how="inner",
+                )
+                m["turnover"] = m["volume"] * 100.0 * m["raw_close"]
+                comb = pd.concat([cached_df[cached_df["date"] < m["date"].min()], m], ignore_index=True)
+                comb = comb.drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
+                comb = normalize_kline_turnover(comb)
+                comb.to_csv(HS300_DIV_CACHE_DIR / f"kline_{code}.csv", index=False)
+                return comb
+        else:
+            raw_chunks, hfq_chunks = [], []
+            for s_d, e_d in HS300_CHUNK_RANGES:
+                rc = _fetch_tencent_kline_chunk(code, s_d, e_d, "")
+                hc = _fetch_tencent_kline_chunk(code, s_d, e_d, "hfq")
+                if rc is not None and not rc.empty:
+                    raw_chunks.append(rc)
+                if hc is not None and not hc.empty:
+                    hfq_chunks.append(hc)
+                time.sleep(0.05)
+            raw_df = _stitch_chunks(raw_chunks)
+            hfq_df = _stitch_chunks(hfq_chunks)
+            if not raw_df.empty and not hfq_df.empty:
+                m = pd.merge(
+                    raw_df[["date", "open", "close", "high", "low", "volume"]].rename(
+                        columns={"open": "raw_open", "close": "raw_close", "high": "raw_high", "low": "raw_low"}
+                    ),
+                    hfq_df[["date", "open", "close", "high", "low"]],
+                    on="date",
+                    how="inner",
+                )
+                m["turnover"] = m["volume"] * 100.0 * m["raw_close"]
+                m = m.drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
+                m.to_csv(HS300_DIV_CACHE_DIR / f"kline_{code}.csv", index=False)
+                return m
+    except Exception as exc:
+        print(f"Warning: [hs300_div] kline refresh failed for {code}: {exc}")
+
+    if cached_df is not None:
+        return cached_df
+    return pd.DataFrame(columns=["date", "raw_open", "raw_close", "raw_high", "raw_low", "volume", "open", "close", "high", "low", "turnover"])
+
+
+def fetch_hs300_dividends(symbol: str, use_cache: bool = True, stagger_bucket: int | None = None) -> pd.DataFrame:
+    """Fetch cash dividends into HS300 cache (EM datacenter -> Sina -> Yahoo -> local cache)."""
+    ensure_hs300_dirs()
+    dst = HS300_DIV_CACHE_DIR / f"div_{symbol}.csv"
+    src_path = _seed_from_ah_cache_if_missing(f"div_{symbol}.csv")
+    meta_key = f"div_{symbol}"
+    cols = ["report_date", "notice_date", "ex_date", "dps_rmb"]
+    cached_df: pd.DataFrame | None = None
+    if src_path.exists() and src_path.stat().st_size > 20:
+        try:
+            tmp = pd.read_csv(src_path)
+            if not tmp.empty and "ex_date" in tmp.columns:
+                cached_df = tmp
+                if use_cache and _is_fund_cache_fresh(meta_key, max_age_days=7, stagger_bucket=stagger_bucket):
+                    return cached_df
+        except Exception:
+            cached_df = None
+
+    df_new: pd.DataFrame | None = None
+    preserve_rep = False
+
+    if not _cb_open("em_datacenter"):
+        try:
+            url = (
+                "https://datacenter-web.eastmoney.com/api/data/v1/get"
+                "?reportName=RPT_SHAREBONUS_DET"
+                "&columns=REPORT_DATE,NOTICE_DATE,EX_DIVIDEND_DATE,PRETAX_BONUS_RMB"
+                f"&filter=(SECURITY_CODE%3D%22{symbol}%22)"
+                "&sortColumns=REPORT_DATE&sortTypes=-1&pageNumber=1&pageSize=60"
+            )
+            r = requests.get(url, headers=EM_HEADERS, timeout=8)
+            r.raise_for_status()
+            _cb_ok("em_datacenter")
+            raw = ((r.json().get("result") or {}).get("data")) or []
+            rows = []
+            for item in raw:
+                bonus10 = item.get("PRETAX_BONUS_RMB")
+                ex_dt = str(item.get("EX_DIVIDEND_DATE") or "")[:10]
+                rep_dt = str(item.get("REPORT_DATE") or "")[:10]
+                not_dt = str(item.get("NOTICE_DATE") or "")[:10]
+                if bonus10 is None or float(bonus10) <= 0 or len(ex_dt) != 10:
+                    continue
+                if len(rep_dt) != 10:
+                    rep_dt = ex_dt
+                if len(not_dt) != 10:
+                    not_dt = rep_dt
+                rows.append({"report_date": rep_dt, "notice_date": not_dt, "ex_date": ex_dt, "dps_rmb": float(bonus10) / 10.0})
+            if rows:
+                df_new = pd.DataFrame(rows, columns=cols)
+        except Exception:
+            _cb_fail("em_datacenter")
+
+    if (df_new is None or df_new.empty) and not _cb_open("sina"):
+        try:
+            df_new = _fetch_a_dividends_sina(symbol)
+            preserve_rep = True
+            _cb_ok("sina")
+        except Exception:
+            _cb_fail("sina")
+
+    if (df_new is None or df_new.empty) and not _cb_open("yahoo"):
+        try:
+            df_new = _fetch_a_dividends_yahoo(symbol)
+            preserve_rep = True
+            _cb_ok("yahoo")
+        except Exception:
+            _cb_fail("yahoo")
+
+    if df_new is not None and not df_new.empty:
+        if preserve_rep and cached_df is not None and not cached_df.empty:
+            df = pd.concat([cached_df, df_new], ignore_index=True)
+            df = df.drop_duplicates(subset=["ex_date"], keep="first").sort_values("ex_date").reset_index(drop=True)
+        else:
+            df = df_new.drop_duplicates(subset=["report_date", "ex_date"]).sort_values("ex_date").reset_index(drop=True)
+        df.to_csv(dst, index=False)
+        _save_fund_meta(meta_key)
+        return df
+
+    if cached_df is not None:
+        return cached_df
+    return pd.DataFrame(columns=cols)
+
+
+def fetch_hs300_financials(symbol: str, use_cache: bool = True, stagger_bucket: int | None = None) -> pd.DataFrame:
+    """Fetch quarterly A-share financials (EM datacenter -> EM F10 -> Sina -> cache)."""
+    ensure_hs300_dirs()
+    dst = HS300_DIV_CACHE_DIR / f"fin_a_{symbol}.csv"
+    src_path = _seed_from_ah_cache_if_missing(f"fin_a_{symbol}.csv")
+    meta_key = f"fin_a_{symbol}"
+    cols = ["report_date", "notice_date", "eps", "bps", "roe", "profit_yoy", "ocf_to_np"]
+    cached_df: pd.DataFrame | None = None
+    if src_path.exists() and src_path.stat().st_size > 20:
+        try:
+            tmp = pd.read_csv(src_path)
+            if not tmp.empty and "bps" in tmp.columns:
+                cached_df = tmp
+                if use_cache and _is_fund_cache_fresh(meta_key, max_age_days=7, stagger_bucket=stagger_bucket):
+                    return cached_df
+        except Exception:
+            cached_df = None
+
+    df_new: pd.DataFrame | None = None
+    preserve_notc = False
+
+    if not _cb_open("em_datacenter"):
+        try:
+            url = (
+                "https://datacenter-web.eastmoney.com/api/data/v1/get"
+                "?reportName=RPT_F10_FINANCE_MAINFINADATA"
+                "&columns=REPORT_DATE,NOTICE_DATE,EPSJB,BPS,ROEJQ,PARENTNETPROFITTZ,NCO_NETPROFIT"
+                f"&filter=(SECURITY_CODE%3D%22{symbol}%22)"
+                "&sortColumns=REPORT_DATE&sortTypes=-1&pageNumber=1&pageSize=60"
+            )
+            r = requests.get(url, headers=EM_HEADERS, timeout=8)
+            r.raise_for_status()
+            _cb_ok("em_datacenter")
+            raw = ((r.json().get("result") or {}).get("data")) or []
+            rows = []
+            for item in raw:
+                rep = str(item.get("REPORT_DATE") or "")[:10]
+                notc = str(item.get("NOTICE_DATE") or "")[:10]
+                if len(rep) != 10:
+                    continue
+                if len(notc) != 10:
+                    notc = (pd.to_datetime(rep) + timedelta(days=60)).strftime("%Y-%m-%d")
+                rows.append({
+                    "report_date": rep,
+                    "notice_date": notc,
+                    "eps": _safe_float(item.get("EPSJB")),
+                    "bps": _safe_float(item.get("BPS")),
+                    "roe": _safe_float(item.get("ROEJQ")),
+                    "profit_yoy": _safe_float(item.get("PARENTNETPROFITTZ")),
+                    "ocf_to_np": _safe_float(item.get("NCO_NETPROFIT")),
+                })
+            if rows:
+                df_new = pd.DataFrame(rows, columns=cols)
+        except Exception:
+            _cb_fail("em_datacenter")
+
+    if (df_new is None or df_new.empty) and not _cb_open("em_f10"):
+        try:
+            df_new = _fetch_a_financials_em_f10(symbol)
+            preserve_notc = True
+            _cb_ok("em_f10")
+        except Exception:
+            _cb_fail("em_f10")
+
+    if (df_new is None or df_new.empty) and not _cb_open("sina"):
+        try:
+            df_new = _fetch_a_financials_sina(symbol)
+            preserve_notc = True
+            _cb_ok("sina")
+        except Exception:
+            _cb_fail("sina")
+
+    if df_new is not None and not df_new.empty:
+        if preserve_notc and cached_df is not None and not cached_df.empty:
+            df = pd.concat([cached_df, df_new], ignore_index=True)
+            df = df.drop_duplicates(subset=["report_date"], keep="first").sort_values("notice_date").reset_index(drop=True)
+        else:
+            df = df_new.drop_duplicates(subset=["report_date"]).sort_values("notice_date").reset_index(drop=True)
+        df.to_csv(dst, index=False)
+        _save_fund_meta(meta_key)
+        return df
+
+    if cached_df is not None:
+        return cached_df
+    return pd.DataFrame(columns=cols)
+
+
+def load_hs300_active_dataset(
+    pool_specs: list[AssetSpec],
+    *,
+    use_cache: bool = True,
+    refresh_quotes: bool = True,
+) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+    """Fast daily path: load/refresh ONLY the 20 active HS300 pool stocks + live quotes."""
+    ensure_hs300_dirs()
+    reset_hs300_circuit_breakers()
+    bonds = fetch_bond_yields(use_cache=use_cache)
+    assets: dict[str, dict[str, Any]] = {}
+    for idx, spec in enumerate(pool_specs):
+        bucket = idx % 5
+        assets[spec.code] = {
+            "spec": spec,
+            "kline": fetch_hs300_kline(spec.code, use_cache=use_cache),
+            "dividends": fetch_hs300_dividends(spec.symbol, use_cache=use_cache, stagger_bucket=bucket),
+            "financials": fetch_hs300_financials(spec.symbol, use_cache=use_cache, stagger_bucket=bucket),
+        }
+    live_quotes: dict[str, dict[str, Any]] = {}
+    if refresh_quotes and pool_specs:
+        live_quotes = fetch_tencent_batch_quotes([s.code for s in pool_specs])
+    return {"bonds": bonds, "assets": assets}, live_quotes
+
+
+def fetch_hs300_reset_candidates(
+    constituents: list[dict[str, Any]],
+    prev_pool: list[AssetSpec],
+    *,
+    time_budget_sec: float = 150.0,
+    max_workers: int = 4,
+) -> tuple[dict[str, Any], list[AssetSpec], dict[str, dict[str, Any]]]:
+    """Semi-annual reset path (Jan & May): pre-filter 300 -> ~110 candidates, fetch in bounded parallel."""
+    t0 = time.time()
+    ensure_hs300_dirs()
+    reset_hs300_circuit_breakers()
+    bonds = fetch_bond_yields(use_cache=True)
+    meta = load_hs300_stock_meta()
+    prev_syms = {s.symbol for s in prev_pool}
+
+    all_codes = [c["code"] for c in constituents]
+    live_quotes = fetch_tencent_batch_quotes(all_codes)
+
+    candidates: list[AssetSpec] = []
+    seen: set[str] = set()
+    for c in constituents:
+        sym = c["symbol"]
+        if sym in seen:
+            continue
+        code = c["code"]
+        q = live_quotes.get(code) or {}
+        dy = _safe_float(q.get("dy_pct"), np.nan)
+        pe = _safe_float(q.get("pe_ttm"), np.nan)
+        has_local = (HS300_DIV_CACHE_DIR / f"kline_{code}.csv").exists() or (AH_CACHE_DIR / f"kline_{code}.csv").exists()
+        # Broad pre-filter: never miss any >=3% DY candidate while skipping clear growth/zero-div stocks
+        keep = (
+            (sym in prev_syms)
+            or has_local
+            or (np.isfinite(dy) and dy >= 2.0)
+            or (np.isnan(dy) and np.isfinite(pe) and 0 < pe <= 28.0)
+        )
+        if not keep:
+            continue
+        seen.add(sym)
+        info = meta.get(sym) or {}
+        name = str(info.get("name") or c.get("name") or q.get("name") or sym)
+        sec = str(info.get("sector") or c.get("sector_raw") or "其他")
+        is_bank = bool(info.get("is_bank", ("银行" in sec or "银行" in name)))
+        candidates.append(AssetSpec(code=code, symbol=sym, name=name, pool="HS300_DIV", sector=sec, is_bank=is_bank))
+
+    print(f"Info: [hs300_div] reset pre-filter {len(constituents)} -> {len(candidates)} candidate stocks ({time.time()-t0:.1f}s).")
+
+    def _fetch_one(spec: AssetSpec) -> tuple[str, dict[str, Any] | None]:
+        if (time.time() - t0) > time_budget_sec:
+            return spec.code, None
+        kl = fetch_hs300_kline(spec.code, use_cache=True)
+        if kl is None or len(kl) < 120:
+            return spec.code, None
+        dv = fetch_hs300_dividends(spec.symbol, use_cache=True)
+        fn = fetch_hs300_financials(spec.symbol, use_cache=True)
+        return spec.code, {"spec": spec, "kline": kl, "dividends": dv, "financials": fn}
+
+    assets: dict[str, dict[str, Any]] = {}
+    ok_specs: list[AssetSpec] = []
+    with ThreadPoolExecutor(max_workers=max_workers) as pool:
+        futs = {pool.submit(_fetch_one, sp): sp for sp in candidates}
+        for fut in as_completed(futs):
+            sp = futs[fut]
+            try:
+                code, rec = fut.result(timeout=30)
+                if rec is not None:
+                    assets[code] = rec
+                    ok_specs.append(sp)
+            except Exception as exc:
+                print(f"Warning: [hs300_div] reset fetch failed for {sp.symbol}: {exc}")
+
+    print(f"Info: [hs300_div] reset fetched {len(ok_specs)}/{len(candidates)} valid stocks in {time.time()-t0:.1f}s.")
+    return {"bonds": bonds, "assets": assets}, ok_specs, live_quotes

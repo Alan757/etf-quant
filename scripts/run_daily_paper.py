@@ -19,9 +19,11 @@ if str(ROOT) not in sys.path:
 from etf_quant.ah_signal_model import AH_STATE_PATH
 from etf_quant.dashboard import generate_dashboard
 from etf_quant.data_fetcher import fetch_realtime_quotes
+from etf_quant.hs300_div_model import HS300_STATE_PATH, MODEL_DISPLAY_NAME as HS300_MODEL_NAME
 from etf_quant.paper_trader import (
     BENCH_SPECS,
     COMBO_SPEC,
+    COMBO_V2_SPEC,
     MULTI_DECISIONS_PATH,
     MULTI_EQUITY_PATH,
     MULTI_STATE_PATH,
@@ -127,6 +129,15 @@ def _build_replay_result_for_test() -> dict:
         "daily_ret": float(eq_last.get("combo_m4_ah_daily_ret", 0.0) or 0.0),
         "dd": float(eq_last.get("combo_m4_ah_dd", 0.0) or 0.0),
     }
+    combo_v2_summary = {
+        "id": COMBO_V2_SPEC[0],
+        "name": COMBO_V2_SPEC[1],
+        "formula": COMBO_V2_SPEC[2],
+        "equity": float(eq_last.get("combo_m4_hs300_equity", 100000.0) or 100000.0),
+        "cum_ret": float(eq_last.get("combo_m4_hs300_cum_ret", 0.0) or 0.0),
+        "daily_ret": float(eq_last.get("combo_m4_hs300_daily_ret", 0.0) or 0.0),
+        "dd": float(eq_last.get("combo_m4_hs300_dd", 0.0) or 0.0),
+    }
 
     return {
         "status": "EXECUTED",
@@ -137,6 +148,7 @@ def _build_replay_result_for_test() -> dict:
         "executed_trades": all_trades,
         "summary_by_strat": smap,
         "combo_summary": combo_summary,
+        "combo_v2_summary": combo_v2_summary,
         "bench_summary": bmap,
         "prem_513100": float(d_sub["prem_513100"].iloc[0]),
         "prem_513500": float(d_sub["prem_513500"].iloc[0]),
@@ -183,8 +195,46 @@ def _load_ah_replay_for_test() -> dict | None:
         return None
 
 
+def _load_hs300_replay_for_test() -> dict | None:
+    """Read-only loader of latest persisted HS300-Pro state for --test-email preview."""
+    if not HS300_STATE_PATH.exists():
+        return None
+    try:
+        st = json.loads(HS300_STATE_PATH.read_text(encoding="utf-8"))
+        sigs = st.get("signals") or []
+        top_holds = [s for s in sigs if float(s.get("target_weight", 0.0)) >= 0.01]
+        return {
+            "status": "EXECUTED",
+            "signal_date": st.get("last_signal_date", ""),
+            "live": {
+                "model_name": st.get("model_name", HS300_MODEL_NAME),
+                "signal_date": st.get("last_signal_date", ""),
+                "generated_at_bjt": st.get("updated_at_bjt", ""),
+                "pool_reset_tag": st.get("pool_reset_tag", "2026-05"),
+                "last_rebal_date": st.get("last_rebal_date", ""),
+                "days_to_next_rebal": st.get("days_to_next_rebal", 0),
+                "dd_250_pct": float(st.get("dd_250_pct", 0.0)),
+                "dd_brake_active": bool(st.get("dd_brake_active", False)),
+                "pool_dvol20_pct": float(st.get("pool_dvol20_pct", 0.0)),
+                "dvol_breaker_active": bool(st.get("dvol_breaker_active", False)),
+                "target_equity_exposure": float(st.get("target_equity_exposure", 1.0)),
+                "macro": st.get("macro") or {},
+                "signals": sigs,
+            },
+            "events": {
+                "is_init": False,
+                "should_email": False,
+                "triggered": [],
+                "top4": top_holds,
+            },
+        }
+    except Exception as exc:
+        print(f"Warning: failed to load HS300-Pro replay state: {exc}")
+        return None
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run daily 4-strategy (3 ETF + 1 AH monthly) tail-session paper trading.")
+    parser = argparse.ArgumentParser(description="Run daily 7-strategy (3 ETF + 2 high-div + 2 combos) tail-session paper trading.")
     parser.add_argument("--wait-until", type=str, default="", help="Beijing time HH:MM (e.g. 14:45) to wait for.")
     parser.add_argument("--force", action="store_true", help="Force execution even if today != quote date.")
     parser.add_argument("--reset", action="store_true", help="Reset ledgers to 100,000 RMB/strategy before running.")
@@ -196,11 +246,13 @@ def main() -> None:
     if args.test_email:
         replay = _build_replay_result_for_test()
         ah_replay = _load_ah_replay_for_test()
+        hs_replay = _load_hs300_replay_for_test()
         subject, text_b, html_b = build_notification_email(
             replay,
             is_delayed=args.simulate_delayed,
             is_heartbeat=True,
             ah_result=ah_replay,
+            hs300_result=hs_replay,
         )
         print(f"TEST SUBJECT: {subject}")
         if args.preview_html:
@@ -262,12 +314,18 @@ def main() -> None:
                 f"[AH:{ah_res['status']}] date={ah_res.get('signal_date', '')} | "
                 f"triggered={ah_res.get('triggered_count', 0)}"
             )
+        hs_res = res.get("hs300_result")
+        if hs_res:
+            print(
+                f"[HS300-Pro:{hs_res['status']}] date={hs_res.get('signal_date', '')} | "
+                f"triggered={hs_res.get('triggered_count', 0)}"
+            )
 
         if status == "EXECUTED":
             dash_path = generate_dashboard()
             print(f"Dashboard updated: {dash_path}")
 
-            notify_res = send_trade_notification(res, ah_result=ah_res)
+            notify_res = send_trade_notification(res, ah_result=ah_res, hs300_result=hs_res)
             print(f"Notification status: {notify_res}")
     except Exception:
         tb = traceback.format_exc()

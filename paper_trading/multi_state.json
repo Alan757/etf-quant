@@ -142,6 +142,79 @@
       },
       "last_reason": "V5+鳄鱼两精华[20d] Top4均息=4.32% | 广度=90%(满仓) | 池下行波动=6.57%(波动正常) | 中债10Y=1.52% | 距下次月度调仓6天",
       "credited_dividends": []
+    },
+    "hs300_div20": {
+      "initial_capital": 100000.0,
+      "cash": 1711.16,
+      "positions": {
+        "sz000651": {
+          "code": "sz000651",
+          "name": "格力电器",
+          "shares": 900,
+          "avg_cost": 39.574,
+          "last_price": 39.5,
+          "lots": [
+            {
+              "buy_date": "2026-12-18",
+              "shares": 900,
+              "unpaid_dps": 0.0
+            }
+          ]
+        },
+        "sh601838": {
+          "code": "sh601838",
+          "name": "成都银行",
+          "shares": 1400,
+          "avg_cost": 20.7921,
+          "last_price": 21.26,
+          "lots": [
+            {
+              "buy_date": "2026-12-18",
+              "shares": 1400,
+              "unpaid_dps": 0.0
+            }
+          ]
+        },
+        "sz000333": {
+          "code": "sz000333",
+          "name": "美的集团",
+          "shares": 200,
+          "avg_cost": 93.3093,
+          "last_price": 94.68,
+          "lots": [
+            {
+              "buy_date": "2026-12-18",
+              "shares": 200,
+              "unpaid_dps": 0.0
+            }
+          ]
+        },
+        "sh600809": {
+          "code": "sh600809",
+          "name": "山西汾酒",
+          "shares": 100,
+          "avg_cost": 149.0149,
+          "last_price": 152.04,
+          "lots": [
+            {
+              "buy_date": "2026-12-18",
+              "shares": 100,
+              "unpaid_dps": 0.0
+            }
+          ]
+        }
+      },
+      "peak_equity": 101165.16,
+      "prev_equity": 101165.16,
+      "last_regime": "HOLD",
+      "last_target_weights": {
+        "sh601838": 0.2721,
+        "sh600809": 0.126,
+        "sz000333": 0.2491,
+        "sz000651": 0.3528
+      },
+      "last_reason": "HS300-Pro[2026-05] Top4均息=5.77% | 250d回撤=-0.57% | 20d下行波动=5.74%(满仓) | 距下次调仓16天",
+      "credited_dividends": []
     }
   },
   "updated_at_bjt": "2026-12-23 14:44:34",
@@ -152,5 +225,12 @@
     "imbalance_active": false,
     "leg_m4": 50863.64,
     "leg_ah": 50557.01
+  },
+  "combo_v2_state": {
+    "prev_val": 101446.16,
+    "peak_val": 101446.16,
+    "imbalance_active": false,
+    "leg_m4": 50863.58,
+    "leg_hs300": 50582.58
   }
 }

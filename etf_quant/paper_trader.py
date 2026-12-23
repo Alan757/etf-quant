@@ -1,10 +1,13 @@
-"""100,000 RMB 4-strategy live tail-session paper trading engine + pure SMTP email alerts.
+"""100,000 RMB 7-strategy live tail-session paper trading engine + pure SMTP email alerts.
 
-Tracks the 4 core champion strategies (100,000 RMB each) against 5 live benchmarks:
-  1. m1_daily     - 日频冠军 (M1-SlopeR2+智能溢价替代)
-  2. m4_weekly    - 周频冠军 (M4-自适应核卫, 仅周五或满5交易日调仓)
-  3. s15_dividend - 中证红利冠军 (S15, 映射场内 515180 中证红利ETF)
-  4. ah_div20     - 高股息20龙头 (V5+鳄鱼两精华, 20交易日月度调仓, 含印花税与除息分红入账)
+Tracks 5 live trading accounts (100,000 RMB each) + 2 pure weighted composite curves vs 5 live benchmarks:
+  1. m1_daily       - 日频冠军 (M1-SlopeR2+智能溢价替代)
+  2. m4_weekly      - 周频冠军 (M4-自适应核卫, 仅周五或满5交易日调仓)
+  3. s15_dividend   - 中证红利冠军 (S15, 映射场内 515180 中证红利ETF)
+  4. ah_div20       - 原生高股息 Top4(双护盾: 静态20龙头 + 广度+24/18%急杀熔断)
+  5. combo_m4_ah    - ⭐ 原生双核组合 50/50 (50% ②M4 + 50% ④原生高股息, 60/40再平衡)
+  6. hs300_div20    - 沪深300高股息 Top4(Pro: 1/5月动态20池 + P1回撤刹车 + 22/16%急杀熔断)
+  7. combo_m4_hs300 - 🚀 双核组合 Pro 50/50 (50% ②M4 + 50% ⑥沪深300高股息Pro, 60/40再平衡)
 
 Benchmarks normalized to 100,000 RMB on Day 1:
   bench_513100 (纳指ETF 513100), bench_ixic (纳斯达克综指 IXIC),
@@ -76,13 +79,19 @@ STRATEGY_SPECS: list[tuple[str, str]] = [
     ("m4_weekly", "周频冠军 M4"),
     ("s15_dividend", "红利冠军 S15"),
     ("ah_div20", "高股息 Top4(双护盾)"),
+    ("hs300_div20", "沪深300高股息 Top4(Pro)"),
 ]
 
-# Pure weighted composite curve (NO separate holdings/trades/decisions)
+# Pure weighted composite curves (NO separate holdings/trades/decisions)
 COMBO_SPEC: tuple[str, str, str] = (
     "combo_m4_ah",
     "双核组合 50/50",
     "50% 周频冠军M4 + 50% 高股息Top4(双护盾)",
+)
+COMBO_V2_SPEC: tuple[str, str, str] = (
+    "combo_m4_hs300",
+    "双核组合 Pro 50/50",
+    "50% 周频冠军M4 + 50% 沪深300高股息Top4(Pro)",
 )
 COMBO_REBAL_NEAR_BAND = 0.05   # Soft top-banner hint on existing emails when >= 55/45 (< 60/40); no subject change, no extra email
 COMBO_REBAL_BAND = 0.10        # Alert when |w_m4 - 0.50| >= 10% (i.e. >= 60/40 or <= 40/60)
@@ -111,6 +120,14 @@ def _etf_name(code: str) -> str:
         return ETF_MAP[code].name
     if code in ASSET_MAP:
         return ASSET_MAP[code].name
+    try:
+        from etf_quant.hs300_div_fetcher import lookup_hs300_stock_name
+
+        nm = lookup_hs300_stock_name(code)
+        if nm:
+            return nm
+    except Exception:
+        pass
     return code
 
 
@@ -180,6 +197,14 @@ def _credit_stock_dividends(
         if shares <= 0 or len(code) < 8:
             continue
         div_path = AH_CACHE_DIR / f"div_{code[2:]}.csv"
+        try:
+            from etf_quant.hs300_div_fetcher import HS300_DIV_CACHE_DIR
+
+            hs_div_path = HS300_DIV_CACHE_DIR / f"div_{code[2:]}.csv"
+            if hs_div_path.exists() and hs_div_path.stat().st_size > 20:
+                div_path = hs_div_path
+        except Exception:
+            pass
         if not div_path.exists():
             continue
         try:
@@ -820,11 +845,92 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         ah_allow_trade = False
         ah_reason = f"高股息数据异常已隔离(维持原仓位估值): {str(ah_exc)[:80]}"
 
+    # Fault-isolated 6th strategy: HS300 dynamic 20-stock high-dividend Top4 (Pro: P1+Q2 + 22/16% dvol breaker)
+    hs_acct = state["accounts"].setdefault("hs300_div20", _init_account(INITIAL_PAPER_CAPITAL))
+    hs300_result: dict[str, Any] | None = None
+    hs_allow_trade = False
+    w_hs: dict[str, float] = dict(hs_acct.get("last_target_weights") or {})
+    hs_reg = str(hs_acct.get("last_regime", "HOLD"))
+    hs_reason = str(hs_acct.get("last_reason", ""))
+    try:
+        from etf_quant.hs300_div_model import run_hs300_div_cycle  # lazy import
+
+        hs300_result = run_hs300_div_cycle(force=force, use_cache=True, dry_run=False)
+        hs_live = hs300_result.get("live") or {}
+        hs_events = hs300_result.get("events") or {}
+        hs_sigs = list(hs_live.get("signals") or [])
+        hs_quotes = hs300_result.get("live_quotes") or {}
+        for s in hs_sigs:
+            code_s = s["code"]
+            px = float(s.get("price", 0.0))
+            lq = hs_quotes.get(code_s) or {}
+            bid1 = float(lq.get("bid1") or px)
+            ask1 = float(lq.get("ask1") or px)
+            if px > 0 and code_s not in all_exec_quotes:
+                all_exec_quotes[code_s] = {
+                    "price": px,
+                    "bid1": bid1 if bid1 > 0 else px,
+                    "ask1": ask1 if ask1 > 0 else px,
+                    "up_limit": 0.0,
+                    "down_limit": 0.0,
+                }
+            elif px > 0 and lq:
+                all_exec_quotes[code_s]["bid1"] = bid1 if bid1 > 0 else all_exec_quotes[code_s]["bid1"]
+                all_exec_quotes[code_s]["ask1"] = ask1 if ask1 > 0 else all_exec_quotes[code_s]["ask1"]
+        hs_div_notes = _credit_stock_dividends(
+            hs_acct,
+            trade_date,
+            prev_run_date,
+            default_buy_date=(state.get("start_date") or "2026-12-18"),
+        )
+        hs_top = [s for s in hs_sigs if float(s.get("target_weight", 0.0)) >= 0.01]
+        w_hs = {s["code"]: round(float(s["target_weight"]), 4) for s in hs_top}
+        hs_ev_list = list(hs_events.get("triggered") or [])
+        hs_is_rebal_day = str(hs_live.get("signal_date", "")) == str(hs_live.get("last_rebal_date", ""))
+        hs_brk_hit = any(x.get("code") == "BREAKER" for x in hs_ev_list)
+        hs_dd_hit = any(x.get("code") == "DD_BRAKE" for x in hs_ev_list)
+        hs_reset_hit = any(x.get("code") == "POOL_RESET" for x in hs_ev_list)
+        hs_allow_trade = (not hs_acct.get("positions")) or bool(hs_ev_list) or hs_is_rebal_day or hs_brk_hit or hs_dd_hit or hs_reset_hit
+        hs_brk_on = bool(hs_live.get("dvol_breaker_active", False))
+        hs_dd_on = bool(hs_live.get("dd_brake_active", False))
+        if any("排雷" in x.get("event_type", "") for x in hs_ev_list):
+            hs_reg = "TRAP"
+        elif hs_brk_hit or hs_brk_on:
+            hs_reg = "BREAKER"
+        elif hs_dd_hit or hs_dd_on:
+            hs_reg = "BRAKE"
+        elif hs_reset_hit:
+            hs_reg = "RESET"
+        elif any("超涨" in x.get("event_type", "") for x in hs_ev_list):
+            hs_reg = "TRIM"
+        elif hs_ev_list or hs_is_rebal_day or not hs_acct.get("positions"):
+            hs_reg = "REBAL"
+        else:
+            hs_reg = "HOLD"
+        hs_avg_dy = float(np.mean([s["dy_pct"] for s in hs_top])) if hs_top else 0.0
+        hs_dd_pct = float(hs_live.get("dd_250_pct", 0.0))
+        hs_dv_pct = float(hs_live.get("pool_dvol20_pct", 0.0))
+        hs_ptag = str(hs_live.get("pool_reset_tag", "2026-05"))
+        hs_nxt = hs_live.get("days_to_next_rebal", "-")
+        hs_sh_txt = "🚨熔断0%" if hs_brk_on else ("🛡️P1半仓" if hs_dd_on else "满仓")
+        hs_reason = (
+            f"HS300-Pro[{hs_ptag}] Top{len(hs_top)}均息={hs_avg_dy:.2f}% | "
+            f"250d回撤={hs_dd_pct:+.2f}% | 20d下行波动={hs_dv_pct:.2f}%({hs_sh_txt}) | 距下次调仓{hs_nxt}天"
+        )
+        if hs_div_notes:
+            hs_reason += " | " + "、".join(hs_div_notes)
+    except Exception as hs_exc:
+        print(f"Warning: HS300-Pro model failed (isolated): {hs_exc}")
+        hs300_result = {"status": "ERROR", "error": str(hs_exc), "events": {"triggered": []}}
+        hs_allow_trade = False
+        hs_reason = f"沪深300高股息Pro数据异常已隔离(维持原仓位估值): {str(hs_exc)[:80]}"
+
     targets: dict[str, tuple[dict[str, float], str, str]] = {
         "m1_daily": (w_m1, str(res_m1.regime.iloc[-1]), str(res_m1.reasons.iloc[-1])),
         "m4_weekly": (w_m4, str(res_m4.regime.iloc[-1]), str(res_m4.reasons.iloc[-1])),
         "s15_dividend": (w_s15, s15_reg, s15_note),
         "ah_div20": (w_ah, ah_reg, ah_reason),
+        "hs300_div20": (w_hs, hs_reg, hs_reason),
     }
 
     if not state.get("start_date"):
@@ -842,6 +948,8 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         t_w, reg, reason = targets[sid]
         prev_eq = float(acct.get("prev_equity", INITIAL_PAPER_CAPITAL))
 
+        is_stk = sid in ("ah_div20", "hs300_div20")
+        allow_tr = ah_allow_trade if sid == "ah_div20" else (hs_allow_trade if sid == "hs300_div20" else True)
         trades, eq_now, mv_now, before_snap, skipped_limits = _rebalance_account(
             acct,
             t_w,
@@ -851,9 +959,9 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
             trade_date=trade_date,
             time_bjt=time_str,
             reason=reason,
-            is_stock=(sid == "ah_div20"),
-            allow_trade=(ah_allow_trade if sid == "ah_div20" else True),
-            greedy_fill=(sid == "ah_div20"),
+            is_stock=is_stk,
+            allow_trade=allow_tr,
+            greedy_fill=is_stk,
             default_buy_date=(state.get("start_date") or "2026-12-18"),
         )
         all_trades.extend(trades)
@@ -975,6 +1083,61 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         "balance": c_bal,
     }
 
+    # Strategy #7: virtual-leg 60/40 (±10%) threshold-rebalanced composite (50% M4 + 50% HS300-Pro Top4)
+    cv2 = state.setdefault("combo_v2_state", {"prev_val": INITIAL_PAPER_CAPITAL, "peak_val": INITIAL_PAPER_CAPITAL})
+    if "leg_m4" in cv2 and "leg_hs300" in cv2:
+        leg2_m4 = float(cv2["leg_m4"]) * (1.0 + float(eq_row["m4_weekly_daily_ret"]))
+        leg2_hs = float(cv2["leg_hs300"]) * (1.0 + float(eq_row["hs300_div20_daily_ret"]))
+    else:
+        leg2_m4 = 0.5 * float(eq_row["m4_weekly_equity"])
+        leg2_hs = 0.5 * float(eq_row["hs300_div20_equity"])
+    prev_imb2 = bool(cv2.get("imbalance_active", False))
+    c2_bal = compute_combo_balance(
+        leg2_m4,
+        leg2_hs,
+        prev_active=prev_imb2,
+        light_label="⑥ 沪深300高股息 Top4(Pro)",
+    )
+    if c2_bal["imbalanced"]:
+        tot2_pre = leg2_m4 + leg2_hs
+        xfer2_cost = abs(leg2_m4 - 0.5 * tot2_pre) * 0.0015
+        tot2_after = tot2_pre - xfer2_cost
+        leg2_m4 = 0.5 * tot2_after
+        leg2_hs = 0.5 * tot2_after
+        cv2["last_rebal_date"] = trade_date
+        cv2["last_rebal_ratio"] = c2_bal["ratio_str"]
+        cv2["rebal_count"] = int(cv2.get("rebal_count", 0)) + 1
+        cv2["imbalance_active"] = False
+        c2_bal["rebalanced_today"] = True
+        c2_bal["urgent_send"] = True
+    else:
+        cv2["imbalance_active"] = bool(c2_bal["next_active"])
+        c2_bal["rebalanced_today"] = False
+    cv2["leg_m4"] = round(leg2_m4, 2)
+    cv2["leg_hs300"] = round(leg2_hs, 2)
+    combo2_eq = round(leg2_m4 + leg2_hs, 2)
+    c2_prev = float(cv2.get("prev_val", INITIAL_PAPER_CAPITAL))
+    c2_peak = max(float(cv2.get("peak_val", INITIAL_PAPER_CAPITAL)), combo2_eq)
+    c2_cum = (combo2_eq / INITIAL_PAPER_CAPITAL) - 1.0
+    c2_daily = (combo2_eq / c2_prev - 1.0) if c2_prev > 0 else 0.0
+    c2_dd = (combo2_eq / c2_peak - 1.0) if c2_peak > 0 else 0.0
+    cv2["prev_val"] = combo2_eq
+    cv2["peak_val"] = round(c2_peak, 2)
+    eq_row["combo_m4_hs300_equity"] = combo2_eq
+    eq_row["combo_m4_hs300_cum_ret"] = round(c2_cum, 6)
+    eq_row["combo_m4_hs300_daily_ret"] = round(c2_daily, 6)
+    eq_row["combo_m4_hs300_dd"] = round(c2_dd, 6)
+    combo_v2_summary = {
+        "id": COMBO_V2_SPEC[0],
+        "name": COMBO_V2_SPEC[1],
+        "formula": COMBO_V2_SPEC[2],
+        "equity": combo2_eq,
+        "cum_ret": round(c2_cum, 6),
+        "daily_ret": round(c2_daily, 6),
+        "dd": round(c2_dd, 6),
+        "balance": c2_bal,
+    }
+
     # Update normalized 100,000 RMB benchmarks (with full cum_ret / daily_ret / dd)
     bench_summary: dict[str, dict[str, float]] = {}
     for bkey, code, _ in BENCH_SPECS:
@@ -1049,11 +1212,13 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         "executed_trades": all_trades,
         "summary_by_strat": summary_by_strat,
         "combo_summary": combo_summary,
+        "combo_v2_summary": combo_v2_summary,
         "bench_summary": bench_summary,
         "prem_513100": prem_513100,
         "prem_513500": prem_513500,
         "prem_spread": prem_spread,
         "ah_result": ah_result,
+        "hs300_result": hs300_result,
         "state": state,
     }
 
@@ -1187,8 +1352,10 @@ def compute_combo_balance(
     near_band: float = COMBO_REBAL_NEAR_BAND,
     band: float = COMBO_REBAL_BAND,
     clear_band: float = COMBO_REBAL_CLEAR_BAND,
+    m4_label: str = "② 周频冠军 M4",
+    light_label: str = "④ 高股息 Top4(双护盾)",
 ) -> dict[str, Any]:
-    """Compute live M4 vs AH High-Dividend ratio, 55/45 soft hint, and 60/40 (±10%) imbalance alert."""
+    """Compute live M4 vs Dividend-leg ratio, 55/45 soft hint, and 60/40 (±10%) imbalance alert."""
     m4_val = max(0.0, float(m4_equity))
     ah_val = max(0.0, float(ah_equity))
     total = m4_val + ah_val
@@ -1205,8 +1372,8 @@ def compute_combo_balance(
             "prev_active": bool(prev_active),
             "next_active": False,
             "urgent_send": False,
-            "heavy_side": "② 周频冠军 M4",
-            "light_side": "④ 高股息 Top4(双护盾)",
+            "heavy_side": m4_label,
+            "light_side": light_label,
             "transfer_pct": 0.0,
             "ratio_str": "50.0/50.0",
             "short_ratio": "50/50",
@@ -1219,8 +1386,8 @@ def compute_combo_balance(
     severe = drift >= 0.15
     next_active = True if imbalanced else (False if drift < clear_band else bool(prev_active))
     urgent_send = bool(imbalanced and (not prev_active))
-    heavy_side = "② 周频冠军 M4" if w_m4 >= 0.50 else "④ 高股息 Top4(双护盾)"
-    light_side = "④ 高股息 Top4(双护盾)" if w_m4 >= 0.50 else "② 周频冠军 M4"
+    heavy_side = m4_label if w_m4 >= 0.50 else light_label
+    light_side = light_label if w_m4 >= 0.50 else m4_label
     w_m4_pct = round(w_m4 * 100.0, 1)
     w_ah_pct = round(w_ah * 100.0, 1)
     m4_r = int(w_m4 * 100.0 + 0.5)
@@ -1250,11 +1417,13 @@ def build_notification_email(
     is_delayed: bool | None = None,
     is_heartbeat: bool = False,
     ah_result: dict[str, Any] | None = None,
+    hs300_result: dict[str, Any] | None = None,
     inactivity: dict[str, Any] | None = None,
     pat_expiry: dict[str, Any] | None = None,
     combo_balance: dict[str, Any] | None = None,
+    combo_v2_balance: dict[str, Any] | None = None,
 ) -> tuple[str, str, str]:
-    """Build (subject, text_body, html_body) covering 5 strategies + 60/40 imbalance, 60-day inactivity & PAT expiry alerts."""
+    """Build (subject, text_body, html_body) covering 7 strategies + 60/40 imbalance, 60-day inactivity & PAT expiry alerts."""
     trade_date = result.get("trade_date", "")
     inact = inactivity if inactivity is not None else get_human_commit_inactivity(trade_date or None)
     inact_warn = bool(inact.get("warn", False))
@@ -1270,11 +1439,19 @@ def build_notification_email(
     delayed = bool(result.get("is_delayed", False)) if is_delayed is None else bool(is_delayed)
     smap = result.get("summary_by_strat", {})
     combo_sum = result.get("combo_summary") or {}
+    combo_v2_sum = result.get("combo_v2_summary") or {}
     c_bal = combo_balance or combo_sum.get("balance")
     if not c_bal:
         c_bal = compute_combo_balance(
             float(smap.get("m4_weekly", {}).get("equity", INITIAL_PAPER_CAPITAL)),
             float(smap.get("ah_div20", {}).get("equity", INITIAL_PAPER_CAPITAL)),
+        )
+    c2_bal = combo_v2_balance or combo_v2_sum.get("balance")
+    if not c2_bal:
+        c2_bal = compute_combo_balance(
+            float(smap.get("m4_weekly", {}).get("equity", INITIAL_PAPER_CAPITAL)),
+            float(smap.get("hs300_div20", {}).get("equity", INITIAL_PAPER_CAPITAL)),
+            light_label="⑥ 沪深300高股息 Top4(Pro)",
         )
     imb_near = bool(c_bal.get("near_imbalance", False))
     imb_warn = bool(c_bal.get("imbalanced", False))
@@ -1282,6 +1459,12 @@ def build_notification_email(
     imb_w_m4 = float(c_bal.get("w_m4_pct", 50.0))
     imb_w_ah = float(c_bal.get("w_ah_pct", 50.0))
     imb_short = str(c_bal.get("short_ratio", "50/50"))
+    imb2_near = bool(c2_bal.get("near_imbalance", False))
+    imb2_warn = bool(c2_bal.get("imbalanced", False))
+    imb2_severe = bool(c2_bal.get("severe", False))
+    imb2_w_m4 = float(c2_bal.get("w_m4_pct", 50.0))
+    imb2_w_hs = float(c2_bal.get("w_ah_pct", 50.0))
+    imb2_short = str(c2_bal.get("short_ratio", "50/50"))
     bmap = result.get("bench_summary", {})
     all_trades = result.get("executed_trades", [])
     prem_nq = float(result.get("prem_513100", 0.0))
@@ -1299,17 +1482,44 @@ def build_notification_email(
     ah_signals = list(ah_live.get("signals") or [])
     ah_top = [s for s in ah_signals if float(s.get("target_weight", 0.0)) >= 0.01]
 
+    hs_res = hs300_result if hs300_result is not None else result.get("hs300_result")
+    hs_status = (hs_res or {}).get("status", "")
+    hs_live = (hs_res or {}).get("live") or {}
+    hs_events = (hs_res or {}).get("events") or {}
+    hs_triggered = list(hs_events.get("triggered") or [])
+    hs_is_init = bool(hs_events.get("is_init", False))
+    hs_has_real_action = bool(hs_triggered) and (not hs_is_init)
+    hs_signals = list(hs_live.get("signals") or [])
+    hs_top = [s for s in hs_signals if float(s.get("target_weight", 0.0)) >= 0.01]
+
     moved_sids = [sid for sid, _ in STRATEGY_SPECS if smap.get(sid, {}).get("trades_count", 0) > 0]
-    if all_trades and ah_has_real_action:
+    if all_trades and (ah_has_real_action or hs_has_real_action):
         short_names = "/".join(smap[sid]["name"].replace("冠军 ", "") for sid in moved_sids)
-        prefix = "[⚠️已过收盘·次日开盘补单]" if delayed else "[五策略调仓指令]"
-        subject = f"{prefix} {trade_date} | {short_names} {len(all_trades)}笔 + 高股息{len(ah_triggered)}项"
+        prefix = "[⚠️已过收盘·次日开盘补单]" if delayed else "[七策略调仓指令]"
+        ev_bits = []
+        if ah_has_real_action:
+            ev_bits.append(f"④高股息{len(ah_triggered)}项")
+        if hs_has_real_action:
+            ev_bits.append(f"⑥HS300-Pro{len(hs_triggered)}项")
+        subject = f"{prefix} {trade_date} | {short_names} {len(all_trades)}笔 + {'/'.join(ev_bits)}"
     elif all_trades:
         short_names = "/".join(smap[sid]["name"].replace("冠军 ", "") for sid in moved_sids)
         if delayed:
             subject = f"[⚠️已过收盘·次日开盘补单] {trade_date} | {short_names} 共{len(all_trades)}笔操作"
         else:
-            subject = f"[五策略调仓指令] {trade_date} | {short_names} 共{len(all_trades)}笔操作"
+            subject = f"[七策略调仓指令] {trade_date} | {short_names} 共{len(all_trades)}笔操作"
+    elif hs_has_real_action and not ah_has_real_action:
+        hs_hl = "/".join(x["name"] for x in hs_triggered[:3])
+        if delayed:
+            subject = f"[⚠️已过收盘·次日开盘补单] {trade_date} | HS300-Pro({hs_hl})"
+        elif any(x.get("code") == "BREAKER" for x in hs_triggered):
+            subject = f"[🚨HS300-Pro急杀熔断切换] {trade_date} | {hs_hl}"
+        elif any(x.get("code") == "POOL_RESET" for x in hs_triggered):
+            subject = f"[🔄HS300-Pro动态池换血] {trade_date} | {hs_hl}"
+        elif any(x.get("code") == "DD_BRAKE" for x in hs_triggered):
+            subject = f"[🛡️HS300-Pro回撤刹车切换] {trade_date} | {hs_hl}"
+        else:
+            subject = f"[HS300-Pro月度调仓指令] {trade_date} | {hs_hl} 共{len(hs_triggered)}项"
     elif ah_has_real_action:
         ah_hl = "/".join(x["name"] for x in ah_triggered[:3])
         if delayed:
@@ -1325,7 +1535,7 @@ def build_notification_email(
         else:
             subject = f"[高股息月度调仓指令] {trade_date} | {ah_hl} 共{len(ah_triggered)}项"
     elif is_heartbeat:
-        subject = f"[五策略周报·系统正常] {trade_date} | 三ETF + 高股息Top4双护盾 + 双核50/50"
+        subject = f"[七策略周报·系统正常] {trade_date} | 三ETF + 原生双核⑤ + HS300-Pro⑥ + 双核Pro⑦"
     elif inact_warn:
         subject = f"[⏰GitHub 60天续期提醒] {trade_date} | 距停用仅剩 {inact_left} 天，请登录提交一次"
     elif pat_warn:
@@ -1333,17 +1543,23 @@ def build_notification_email(
             subject = f"[🔑cron-job Token续期提醒] {trade_date} | 距到期仅剩 {pat_left} 天({pat_exp})，请更换 GitHub Token"
         else:
             subject = f"[🚨cron-job Token已过期] {trade_date} | 已于 {pat_exp} 到期，请立即更换 GitHub Token"
-    elif imb_warn:
-        subject = f"[⚖️双核50/50仓位失衡提醒] {trade_date} | M4 {imb_w_m4:.1f}% / 高股息 {imb_w_ah:.1f}%（建议调回50/50）"
+    elif imb_warn or imb2_warn:
+        bits = []
+        if imb_warn:
+            bits.append(f"⑤原生双核 {imb_w_m4:.1f}/{imb_w_ah:.1f}")
+        if imb2_warn:
+            bits.append(f"⑦双核Pro {imb2_w_m4:.1f}/{imb2_w_hs:.1f}")
+        subject = f"[⚖️双核50/50仓位失衡提醒] {trade_date} | {' · '.join(bits)}（建议调回50/50）"
     else:
-        subject = f"[五策略日报] {trade_date} | 今日无调仓 · 实时收益汇总"
+        subject = f"[七策略日报] {trade_date} | 今日无调仓 · 实时收益汇总"
 
     if inact_warn and not subject.startswith("[⏰GitHub 60天续期提醒]"):
         subject += f" · ⚠️60天续期剩{inact_left}天"
     if pat_warn and not subject.startswith(("[🔑cron-job Token", "[🚨cron-job Token")):
         subject += f" · 🔑Token剩{pat_left}天" if pat_left > 0 else " · 🚨Token已过期"
-    if imb_warn and not subject.startswith("[⚖️双核50/50仓位失衡提醒]"):
-        subject = f"[⚖️仓位失衡{imb_short}] " + subject
+    if (imb_warn or imb2_warn) and not subject.startswith("[⚖️双核50/50仓位失衡提醒]"):
+        tag = f"⑤{imb_short}" if (imb_warn and not imb2_warn) else (f"⑦{imb2_short}" if (imb2_warn and not imb_warn) else f"⑤{imb_short}/⑦{imb2_short}")
+        subject = f"[⚖️仓位失衡{tag}] " + subject
 
     # Benchmark reference returns for excess-return columns
     nq_cum = float(bmap.get("bench_513100", {}).get("cum_ret", 0.0))
@@ -1401,7 +1617,7 @@ def build_notification_email(
     else:
         t_lines.append("今日四大核心策略均无买卖操作，保持原仓位。")
 
-    t_lines.append("\n=== 二、五大策略 vs 静态持有纳指 / 沪深300 实时收益率 (同起点100,000元) ===")
+    t_lines.append("\n=== 二、七大策略 vs 静态持有纳指 / 沪深300 实时收益率 (同起点100,000元) ===")
     for sid, _ in STRATEGY_SPECS:
         si = smap.get(sid)
         if not si:
@@ -1421,6 +1637,15 @@ def build_notification_email(
             f"今日 {_fmt_pct_signed(combo_sum['daily_ret'])} | 相对纳指 {_fmt_pct_signed(ex_nq)} | "
             f"相对沪深300 {_fmt_pct_signed(ex_hs)} | 回撤 {combo_sum['dd']*100:.2f}% | "
             f"加权合成: {combo_sum.get('formula', COMBO_SPEC[2])} (无独立持仓)"
+        )
+    if combo_v2_sum:
+        ex_nq = float(combo_v2_sum["cum_ret"]) - nq_cum
+        ex_hs = float(combo_v2_sum["cum_ret"]) - hs_cum
+        t_lines.append(
+            f"- 🚀 {combo_v2_sum['name']}: {combo_v2_sum['equity']:,.2f}元 | 累计 {_fmt_pct_signed(combo_v2_sum['cum_ret'])} | "
+            f"今日 {_fmt_pct_signed(combo_v2_sum['daily_ret'])} | 相对纳指 {_fmt_pct_signed(ex_nq)} | "
+            f"相对沪深300 {_fmt_pct_signed(ex_hs)} | 回撤 {combo_v2_sum['dd']*100:.2f}% | "
+            f"加权合成: {combo_v2_sum.get('formula', COMBO_V2_SPEC[2])} (无独立持仓)"
         )
     for bkey, blabel, bhold in BENCH_DISPLAY_ORDER:
         bm = bmap.get(bkey)
@@ -1477,6 +1702,21 @@ def build_notification_email(
             )
     else:
         t_lines.append("- 暂未初始化高股息月度模型状态。")
+    # Plain-text Section 4: HS300-Pro Dynamic 20 Model
+    t_lines.append("\n=== 四、第六策略：沪深300高股息 Top4(Pro · P1回撤刹车 + 22/16%熔断) ===")
+    if hs_status == "ERROR":
+        t_lines.append(f"- ⚠️ 今日沪深300高股息Pro异常，已隔离不影响其他策略: {(hs_res or {}).get('error', '')}")
+    elif hs_live:
+        hs_avg_dy = float(np.mean([s["dy_pct"] for s in hs_top])) if hs_top else 0.0
+        t_lines.append(
+            f"信号日: {hs_live.get('signal_date','')} | 动态池期次: {hs_live.get('pool_reset_tag','2026-05')} | "
+            f"250日回撤: {float(hs_live.get('dd_250_pct',0.0)):+.2f}% ({'🛡️P1半仓' if hs_live.get('dd_brake_active') else '🟢满仓'}) | "
+            f"池20日下行波动: {float(hs_live.get('pool_dvol20_pct',0.0)):.2f}% ({'🚨熔断0%' if hs_live.get('dvol_breaker_active') else '🟢正常'}) | "
+            f"Top4均息: {hs_avg_dy:.2f}% | 距下次调仓: {hs_live.get('days_to_next_rebal',0)} 天"
+        )
+        for s in hs_top:
+            w = float(s["target_weight"])
+            t_lines.append(f"    #{s['rank']} {s['name']}({s['symbol']}) [{s['sector']}] {w*100:.1f}% | 股息 {s['dy_pct']:.2f}% | 90日 {s.get('ret90_pct',0.0):+.1f}%")
     text_body = "\n".join(t_lines)
 
     # HTML version (clean inline CSS for QQ / 163 / Gmail / Apple Mail)
@@ -1496,31 +1736,35 @@ def build_notification_email(
             f'<a href="{html.escape(d_base)}/#guide" style="display:inline-block;background:rgba(255,255,255,0.12);color:#e2e8f0;border:1px solid rgba(255,255,255,0.28);text-decoration:none;padding:5px 10px;border-radius:6px;font-size:11.5px;font-weight:600;margin-left:6px;white-space:nowrap;">白话详解</a>'
         )
 
-    # Compact 5-strategy Executive Summary Strip (email-safe table layout)
+    # Compact 7-strategy Executive Summary Strip (2 clean rows, email-safe table layout)
     _scol = {
         "m1_daily": "#ef4444",
         "m4_weekly": "#0ea5e9",
         "s15_dividend": "#10b981",
         "ah_div20": "#f59e0b",
+        "hs300_div20": "#06b6d4",
     }
     _sshort = {
-        "m1_daily": "M1 日频",
-        "m4_weekly": "M4 周频",
-        "s15_dividend": "S15 红利",
-        "ah_div20": "高股息Top4",
+        "m1_daily": "① M1 日频",
+        "m4_weekly": "② M4 周频",
+        "s15_dividend": "③ S15 红利",
+        "ah_div20": "④ 原生高股息",
+        "hs300_div20": "⑥ HS300-Pro",
     }
-    strip_cells = []
-    for sid, _ in STRATEGY_SPECS:
+    def _strat_cell(sid: str, width_pct: str = "25%") -> str:
         si = smap.get(sid)
         if not si:
-            continue
+            return f'<td style="width:{width_pct};padding:7px 6px;"></td>'
         col = _scol.get(sid, "#2563eb")
         tc = int(si.get("trades_count", 0))
-        act_tag = f"调仓 {tc} 笔" if tc > 0 else ("双护盾切换" if (sid == "ah_div20" and ah_has_real_action) else "稳态持有")
+        act_tag = f"调仓 {tc} 笔" if tc > 0 else (
+            "双护盾切换" if (sid == "ah_div20" and ah_has_real_action)
+            else ("Pro事件" if (sid == "hs300_div20" and hs_has_real_action) else "稳态持有")
+        )
         act_bg = "#fef2f2" if tc > 0 else "#f1f5f9"
         act_fg = "#b91c1c" if tc > 0 else "#475569"
-        strip_cells.append(
-            f'<td style="width:20%;padding:7px 6px;border:1px solid #e2e8f0;border-top:3px solid {col};background:#ffffff;vertical-align:top;">'
+        return (
+            f'<td style="width:{width_pct};padding:7px 6px;border:1px solid #e2e8f0;border-top:3px solid {col};background:#ffffff;vertical-align:top;">'
             f'<div style="font-size:11.5px;font-weight:700;color:#0f172a;white-space:nowrap;">'
             f'<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:{col};margin-right:4px;vertical-align:middle;"></span>{html.escape(_sshort.get(sid, si["name"]))}</div>'
             f'<div style="font-size:15px;font-weight:700;color:{_pct_color(si["cum_ret"])};margin-top:3px;">{_fmt_pct_signed(si["cum_ret"])}</div>'
@@ -1528,6 +1772,8 @@ def build_notification_email(
             f'<div style="margin-top:4px;"><span style="display:inline-block;padding:1px 5px;border-radius:4px;background:{act_bg};color:{act_fg};font-size:10px;font-weight:600;">{act_tag}</span></div>'
             f'</td>'
         )
+    row1_cells = [_strat_cell(x, "25%") for x in ("m1_daily", "m4_weekly", "s15_dividend", "ah_div20")]
+    row2_cells = []
     if combo_sum:
         imb_pill_bg = "#fef2f2" if imb_severe else ("#fffbeb" if (imb_warn or imb_near) else "#fce7f3")
         imb_pill_fg = "#b91c1c" if imb_severe else ("#b45309" if (imb_warn or imb_near) else "#9d174d")
@@ -1536,19 +1782,36 @@ def build_notification_email(
             if imb_warn
             else (f"💡 接近60/40 ({imb_short})" if imb_near else f"配比 {imb_w_m4:.0f}/{imb_w_ah:.0f}")
         )
-        strip_cells.append(
-            f'<td style="width:20%;padding:7px 6px;border:1px solid #fbcfe8;border-top:3px solid #ec4899;background:#fdf2f8;vertical-align:top;">'
-            f'<div style="font-size:11.5px;font-weight:700;color:#9d174d;white-space:nowrap;">⭐ 双核50/50</div>'
+        row2_cells.append(
+            f'<td style="width:33%;padding:7px 6px;border:1px solid #fbcfe8;border-top:3px solid #ec4899;background:#fdf2f8;vertical-align:top;">'
+            f'<div style="font-size:11.5px;font-weight:700;color:#9d174d;white-space:nowrap;">⭐⑤ 双核50/50</div>'
             f'<div style="font-size:15px;font-weight:700;color:{_pct_color(combo_sum["cum_ret"])};margin-top:3px;">{_fmt_pct_signed(combo_sum["cum_ret"])}</div>'
             f'<div style="font-size:10.5px;color:#831843;margin-top:1px;">今日 <span style="color:{_pct_color(combo_sum["daily_ret"])};font-weight:600;">{_fmt_pct_signed(combo_sum["daily_ret"])}</span></div>'
             f'<div style="margin-top:4px;"><span style="display:inline-block;padding:1px 5px;border-radius:4px;background:{imb_pill_bg};color:{imb_pill_fg};font-size:10px;font-weight:600;">{imb_pill_txt}</span></div>'
             f'</td>'
         )
+    row2_cells.append(_strat_cell("hs300_div20", "33%"))
+    if combo_v2_sum:
+        imb2_pill_bg = "#fef2f2" if imb2_severe else ("#fffbeb" if (imb2_warn or imb2_near) else "#f3e8ff")
+        imb2_pill_fg = "#b91c1c" if imb2_severe else ("#b45309" if (imb2_warn or imb2_near) else "#6b21a8")
+        imb2_pill_txt = (
+            f"⚖️ 失衡 {imb2_short}"
+            if imb2_warn
+            else (f"💡 接近60/40 ({imb2_short})" if imb2_near else f"配比 {imb2_w_m4:.0f}/{imb2_w_hs:.0f}")
+        )
+        row2_cells.append(
+            f'<td style="width:34%;padding:7px 6px;border:1px solid #d8b4fe;border-top:3px solid #a855f7;background:#faf5ff;vertical-align:top;">'
+            f'<div style="font-size:11.5px;font-weight:700;color:#6b21a8;white-space:nowrap;">🚀⑦ 双核Pro 50/50</div>'
+            f'<div style="font-size:15px;font-weight:700;color:{_pct_color(combo_v2_sum["cum_ret"])};margin-top:3px;">{_fmt_pct_signed(combo_v2_sum["cum_ret"])}</div>'
+            f'<div style="font-size:10.5px;color:#581c87;margin-top:1px;">今日 <span style="color:{_pct_color(combo_v2_sum["daily_ret"])};font-weight:600;">{_fmt_pct_signed(combo_v2_sum["daily_ret"])}</span></div>'
+            f'<div style="margin-top:4px;"><span style="display:inline-block;padding:1px 5px;border-radius:4px;background:{imb2_pill_bg};color:{imb2_pill_fg};font-size:10px;font-weight:600;">{imb2_pill_txt}</span></div>'
+            f'</td>'
+        )
     exec_strip_html = (
+        '<table style="width:100%;border-collapse:separate;border-spacing:5px 0;margin:0 -5px 6px -5px;">'
+        f'<tr>{"".join(row1_cells)}</tr></table>'
         '<table style="width:100%;border-collapse:separate;border-spacing:5px 0;margin:0 -5px 14px -5px;">'
-        f'<tr>{"".join(strip_cells)}</tr></table>'
-        if strip_cells
-        else ""
+        f'<tr>{"".join(row2_cells)}</tr></table>'
     )
 
     sec1_badge = (
@@ -1632,13 +1895,13 @@ def build_notification_email(
     if moved_sids:
         sec1_html = (
             f'<div style="font-size:14px;font-weight:700;color:#0f172a;margin:4px 0 8px 0;">'
-            f'一、四交易账户调仓前后仓位与操作指令（各 10 万元，附 1 万元参考）{sec1_badge}</div>'
+            f'一、五交易账户调仓前后仓位与操作指令（各 10 万元，附 1 万元参考）{sec1_badge}</div>'
             f'{cards_html}'
         )
     else:
         sec1_html = (
             '<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-left:4px solid #16a34a;border-radius:6px;padding:8px 12px;margin-bottom:14px;font-size:12.5px;color:#166534;">'
-            '<b>✅ 今日无需动手：</b>四独立账户（M1 / M4 / S15 / 高股息Top4双护盾）今日均无买卖，保持原仓位；策略⑤为合成曲线。'
+            '<b>✅ 今日无需动手：</b>五独立账户（M1 / M4 / S15 / 原生高股息④ / 沪深300高股息Pro⑥）今日均无买卖，保持原仓位；策略⑤与⑦为纯合成曲线。'
             '</div>'
         )
 
@@ -1667,7 +1930,7 @@ def build_notification_email(
         ex_hs = float(combo_sum["cum_ret"]) - hs_cum
         cmp_rows.append(
             f'<tr style="background:#fdf2f8;">'
-            f'<td style="padding:6px 8px;border:1px solid #fbcfe8;font-weight:700;color:#9d174d;white-space:nowrap;">⭐ {html.escape(combo_sum["name"])}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #fbcfe8;font-weight:700;color:#9d174d;white-space:nowrap;">⭐⑤ {html.escape(combo_sum["name"])}</td>'
             f'<td style="padding:6px 8px;border:1px solid #fbcfe8;text-align:right;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;">{combo_sum["equity"]:,.2f}</td>'
             f'<td style="padding:6px 8px;border:1px solid #fbcfe8;text-align:right;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;color:{_pct_color(combo_sum["cum_ret"])};">{_fmt_pct_signed(combo_sum["cum_ret"])}</td>'
             f'<td style="padding:6px 8px;border:1px solid #fbcfe8;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;color:{_pct_color(combo_sum["daily_ret"])};">{_fmt_pct_signed(combo_sum["daily_ret"])}</td>'
@@ -1675,6 +1938,21 @@ def build_notification_email(
             f'<td style="padding:6px 8px;border:1px solid #fbcfe8;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;color:{_pct_color(ex_hs)};">{_fmt_pct_signed(ex_hs)}</td>'
             f'<td style="padding:6px 8px;border:1px solid #fbcfe8;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;color:#16a34a;">{combo_sum["dd"]*100:.2f}%</td>'
             f'<td style="padding:6px 8px;border:1px solid #fbcfe8;font-size:11.5px;color:#9d174d;">加权合成：<b>{html.escape(combo_sum.get("formula", COMBO_SPEC[2]))}</b>（无独立持仓）</td>'
+            f"</tr>"
+        )
+    if combo_v2_sum:
+        ex_nq = float(combo_v2_sum["cum_ret"]) - nq_cum
+        ex_hs = float(combo_v2_sum["cum_ret"]) - hs_cum
+        cmp_rows.append(
+            f'<tr style="background:#faf5ff;">'
+            f'<td style="padding:6px 8px;border:1px solid #d8b4fe;font-weight:700;color:#6b21a8;white-space:nowrap;">🚀⑦ {html.escape(combo_v2_sum["name"])}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #d8b4fe;text-align:right;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;">{combo_v2_sum["equity"]:,.2f}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #d8b4fe;text-align:right;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;color:{_pct_color(combo_v2_sum["cum_ret"])};">{_fmt_pct_signed(combo_v2_sum["cum_ret"])}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #d8b4fe;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;color:{_pct_color(combo_v2_sum["daily_ret"])};">{_fmt_pct_signed(combo_v2_sum["daily_ret"])}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #d8b4fe;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;color:{_pct_color(ex_nq)};">{_fmt_pct_signed(ex_nq)}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #d8b4fe;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;color:{_pct_color(ex_hs)};">{_fmt_pct_signed(ex_hs)}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #d8b4fe;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;color:#16a34a;">{combo_v2_sum["dd"]*100:.2f}%</td>'
+            f'<td style="padding:6px 8px;border:1px solid #d8b4fe;font-size:11.5px;color:#6b21a8;">加权合成：<b>{html.escape(combo_v2_sum.get("formula", COMBO_V2_SPEC[2]))}</b>（无独立持仓）</td>'
             f"</tr>"
         )
     cmp_rows.append(
@@ -1824,6 +2102,109 @@ def build_notification_email(
         </div>
         {pool_note}"""
 
+    # HTML Section 4: 6th Strategy — HS300 Dynamic 20 High-Dividend Top4 (Pro)
+    hs_section_html = ""
+    if hs_status == "ERROR":
+        hs_section_html = (
+            '<div style="font-size:14px;font-weight:700;color:#0f172a;margin:16px 0 6px 0;">四、第六策略：沪深300高股息 Top4(Pro · P1回撤刹车 + 22/16%熔断)</div>'
+            '<div style="padding:10px 12px;background:#fffbeb;border:1px solid #fde68a;border-left:4px solid #d97706;border-radius:6px;font-size:12px;color:#92400e;">'
+            f'⚠️ 今日沪深300高股息Pro数据异常，已做故障隔离，不影响其他策略。详情: {html.escape(str((hs_res or {}).get("error", "")))[:200]}'
+            '</div>'
+        )
+    elif hs_live:
+        hs_macro = hs_live.get("macro") or {}
+        hs_avg_dy = float(np.mean([s["dy_pct"] for s in hs_top])) if hs_top else 0.0
+        hs_dd = float(hs_live.get("dd_250_pct", 0.0))
+        hs_dd_on = bool(hs_live.get("dd_brake_active", False))
+        hs_dv = float(hs_live.get("pool_dvol20_pct", 0.0))
+        hs_dv_on = bool(hs_live.get("dvol_breaker_active", False))
+        hs_dd_pill = (
+            '<span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#0284c7;color:#fff;font-weight:700;">🛡️ P1半仓</span>'
+            if hs_dd_on
+            else '<span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#059669;color:#fff;font-weight:700;">🟢 满仓</span>'
+        )
+        hs_dv_pill = (
+            '<span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#dc2626;color:#fff;font-weight:700;">🚨 熔断0%</span>'
+            if hs_dv_on
+            else '<span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#059669;color:#fff;font-weight:700;">🟢 正常</span>'
+        )
+        if hs_triggered:
+            hs_ev_cards = []
+            for ev in hs_triggered:
+                bd = ev.get("color", "#0284c7")
+                pw = float(ev.get("prev_weight", 0.0))
+                cw = float(ev.get("target_weight", 0.0))
+                hs_ev_cards.append(
+                    f'<div style="border:1px solid #e2e8f0;border-left:4px solid {bd};border-radius:6px;padding:8px 10px;margin-bottom:6px;background:#f8fafc;font-size:12px;">'
+                    f'<div style="font-weight:700;color:#0f172a;">{html.escape(str(ev.get("name","")))}({html.escape(str(ev.get("symbol","")))}) · {html.escape(str(ev.get("sector","")))} '
+                    f'<span style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:4px;font-size:11px;color:#fff;background:{bd};">{html.escape(str(ev.get("event_type", ev.get("tier_cn",""))))}</span></div>'
+                    f'<div style="color:#334155;margin-top:3px;">权重: <b>{pw*100:.1f}% → {cw*100:.1f}%</b> · {html.escape(str(ev.get("reason","")))}</div>'
+                    f'</div>'
+                )
+            hs_action_html = "".join(hs_ev_cards)
+        else:
+            hs_action_html = (
+                f'<div style="padding:8px 10px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:6px;font-size:12px;color:#0c4a6e;margin-bottom:8px;">'
+                f'本日无动态池换血、回撤刹车、22/16%急杀熔断、月度换股或排雷事件（稳态持有期）；距下次月度调仓还有 <b>{hs_live.get("days_to_next_rebal", 0)}</b> 个交易日。</div>'
+            )
+        hs_rows = []
+        for s in hs_top:
+            w = float(s["target_weight"])
+            hs_rows.append(
+                f'<tr>'
+                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:center;font-weight:700;">#{s["rank"]}</td>'
+                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;font-weight:700;white-space:nowrap;">{html.escape(s["name"])}({html.escape(s["symbol"])}) <span style="font-weight:400;color:#64748b;">{html.escape(s["sector"])}</span></td>'
+                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:center;color:{s.get("color","#0f172a")};font-weight:700;white-space:nowrap;">{html.escape(s["tier_cn"])}</td>'
+                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:right;font-weight:700;">{w*100:.1f}%</td>'
+                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:right;">{w*100000:,.0f} / {w*10000:,.0f}</td>'
+                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:right;">{s["price"]:.2f}</td>'
+                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:right;">{s["dy_pct"]:.2f}% ({s.get("dy_pct_rank_3y_pct",50)}%)</td>'
+                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:right;">{s.get("ret90_pct",0.0):+.1f}%</td>'
+                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:center;">{s["p_value_pct"]}/{s["p_qual_pct"]}/{s["p_trend_pct"]}</td>'
+                f'</tr>'
+            )
+        hs_section_html = f"""
+        <div style="font-size:14px;font-weight:700;color:#0f172a;margin:16px 0 8px 0;">四、第六策略：沪深300高股息 Top4(Pro · 动态20池 + P1回撤刹车 + 22/16%急杀熔断)</div>
+        <table style="width:100%;border-collapse:separate;border-spacing:5px 0;margin:0 -5px 8px -5px;">
+          <tr>
+            <td style="width:22%;padding:6px 8px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:6px;">
+              <div style="font-size:10px;color:#0369a1;">动态池期次 · 10Y</div>
+              <div style="font-size:12.5px;font-weight:700;color:#0f172a;">{html.escape(str(hs_live.get('pool_reset_tag','2026-05')))} · {hs_macro.get('cn10y',0.0):.2f}%</div>
+            </td>
+            <td style="width:26%;padding:6px 8px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:6px;">
+              <div style="font-size:10px;color:#0369a1;">P1 250日回撤 (-12/-6%)</div>
+              <div style="font-size:12.5px;font-weight:700;color:#0f172a;">{hs_dd:+.2f}% {hs_dd_pill}</div>
+            </td>
+            <td style="width:26%;padding:6px 8px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:6px;">
+              <div style="font-size:10px;color:#0369a1;">F2 20日下行波动 (22/16%)</div>
+              <div style="font-size:12.5px;font-weight:700;color:#0f172a;">{hs_dv:.2f}% {hs_dv_pill}</div>
+            </td>
+            <td style="width:26%;padding:6px 8px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:6px;">
+              <div style="font-size:10px;color:#0369a1;">Top4 均息 · 调仓倒计时</div>
+              <div style="font-size:12.5px;font-weight:700;color:#0f172a;">{hs_avg_dy:.2f}% · 距下次 {hs_live.get('days_to_next_rebal', 0)} 天</div>
+            </td>
+          </tr>
+        </table>
+        {hs_action_html}
+        <div style="overflow-x:auto;">
+          <table style="width:100%;border-collapse:collapse;font-size:11.5px;">
+            <thead>
+              <tr style="background:#0c4a6e;color:#ffffff;">
+                <th style="padding:5px 7px;text-align:center;">排名</th>
+                <th style="padding:5px 7px;text-align:left;">标的 &amp; 行业</th>
+                <th style="padding:5px 7px;text-align:center;">状态</th>
+                <th style="padding:5px 7px;text-align:right;">目标权重</th>
+                <th style="padding:5px 7px;text-align:right;">10万/1万参考</th>
+                <th style="padding:5px 7px;text-align:right;">现价</th>
+                <th style="padding:5px 7px;text-align:right;">股息(3年分位)</th>
+                <th style="padding:5px 7px;text-align:right;">90日涨跌</th>
+                <th style="padding:5px 7px;text-align:center;">价/质/趋</th>
+              </tr>
+            </thead>
+            <tbody>{''.join(hs_rows)}</tbody>
+          </table>
+        </div>"""
+
     link_style = "color:#1d4ed8;text-decoration:underline;font-weight:600;"
     inact_banner_html = ""
     if inact_warn:
@@ -1903,17 +2284,45 @@ def build_notification_email(
             f'</div>'
         )
 
+    if imb2_warn:
+        ib2_bg = "#fef2f2" if imb2_severe else "#fffbeb"
+        ib2_bd = "#dc2626" if imb2_severe else "#d97706"
+        ib2_fg = "#991b1b" if imb2_severe else "#92400e"
+        combo_imb_banner_html += (
+            f'<div style="background:{ib2_bg};border:1px solid {ib2_bd};border-left:4px solid {ib2_bd};'
+            f'border-radius:6px;padding:9px 12px;font-size:12.5px;color:{ib2_fg};margin-bottom:14px;">'
+            f'<b>⚖️ ⑦ 双核Pro 50/50 仓位失衡提醒（≥60/40）：</b>当前实时配比 '
+            f'<b>② M4 {imb2_w_m4:.1f}% / ⑥ HS300-Pro {imb2_w_hs:.1f}%</b>。'
+            f'建议将超配的 <b>{html.escape(c2_bal["heavy_side"])}</b> 约 <b>{c2_bal["transfer_pct"]:.1f}%</b> 总资金划转至 '
+            f'<b>{html.escape(c2_bal["light_side"])}</b>，恢复 50/50 平衡。'
+            f'</div>'
+        )
+    elif imb2_near:
+        combo_imb_banner_html += (
+            f'<div style="background:#faf5ff;border:1px solid #a855f7;border-left:4px solid #a855f7;'
+            f'border-radius:6px;padding:9px 12px;font-size:12.5px;color:#581c87;margin-bottom:14px;">'
+            f'<b>💡 ⑦ 双核Pro 50/50 接近 60/40（当前 ② M4 {imb2_w_m4:.1f}% / ⑥ HS300-Pro {imb2_w_hs:.1f}%）：</b>'
+            f'暂未超线；如有新资金可优先补弱腿（{html.escape(c2_bal["light_side"])}）。'
+            f'</div>'
+        )
+
     hb_combo_status = (
         "⚠️已超60/40阈值"
         if imb_warn
-        else ("💡接近60/40，如有新资金可优先补弱腿" if imb_near else "正常，偏离≥60/40自动预警")
+        else ("💡接近60/40，如有新资金可优先补弱腿" if imb_near else "正常")
+    )
+    hb_combo2_status = (
+        "⚠️已超60/40阈值"
+        if imb2_warn
+        else ("💡接近60/40，如有新资金可优先补弱腿" if imb2_near else "正常")
     )
     hb_combo_txt = (
-        f" 双核实时配比 M4 {imb_w_m4:.1f}% / 高股息 {imb_w_ah:.1f}%（{hb_combo_status}）。"
+        f" ⑤原生双核配比 M4 {imb_w_m4:.1f}% / 高股息④ {imb_w_ah:.1f}%（{hb_combo_status}）；"
+        f"⑦双核Pro配比 M4 {imb2_w_m4:.1f}% / HS300-Pro⑥ {imb2_w_hs:.1f}%（{hb_combo2_status}）。"
     )
     hb_note = (
         '<div style="margin-top:10px;font-size:11px;color:#64748b;">'
-        f"💓 周五存活心跳：五策略系统运行正常。{hb_inact_txt}{hb_pat_txt}{hb_combo_txt}"
+        f"💓 周五存活心跳：七策略系统运行正常。{hb_inact_txt}{hb_pat_txt}{hb_combo_txt}"
         "</div>"
         if is_heartbeat
         else ""
@@ -1944,7 +2353,7 @@ def build_notification_email(
     {exec_strip_html}
     {sec1_html}
 
-    <div style="font-size:14px;font-weight:700;color:#0f172a;margin:14px 0 8px 0;">二、五大策略 vs 静态持有纳指 / 沪深300 实时收益率对比（同起点 100,000 元）</div>
+    <div style="font-size:14px;font-weight:700;color:#0f172a;margin:14px 0 8px 0;">二、七大策略 vs 静态持有纳指 / 沪深300 实时收益率对比（同起点 100,000 元）</div>
     <div style="overflow-x:auto;">
       <table style="width:100%;border-collapse:collapse;font-size:12px;">
         <thead>
@@ -1963,9 +2372,10 @@ def build_notification_email(
       </table>
     </div>
     {ah_section_html}
+    {hs_section_html}
     {hb_note}
     <div style="margin-top:12px;padding-top:8px;border-top:1px solid #e2e8f0;font-size:11px;color:#94a3b8;">
-      免责声明：本邮件由自动化模拟盘脚本生成，仅用于量化策略跟踪与复盘研究，不构成任何投资建议。网站内附「五大策略白话详解」与 20 股完整排位表。
+      免责声明：本邮件由自动化模拟盘脚本生成，仅用于量化策略跟踪与复盘研究，不构成任何投资建议。网站内附「七大策略白话详解」与两套 20 股完整排位表。
     </div>
     </div>
   </div>
@@ -2027,14 +2437,17 @@ def send_trade_notification(
     result: dict[str, Any],
     *,
     ah_result: dict[str, Any] | None = None,
+    hs300_result: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Trigger unified 4-strategy SMTP email on ETF/stock trades, AH monthly events, always mode, or Friday heartbeat."""
+    """Trigger unified 7-strategy SMTP email on ETF/stock trades, AH/HS300-Pro events, always mode, or Friday heartbeat."""
     status = result.get("status")
     if status != "EXECUTED":
         return {"sent": False, "reason": f"status={status}"}
 
     if ah_result is None:
         ah_result = result.get("ah_result")
+    if hs300_result is None:
+        hs300_result = result.get("hs300_result")
 
     notify_mode = os.environ.get("NOTIFY_MODE", "trades_only").strip().lower()
     weekly_hb = os.environ.get("WEEKLY_HEARTBEAT", "true").strip().lower() in ("1", "true", "yes")
@@ -2053,26 +2466,42 @@ def send_trade_notification(
         and ah_events.get("should_email")
         and not ah_events.get("is_init", False)
     )
+    hs_events = (hs300_result or {}).get("events") or {}
+    has_hs_events = bool(
+        hs300_result
+        and hs300_result.get("status") == "EXECUTED"
+        and hs_events.get("should_email")
+        and not hs_events.get("is_init", False)
+    )
     inactivity = get_human_commit_inactivity(trade_date or None)
     pat_expiry = get_cron_pat_expiry(trade_date or None)
+    smap_now = result.get("summary_by_strat", {})
     combo_bal = (result.get("combo_summary") or {}).get("balance")
     if not combo_bal:
-        smap_now = result.get("summary_by_strat", {})
         combo_bal = compute_combo_balance(
             float(smap_now.get("m4_weekly", {}).get("equity", INITIAL_PAPER_CAPITAL)),
             float(smap_now.get("ah_div20", {}).get("equity", INITIAL_PAPER_CAPITAL)),
         )
+    combo_v2_bal = (result.get("combo_v2_summary") or {}).get("balance")
+    if not combo_v2_bal:
+        combo_v2_bal = compute_combo_balance(
+            float(smap_now.get("m4_weekly", {}).get("equity", INITIAL_PAPER_CAPITAL)),
+            float(smap_now.get("hs300_div20", {}).get("equity", INITIAL_PAPER_CAPITAL)),
+            light_label="⑥ 沪深300高股息 Top4(Pro)",
+        )
     should_send = (
         has_trades
         or has_ah_events
+        or has_hs_events
         or (notify_mode == "always")
         or (weekly_hb and is_friday)
         or bool(inactivity.get("urgent_send"))
         or bool(pat_expiry.get("urgent_send"))
         or bool(combo_bal.get("urgent_send"))
+        or bool(combo_v2_bal.get("urgent_send"))
     )
     if not should_send:
-        print(f"Info: No ETF trades or AH monthly events on {trade_date} (NOTIFY_MODE={notify_mode}); email skipped.")
+        print(f"Info: No ETF trades or AH/HS300-Pro events on {trade_date} (NOTIFY_MODE={notify_mode}); email skipped.")
         return {"sent": False, "reason": "no_trades_or_ah_events"}
 
     subject, text_body, html_body = build_notification_email(
@@ -2080,9 +2509,11 @@ def send_trade_notification(
         is_delayed=bool(result.get("is_delayed", False)),
         is_heartbeat=(weekly_hb and is_friday),
         ah_result=ah_result,
+        hs300_result=hs300_result,
         inactivity=inactivity,
         pat_expiry=pat_expiry,
         combo_balance=combo_bal,
+        combo_v2_balance=combo_v2_bal,
     )
     ok = send_smtp_email(subject, text_body, html_body)
     return {"sent": ok, "subject": subject}
