@@ -220,19 +220,7 @@ def generate_dashboard() -> str:
 
     payload = {
         "updated_at_bjt": datetime.now(BJT).strftime("%Y-%m-%d %H:%M:%S"),
-        "winner_version": best_cfg.get("winner_version", "v1").upper(),
-        "winner_reason": best_cfg.get("winner_reason", ""),
-        "winner_params": best_cfg.get("winner_params", {}),
-        "latest_eq": latest_eq,
         "paper": {
-            "dates": paper_dates,
-            "equity": paper_equity,
-            "bench": paper_bench,
-            "drawdown": paper_dd,
-            "regime": paper_regime,
-            "cash": float(state.get("cash", INITIAL_PAPER_CAPITAL)),
-            "holdings": holdings_rows,
-            "trades": recent_trades,
             "snapshots": latest_snaps,
             "nasdaq_peers": nasdaq_peers.get("peers", []),
         },
@@ -248,7 +236,6 @@ def generate_dashboard() -> str:
             "decisions": m_dec_records,
             "trades": m_tr_records,
         },
-        "backtest": bt_data,
         "csi_dividend": div_data,
         "all_weather": aw_data,
         "ah_monthly": {
@@ -320,11 +307,31 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     }
     .card {
       background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px;
-      margin-bottom: 16px;
+      margin-bottom: 16px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.22);
     }
-    .kpi-label { font-size: 0.8rem; color: var(--muted); margin-bottom: 4px; }
-    .kpi-val { font-size: 1.45rem; font-weight: 700; }
-    .kpi-sub { font-size: 0.78rem; color: var(--muted); margin-top: 2px; }
+    .kpi-label { font-size: 0.79rem; color: var(--muted); margin-bottom: 4px; display: flex; align-items: center; gap: 4px; }
+    .kpi-val { font-size: 1.45rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+    .kpi-sub { font-size: 0.77rem; color: var(--muted); margin-top: 4px; line-height: 1.5; }
+    .kpi-meta { display: flex; flex-wrap: wrap; gap: 3px 6px; margin-top: 4px; font-size: 0.73rem; color: #9fb0cc; }
+    .kpi-chip { white-space: nowrap; }
+    .drawer-card { padding: 0; overflow: hidden; }
+    .drawer-card > summary {
+      list-style: none; cursor: pointer; padding: 12px 16px; font-size: 0.9rem; font-weight: 600;
+      color: #cbd5e1; display: flex; justify-content: space-between; align-items: center; user-select: none;
+    }
+    .drawer-card > summary::-webkit-details-marker { display: none; }
+    .drawer-card > summary::after { content: "点击展开 ▾"; font-size: 0.76rem; font-weight: 500; color: var(--muted); }
+    .drawer-card[open] > summary { border-bottom: 1px solid var(--border); background: var(--card-2); }
+    .drawer-card[open] > summary::after { content: "点击收起 ▴"; }
+    .drawer-body { padding: 14px 16px; }
+    .bench-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; }
+    .bench-items { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 0.81rem; }
+    .bench-item { white-space: nowrap; color: #cbd5e1; font-variant-numeric: tabular-nums; }
+    .bench-links { display: flex; gap: 8px; flex-wrap: wrap; }
+    .bench-link {
+      display: inline-block; padding: 3px 10px; border-radius: 6px; font-size: 0.77rem; font-weight: 600;
+      text-decoration: none; border: 1px solid var(--border); background: rgba(15, 23, 42, 0.55); white-space: nowrap;
+    }
     .pos { color: var(--red); }   /* A股红涨 */
     .neg { color: var(--green); } /* A股绿跌 */
     .good { color: #22c55e; font-weight: 600; }
@@ -364,6 +371,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     table { width: 100%; border-collapse: collapse; font-size: 0.84rem; }
     th, td { padding: 8px 10px; text-align: left; border-bottom: 1px solid var(--border); white-space: nowrap; }
     th { color: var(--muted); font-weight: 600; background: var(--card-2); }
+    tbody tr:hover td { background: rgba(59, 130, 246, 0.06); }
     .num { text-align: right; font-variant-numeric: tabular-nums; }
     .signal-box {
       background: var(--card-2); border-left: 3px solid var(--blue); padding: 10px 12px;
@@ -435,11 +443,10 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
 
   <div class="tabs">
     <button class="tab-btn active" data-tab="paper" onclick="switchTab('paper', this)">📈 五策略实盘总览</button>
-    <button class="tab-btn" data-tab="guide" onclick="switchTab('guide', this)">📖 五大策略白话详解</button>
+    <button class="tab-btn" data-tab="guide" onclick="switchTab('guide', this)">📖 白话详解与三周期对比</button>
     <button class="tab-btn" data-tab="ah" onclick="switchTab('ah', this)">🌏 高股息Top4(双护盾)</button>
-    <button class="tab-btn" data-tab="backtest" onclick="switchTab('backtest', this)">🧪 V1–V7 多因子回测</button>
-    <button class="tab-btn" data-tab="dividend" onclick="switchTab('dividend', this)">💎 中证红利 H00922</button>
-    <button class="tab-btn" data-tab="allweather" onclick="switchTab('allweather', this)">🌐 全天候双频对比</button>
+    <button class="tab-btn" data-tab="allweather" onclick="switchTab('allweather', this)">🌐 全天候 M1/M4</button>
+    <button class="tab-btn" data-tab="dividend" onclick="switchTab('dividend', this)">💎 红利 S15</button>
   </div>
 
   <!-- TAB 1: 100K MULTI-STRATEGY PAPER TRADING -->
@@ -528,23 +535,21 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       <div class="pager" id="decisions-pager"></div>
     </div>
 
-    <div class="card">
-      <div class="card-head"><div class="card-title">主流纳指 ETF 实时溢价率比价（优先选溢价最低的替代品）</div></div>
-      <div class="table-wrap" id="nasdaq-peers-table"></div>
-    </div>
-
-    <div class="card">
-      <div class="card-head"><div class="card-title">全部监控 ETF 最新尾盘盘面快照（含买一 / 卖一 / 溢价率）</div></div>
-      <div class="table-wrap" id="snapshots-table"></div>
-    </div>
+    <details class="card drawer-card">
+      <summary>📡 辅助行情：主流纳指 ETF 溢价率比价 &amp; 14 只监控 ETF 尾盘快照</summary>
+      <div class="drawer-body">
+        <div style="font-size:0.86rem;font-weight:600;margin-bottom:8px;color:#e2e8f0;">主流纳指 ETF 实时溢价率比价（优先选溢价最低的替代品）</div>
+        <div class="table-wrap" id="nasdaq-peers-table" style="margin-bottom:16px;"></div>
+        <div style="font-size:0.86rem;font-weight:600;margin-bottom:8px;color:#e2e8f0;">全部监控 ETF 最新尾盘盘面快照（含买一 / 卖一 / 溢价率）</div>
+        <div class="table-wrap" id="snapshots-table"></div>
+      </div>
+    </details>
   </div>
 
   <!-- TAB 2: PLAIN-LANGUAGE & DETAILED 5-STRATEGY GUIDE -->
   <div id="tab-guide" class="hidden">
     <div class="signal-box" style="border-left-color:#ec4899;">
-      <b>先用一句话看懂这五套策略的分工：</b>
-      前 4 套配有<b>独立 100,000 元模拟盘（统一自 2026-12-18 同台起步）</b>——其中 ①–③ 是 <b>ETF 场内组合</b>（1 万起等比跟单），④ 是 <b>A 股高股息 Top4/Cap2 + 双护盾（MA120 慢熊半仓 + 20 股池下行波动急杀熔断）</b>（月度调仓 + 余钱贪心凑整，含卖出万 5 印花税、除息入账与中国结算 <b>FIFO 差异化红利税</b>）；
-      第 5 套 <b>⭐ 双核组合 50/50</b> 是 <b>50% 周频冠军 M4 + 50% 高股息 Top4(双护盾)</b> 的纯加权合成收益曲线（<b>无独立持仓</b>，配合 <b>60/40 偏离自动再平衡</b>，将近 8 年税后回撤压到 <b>-11.2%</b>、12.5 年压到 <b>-13.7%</b>、19 年极端股灾压到 <b>-14.7%</b>）。
+      <b>一句话分工：</b>①–③ 为场内 ETF 策略（<b>1 万起</b>），④ 为 A 股高股息 Top4 双护盾（月度调仓 + 印花税 / 除息 / <b>FIFO 红利税</b>），<b>⭐⑤ 双核 50/50</b> 合成 ② M4 与 ④（无独立持仓，<b>60/40 偏离自动再平衡</b>，税后回撤：近 8 年 <b>-11.2%</b> / 12.5 年 <b>-13.7%</b> / 19 年 <b>-14.7%</b>）。
     </div>
 
     <div class="picker-grid">
@@ -654,76 +659,6 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     </div>
   </div>
 
-  <!-- TAB 4: BACKTEST -->
-  <div id="tab-backtest" class="hidden">
-    <div class="signal-box" id="winner-box"></div>
-
-    <div class="card">
-      <div class="card-head">
-        <div class="card-title">2017–2026 多策略与安全底座净值对比（训练集 / 验证集 / 样本外OOS）</div>
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-          <div class="legend">
-            <span><i class="legend-dot" style="background:#3b82f6"></i>V1 经典</span>
-            <span><i class="legend-dot" style="background:#22c55e"></i>V3 多因子</span>
-            <span><i class="legend-dot" style="background:#f59e0b"></i>V4 RSRS</span>
-            <span><i class="legend-dot" style="background:#ec4899"></i>V6-511880(银华日利)</span>
-            <span><i class="legend-dot" style="background:#06b6d4"></i>V6-511360(短融)</span>
-            <span><i class="legend-dot" style="background:#14b8a6"></i>V7-511360</span>
-            <span><i class="legend-dot" style="background:#94a3b8"></i>沪深300</span>
-            <span><i class="legend-dot" style="background:#8b5cf6"></i>纳斯达克(IXIC)</span>
-          </div>
-          <button class="small-btn active" id="btn-linear" onclick="setBtScale(false)">线性坐标</button>
-          <button class="small-btn" id="btn-log" onclick="setBtScale(true)">对数坐标</button>
-        </div>
-      </div>
-      <div class="chart-wrap" id="bt-chart-wrap">
-        <div class="tooltip" id="bt-tip"></div>
-        <svg id="bt-svg" viewBox="0 0 920 350"></svg>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card-head">
-        <div class="card-title">🧭 当前多资产最优策略历史持仓结构（含城投债与现金，总计100%）</div>
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-          <div class="legend" id="v4-hold-legend"></div>
-          <button class="small-btn active" id="v4-mode-macro" onclick="setV4HoldMode('macro')">月度大类堆叠</button>
-          <button class="small-btn" id="v4-mode-lane" onclick="setV4HoldMode('lane')">分标的泳道图</button>
-        </div>
-      </div>
-      <div class="chart-wrap" id="v4-hold-wrap">
-        <div class="tooltip" id="v4-hold-tip"></div>
-        <canvas id="v4-hold-canvas" style="width:100%;height:290px;display:block;touch-action:pan-y;"></canvas>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card-head"><div class="card-title">📅 V4 按年度平均持仓与现金占比统计（2017–2026）</div></div>
-      <div class="table-wrap" id="v4-yearly-table"></div>
-    </div>
-
-    <div class="card">
-      <div class="card-head"><div class="card-title">V1–V5 竞技排行榜与样本外/次日开盘压力测试</div></div>
-      <div class="table-wrap" id="bt-metrics-table"></div>
-    </div>
-
-    <div class="two-col">
-      <div class="card">
-        <div class="card-head"><div class="card-title">纳指 ETF (513100) 历年真实溢价率(%)</div></div>
-        <div class="table-wrap" id="nasdaq-year-table"></div>
-      </div>
-      <div class="card">
-        <div class="card-head"><div class="card-title">QDII 溢价风控阈值敏感性对比</div></div>
-        <div class="table-wrap" id="qdii-sens-table"></div>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card-head"><div class="card-title">当前锁定最优参数（configs/best_strategy.json）</div></div>
-      <pre id="params-pre" style="font-size:0.82rem;color:#cbd5e1;overflow-x:auto;"></pre>
-    </div>
-  </div>
-
   <!-- TAB 3: CSI DIVIDEND 9-PARADIGM ARENA VS V4 -->
   <div id="tab-dividend" class="hidden">
     <div class="signal-box" id="div-summary-box">加载中...</div>
@@ -814,9 +749,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
 
 <script>
 const DATA = __DASHBOARD_DATA__;
-let btLogScale = false;
 let divLogScale = false;
-let v4HoldMode = "macro";
 
 function fmtPct(v, digits = 2) {
   if (v === null || v === undefined || isNaN(v)) return "-";
@@ -841,13 +774,12 @@ function switchTab(tab, btn) {
   document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
   const targetBtn = btn || document.querySelector(`.tab-btn[data-tab="${tab}"]`);
   if (targetBtn) targetBtn.classList.add("active");
-  ["paper", "guide", "ah", "backtest", "dividend", "allweather"].forEach(t => {
+  ["paper", "guide", "ah", "dividend", "allweather"].forEach(t => {
     const el = document.getElementById("tab-" + t);
     if (el) el.classList.toggle("hidden", tab !== t);
   });
   if (tab === "guide") renderGuideSection();
   if (tab === "ah") renderAhSection();
-  if (tab === "backtest") renderV4Holdings();
   if (tab === "dividend") renderD4Holdings();
   if (tab === "allweather") renderAllWeatherSection();
 }
@@ -857,20 +789,6 @@ function setDivScale(isLog) {
   document.getElementById("div-btn-linear").classList.toggle("active", !isLog);
   document.getElementById("div-btn-log").classList.toggle("active", isLog);
   renderDividendChart();
-}
-
-function setBtScale(isLog) {
-  btLogScale = isLog;
-  document.getElementById("btn-linear").classList.toggle("active", !isLog);
-  document.getElementById("btn-log").classList.toggle("active", isLog);
-  renderBacktestChart();
-}
-
-function setV4HoldMode(mode) {
-  v4HoldMode = mode;
-  document.getElementById("v4-mode-macro").classList.toggle("active", mode === "macro");
-  document.getElementById("v4-mode-lane").classList.toggle("active", mode === "lane");
-  renderV4Holdings();
 }
 
 let showMpBench = true;
@@ -887,8 +805,8 @@ function renderHeaderAndKpis() {
   const ahTop = ahSigs.filter(s => Number(s.target_weight || 0) >= 0.01);
   if (!mp || !mp.strategies) return;
   document.getElementById("sub-meta").textContent =
-    `五大策略同台追踪 (4×10万元独立交易账户 + ⭐第5策略 50/50 合成曲线，统一自 ${mp.start_date || "待启动"} 起步) | 最新日期: ${mp.last_run_date || "待运行"} | 看板更新: ${DATA.updated_at_bjt} BJT`;
-  document.getElementById("regime-badge").innerHTML = `<span class="badge badge-base">4账户实盘记账 + 双核50/50合成 · 统一 SMTP 邮件推送</span>`;
+    `统一自 ${mp.start_date || "待启动"} 起步 · 4×10 万元独立交易账户 + ⭐双核 50/50 合成曲线 · 看板更新 ${DATA.updated_at_bjt} BJT`;
+  document.getElementById("regime-badge").innerHTML = `<span class="badge badge-bond">🟢 最新交易日 ${mp.last_run_date || "待运行"}</span>`;
 
   const eqLast = (mp.equity_curve && mp.equity_curve.length > 0) ? mp.equity_curve[mp.equity_curve.length - 1] : null;
   const stratColors = {
@@ -909,7 +827,7 @@ function renderHeaderAndKpis() {
       const cnt = (a.positions || []).length;
       const top3 = (a.positions || []).slice().sort((x, y) => y.weight_pct - x.weight_pct).slice(0, 3)
         .map(p => `${p.name} ${p.weight_pct.toFixed(0)}%`).join(" / ");
-      topH = `持仓${cnt}只(${top3}${cnt > 3 ? "…" : ""})<br/>Top${ahTop.length}息 ${ahAvgDy.toFixed(2)}% · 广度 ${bPct} · 下行波动 ${dvolTxt}(${shTxt}) · 距调仓 ${ah.days_to_next_rebal ?? "-"}天`;
+      topH = `持仓${cnt}只（${top3}${cnt > 3 ? "…" : ""}）<div class="kpi-meta"><span class="kpi-chip">息率 ${ahAvgDy.toFixed(2)}%</span><span class="kpi-chip">广度 ${bPct}</span><span class="kpi-chip">下行波动 ${dvolTxt}</span><span class="kpi-chip">${shTxt}</span><span class="kpi-chip">距调仓 ${ah.days_to_next_rebal ?? "-"}天</span></div>`;
     } else {
       topH = "持仓: " + ((a.positions || []).map(p => `${p.name}(${p.code.slice(2)}) ${p.weight_pct.toFixed(0)}%`).join(" + ") || "100% 现金");
     }
@@ -946,10 +864,10 @@ function renderHeaderAndKpis() {
   const balTxt = rebalToday
     ? `<span style="color:#fbbf24;font-weight:700;">⚖️ 今日触发60/40再平衡 (${cState.last_rebal_ratio || ""} → 50/50)</span>`
     : (isImb
-      ? `<span style="color:#fbbf24;font-weight:700;">⚖️ 仓位失衡 M4 ${wM4.toFixed(1)}% / 高股息 ${wAh.toFixed(1)}%（建议调回50/50）</span>`
+      ? `<span style="color:#fbbf24;font-weight:700;">⚖️ 仓位失衡 ${wM4.toFixed(1)}% / ${wAh.toFixed(1)}%（建议调回50/50）</span>`
       : (isNearImb
-        ? `<span style="color:#fcd34d;font-weight:600;">💡 M4 ${wM4.toFixed(1)}% / 高股息 ${wAh.toFixed(1)}%（接近60/40，新资金优先补${lightName}）</span>`
-        : `配比 M4 ${wM4.toFixed(1)}% / 高股息 ${wAh.toFixed(1)}% (🟢平衡 · 55/45提示·60/40预警)`));
+        ? `<span style="color:#fcd34d;font-weight:600;">💡 M4 ${wM4.toFixed(1)}% / 高股息 ${wAh.toFixed(1)}%（新资金优先补${lightName}）</span>`
+        : `<div class="kpi-meta"><span class="kpi-chip">M4 ${wM4.toFixed(1)}% / 股息 ${wAh.toFixed(1)}%</span><span class="kpi-chip">🟢平衡</span><span class="kpi-chip">55/45提示 · 60/40预警</span></div>`));
   kpis.push({
     label: `⭐ ${cSpec.name}`,
     val: `${cEq.toFixed(0)} 元`,
@@ -977,15 +895,20 @@ function renderHeaderAndKpis() {
           ? `<span style="display:inline-block;margin-right:8px;padding:1px 6px;border-radius:4px;background:rgba(245,158,11,0.14);border:1px solid rgba(245,158,11,0.6);color:#fde68a;font-weight:600;">💡 双核接近60/40(${wM4.toFixed(1)}/${wAh.toFixed(1)})：如有新资金可优先补${lightName}</span>`
           : ""));
     document.getElementById("signal-box").innerHTML =
-      imbBanner +
-      `<b>基准对比 (${eqLast.date}, 初始100,000元):</b> ` +
-      `纳指ETF 513100 = <b>${Number(eqLast.bench_513100||100000).toFixed(0)}</b> | ` +
-      `标普500 513500 = <b>${Number(eqLast.bench_513500||100000).toFixed(0)}</b> | ` +
-      `中证红利 515180 = <b>${Number(eqLast.bench_515180||100000).toFixed(0)}</b> | ` +
-      `沪深300 = <b>${Number(eqLast.bench_510300||100000).toFixed(0)}</b> | ` +
-      `纳指IXIC = <b>${Number(eqLast.bench_ixic||100000).toFixed(0)}</b>` +
-      ` &nbsp;|&nbsp; <a href="javascript:void(0)" onclick="switchTab('guide')" style="color:#60a5fa;text-decoration:none;font-weight:600;">📖 看五大策略白话详解 →</a>` +
-      ` &nbsp;|&nbsp; <a href="javascript:void(0)" onclick="switchTab('ah')" style="color:#fbbf24;text-decoration:none;font-weight:600;">🌏 看高股息Top4与双护盾 →</a>`;
+      (imbBanner ? `<div style="margin-bottom:6px;">${imbBanner}</div>` : "") +
+      `<div class="bench-bar">` +
+      `<div class="bench-items">` +
+      `<span style="font-weight:700;color:#e2e8f0;white-space:nowrap;">基准对比 (${eqLast.date}, 10万起点):</span>` +
+      `<span class="bench-item">纳指ETF <b>${Number(eqLast.bench_513100||100000).toFixed(0)}</b></span>` +
+      `<span class="bench-item">标普500 <b>${Number(eqLast.bench_513500||100000).toFixed(0)}</b></span>` +
+      `<span class="bench-item">中证红利 <b>${Number(eqLast.bench_515180||100000).toFixed(0)}</b></span>` +
+      `<span class="bench-item">沪深300 <b>${Number(eqLast.bench_510300||100000).toFixed(0)}</b></span>` +
+      `<span class="bench-item">纳指IXIC <b>${Number(eqLast.bench_ixic||100000).toFixed(0)}</b></span>` +
+      `</div>` +
+      `<div class="bench-links">` +
+      `<a href="javascript:void(0)" onclick="switchTab('guide')" class="bench-link" style="color:#60a5fa;">📖 白话详解 →</a>` +
+      `<a href="javascript:void(0)" onclick="switchTab('ah')" class="bench-link" style="color:#fbbf24;">🌏 高股息排位 →</a>` +
+      `</div></div>`;
   } else {
     document.getElementById("signal-box").innerHTML = `等待首个交易日 14:45 BJT 实盘数据记录。`;
   }
@@ -1091,7 +1014,7 @@ function renderMpChart() {
     { name: "日频 M1", color: "#ef4444", width: 2.2, values: rows.map(r => Number(r.m1_daily_equity)) },
     { name: "周频 M4", color: "#0ea5e9", width: 2.2, values: rows.map(r => Number(r.m4_weekly_equity)) },
     { name: "红利 S15", color: "#10b981", width: 2.1, values: rows.map(r => Number(r.s15_dividend_equity)) },
-    { name: "高股息Top4(护盾)", color: "#f59e0b", width: 2.2, values: rows.map(r => Number(r.ah_div20_equity || 100000)) },
+    { name: "高股息Top4(双护盾)", color: "#f59e0b", width: 2.2, values: rows.map(r => Number(r.ah_div20_equity || 100000)) },
     { name: "⭐双核 50/50", color: "#ec4899", width: 2.8, values: rows.map(r => Number(r.combo_m4_ah_equity || 100000)) },
   ];
   const benchSeries = showMpBench ? [
@@ -1287,137 +1210,6 @@ function renderPaperSection() {
   }
 }
 
-function renderBacktestChart() {
-  const bt = DATA.backtest;
-  if (!bt || !bt.dates) return;
-  const sp = bt.splits || {};
-  const tr = btLogScale ? Math.log : null;
-  const series = [
-    { name: "V1 经典", color: "#3b82f6", width: 1.5, values: bt.v1_nav, transform: tr },
-    { name: "V4 RSRS控仓", color: "#f59e0b", width: 1.6, values: bt.v4_nav, transform: tr },
-    { name: "沪深300", color: "#94a3b8", width: 1.4, values: bt.bench_nav, transform: tr },
-  ];
-  if (bt.v6_511880_nav) series.push({ name: "V6-511880(银华日利)", color: "#ec4899", width: 2.3, values: bt.v6_511880_nav, transform: tr });
-  if (bt.v6_511360_nav) series.push({ name: "V6-511360(短融ETF)", color: "#06b6d4", width: 2.3, values: bt.v6_511360_nav, transform: tr });
-  if (bt.v7_511880_nav) series.push({ name: "V7-511880", color: "#a855f7", width: 1.6, values: bt.v7_511880_nav, transform: tr });
-  if (bt.v7_511360_nav) series.push({ name: "V7-511360", color: "#14b8a6", width: 1.6, values: bt.v7_511360_nav, transform: tr });
-  if (bt.nasdaq_nav && bt.nasdaq_nav.length === bt.dates.length) {
-    series.push({ name: "纳斯达克(IXIC)", color: "#8b5cf6", width: 1.6, values: bt.nasdaq_nav, transform: tr });
-  }
-  if (bt.etf513100_nav) {
-    series.push({ name: "纳指ETF(513100)", color: "#eab308", width: 1.3, values: bt.etf513100_nav, transform: tr });
-  }
-  drawSvgChart(
-    document.getElementById("bt-svg"),
-    document.getElementById("bt-tip"),
-    document.getElementById("bt-chart-wrap"),
-    {
-      dates: bt.dates,
-      series,
-      transform: tr,
-      invTransform: btLogScale ? Math.exp : null,
-      regions: [
-        { start: sp.train?.[0], end: sp.train?.[1], color: "rgba(59,130,246,0.05)", label: "训练集 Train" },
-        { start: sp.val?.[0], end: sp.val?.[1], color: "rgba(245,158,11,0.06)", label: "验证集 Val" },
-        { start: sp.oos?.[0], end: sp.oos?.[1], color: "rgba(34,197,94,0.08)", label: "样本外 OOS" },
-      ],
-      yFmt: (v) => Number(v).toFixed(2),
-      extraTip: (i) => `<div>V5进攻仓位: ${(bt.v5_exp[i]*100).toFixed(0)}% | V3进攻仓位: ${(bt.v3_exp[i]*100).toFixed(0)}%</div>`,
-      height: 350,
-    }
-  );
-}
-
-function renderBacktestSection() {
-  const bt = DATA.backtest;
-  document.getElementById("winner-box").innerHTML =
-    `<b>最优策略评选 (${DATA.winner_version})：</b>${DATA.winner_reason}`;
-  renderBacktestChart();
-
-  if (bt && bt.strategies) {
-    const names = {
-      v1: "V1 经典量价趋势",
-      v2: "V2 +国家队/机构放量",
-      v3: "V3 多因子低换手",
-      v4: "V4 RSRS+波动目标",
-      v5: "V5 城投债旧底座(参考)",
-      v6_511880: "V6-511880 (Slope·R²+银华日利)",
-      v6_511360: "V6-511360 (Slope·R²+短融ETF)",
-      v7_511880: "V7-511880 (解耦RSRS+银华日利)",
-      v7_511360: "V7-511360 (解耦RSRS+短融ETF)",
-    };
-    const vers = ["v1", "v2", "v3", "v4", "v5", "v6_511880", "v6_511360", "v7_511880", "v7_511360"].filter(v => bt.strategies[v]);
-    const rows = [];
-    vers.forEach(ver => {
-      const s = bt.strategies[ver];
-      const tag = ver.toUpperCase() === DATA.winner_version ? " ⭐" : "";
-      const gate = s.beats_nasdaq_ixic ? " ✅" : "";
-      rows.push([names[ver] + " (全区间)" + tag + gate, s.metrics_close.full, s.metrics_next_open.oos]);
-    });
-    const bm = bt.benchmark_csi300;
-    rows.push(["沪深300基准 (全区间)", bm.full, bm.oos]);
-    if (bt.benchmark_nasdaq_ixic) rows.push(["纳斯达克指数 IXIC (全区间)", bt.benchmark_nasdaq_ixic.full, bt.benchmark_nasdaq_ixic.oos]);
-    if (bt.benchmark_513100) rows.push(["静态纳指ETF 513100 (全区间)", bt.benchmark_513100.full, bt.benchmark_513100.oos]);
-
-    const oosRows = vers.map(ver => [
-      names[ver] + " (OOS样本外)",
-      bt.strategies[ver].metrics_close.oos,
-      bt.strategies[ver].metrics_next_open.oos,
-    ]);
-    if (bt.benchmark_nasdaq_ixic) oosRows.push(["纳斯达克指数 IXIC (OOS)", bt.benchmark_nasdaq_ixic.oos, bt.benchmark_nasdaq_ixic.oos]);
-
-    const allRows = rows.concat(oosRows);
-    document.getElementById("bt-metrics-table").innerHTML = `<table>
-      <thead><tr><th>策略 / 区间</th><th class="num">累计收益</th><th class="num">年化收益</th><th class="num">最大回撤</th><th class="num">最大回撤修复</th><th class="num">夏普</th><th class="num">卡玛</th><th class="num">年换手</th><th class="num">平均操作间隔</th><th class="num">防守比</th><th class="num">OOS次日开盘年化</th></tr></thead>
-      <tbody>${allRows.map(([lbl, m, mo]) => `<tr>
-        <td>${lbl}</td>
-        <td class="num ${clsColor(m.total_return)}">${fmtPct(m.total_return)}</td>
-        <td class="num ${clsColor(m.cagr)}">${fmtPct(m.cagr)}</td>
-        <td class="num neg">${(m.max_drawdown*100).toFixed(2)}%</td>
-        <td class="num">${fmtRec(m)}</td>
-        <td class="num">${m.sharpe.toFixed(2)}</td>
-        <td class="num">${m.calmar.toFixed(2)}</td>
-        <td class="num">${m.annual_turnover.toFixed(1)}x</td>
-        <td class="num">${fmtOpFreq(m)}</td>
-        <td class="num">${(m.cash_ratio*100).toFixed(1)}%</td>
-        <td class="num ${clsColor(mo.cagr)}">${fmtPct(mo.cagr)}</td>
-      </tr>`).join("")}</tbody></table>`;
-  }
-
-  if (bt && bt.nasdaq_prem_by_year) {
-    document.getElementById("nasdaq-year-table").innerHTML = `<table>
-      <thead><tr><th>年份</th><th class="num">均值</th><th class="num">中位数</th><th class="num">75分位</th><th class="num">最高</th></tr></thead>
-      <tbody>${bt.nasdaq_prem_by_year.map(y => `<tr>
-        <td>${y.year}</td><td class="num">${y.mean.toFixed(2)}%</td>
-        <td class="num">${y.p50.toFixed(2)}%</td><td class="num">${y.p75.toFixed(2)}%</td>
-        <td class="num warn">${y.max.toFixed(2)}%</td>
-      </tr>`).join("")}</tbody></table>`;
-  }
-
-  if (bt && bt.qdii_sensitivity) {
-    document.getElementById("qdii-sens-table").innerHTML = `<table>
-      <thead><tr><th>风控模式</th><th class="num">全区间年化</th><th class="num">全区间回撤</th><th class="num">OOS年化</th><th class="num">OOS卡玛</th></tr></thead>
-      <tbody>${bt.qdii_sensitivity.map(s => `<tr>
-        <td>${s.label}</td>
-        <td class="num ${clsColor(s.full.cagr)}">${fmtPct(s.full.cagr)}</td>
-        <td class="num neg">${(s.full.max_drawdown*100).toFixed(2)}%</td>
-        <td class="num ${clsColor(s.oos.cagr)}">${fmtPct(s.oos.cagr)}</td>
-        <td class="num">${s.oos.calmar.toFixed(2)}</td>
-      </tr>`).join("")}</tbody></table>`;
-  }
-
-  document.getElementById("params-pre").textContent = JSON.stringify(DATA.winner_params, null, 2);
-
-  if (bt && bt.winner_yearly_alloc) {
-    document.getElementById("v4-yearly-table").innerHTML = `<table>
-      <thead><tr><th>年份</th><th class="num">交易日数</th><th class="num">现金(空仓)平均占比</th><th>主要持仓标的及年均仓位</th></tr></thead>
-      <tbody>${bt.winner_yearly_alloc.map(y => {
-        const hs = (y.top_holdings || []).map(h => `${h.name}(${h.avg_pct.toFixed(1)}%)`).join(" / ") || "-";
-        return `<tr><td><b>${y.year}</b></td><td class="num">${y.days}</td><td class="num warn">${y.cash_pct.toFixed(1)}%</td><td>${hs}</td></tr>`;
-      }).join("")}</tbody></table>`;
-  }
-}
-
 const ASSET_COLORS = {
   CASH: "#94a3b8",
   sh518880: "#eab308",
@@ -1560,16 +1352,6 @@ function drawStackedHoldingsCanvas(canvasEl, tipEl, legendEl, cfg) {
   canvasEl.onmouseleave = () => { tipEl.style.display = "none"; };
 }
 
-const V4_MACRO_BUCKETS = [
-  { name: "黄金避险", color: "#eab308", codes: ["sh518880"] },
-  { name: "海外/中概", color: "#8b5cf6", codes: ["sh513100", "sh513500", "sh513050"] },
-  { name: "A股红利", color: "#f97316", codes: ["sh510880"] },
-  { name: "A股证券", color: "#ef4444", codes: ["sh512880"] },
-  { name: "A股宽基/成长", color: "#2563eb", codes: ["sh510300", "sh510500", "sh512100", "sz159915"] },
-  { name: "安全底座(货基/短融)", color: "#0ea5e9", codes: ["sh511880", "sh511360", "sh511220"] },
-  { name: "现金 Cash", color: "#94a3b8", codes: ["CASH"] },
-];
-
 function aggregateMonthlyWeights(dates, weightsDict) {
   const months = [];
   const monthBuckets = {};
@@ -1589,209 +1371,6 @@ function aggregateMonthlyWeights(dates, weightsDict) {
     mWeights[c] = months.map(ym => monthBuckets[ym].sums[c] / monthBuckets[ym].count);
   });
   return { months, mWeights };
-}
-
-function drawV4MacroMonthlyCanvas(canvasEl, tipEl, legendEl, bt) {
-  const { months, mWeights } = aggregateMonthlyWeights(bt.dates, bt.winner_daily_weights);
-  const allCodes = Object.keys(mWeights);
-  const n = months.length;
-
-  legendEl.innerHTML = V4_MACRO_BUCKETS.map(b => {
-    const cols = b.codes.filter(c => bt.winner_daily_weights[c]);
-    const avg = cols.reduce((acc, c) => acc + bt.winner_daily_weights[c].reduce((s, v) => s + v, 0) / bt.dates.length, 0) * 100;
-    return `<span><i class="legend-dot" style="background:${b.color}"></i>${b.name} ${avg.toFixed(1)}%</span>`;
-  }).join("");
-
-  canvasEl.style.height = "280px";
-  const cssW = canvasEl.parentElement.clientWidth || 880;
-  const cssH = 280;
-  const dpr = window.devicePixelRatio || 1;
-  canvasEl.width = Math.floor(cssW * dpr);
-  canvasEl.height = Math.floor(cssH * dpr);
-  const ctx = canvasEl.getContext("2d");
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, cssW, cssH);
-
-  const pad = { l: 46, r: 16, t: 14, b: 26 };
-  const plotW = cssW - pad.l - pad.r;
-  const plotH = cssH - pad.t - pad.b;
-
-  for (let i = 0; i < n; i++) {
-    const x0 = pad.l + (i / n) * plotW;
-    const bw = Math.max(2.0, (plotW / n) - 1.0);
-    let cum = 0;
-    for (const b of V4_MACRO_BUCKETS) {
-      const cols = b.codes.filter(c => mWeights[c]);
-      const w = cols.reduce((s, c) => s + mWeights[c][i], 0);
-      if (w <= 0.001) continue;
-      const yTop = pad.t + (1 - Math.min(1, cum + w)) * plotH;
-      const yBot = pad.t + (1 - cum) * plotH;
-      ctx.fillStyle = b.color;
-      ctx.globalAlpha = b.name === "现金 Cash" ? 0.52 : 0.94;
-      ctx.fillRect(x0, yTop, bw, Math.max(0.8, yBot - yTop));
-      cum += w;
-    }
-  }
-  ctx.globalAlpha = 1.0;
-
-  ctx.strokeStyle = "rgba(255,255,255,0.16)";
-  ctx.fillStyle = "#8ea0bf";
-  ctx.font = "11px sans-serif";
-  ctx.textAlign = "right";
-  [0, 0.5, 1.0].forEach(p => {
-    const y = pad.t + (1 - p) * plotH;
-    ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(cssW - pad.r, y); ctx.stroke();
-    ctx.fillText((p * 100).toFixed(0) + "%", pad.l - 6, y + 4);
-  });
-  ctx.textAlign = "center";
-  [0, Math.floor((n - 1) * 0.33), Math.floor((n - 1) * 0.66), n - 1].forEach(idx => {
-    ctx.fillText(months[idx], pad.l + ((idx + 0.5) / n) * plotW, cssH - 7);
-  });
-
-  if (bt.splits) {
-    [["val", "Val"], ["oos", "OOS"]].forEach(([k, lbl]) => {
-      const startM = bt.splits[k]?.[0]?.slice(0, 7);
-      const idx = months.findIndex(m => m >= startM);
-      if (idx > 0) {
-        const sx = pad.l + (idx / n) * plotW;
-        ctx.save(); ctx.setLineDash([4, 3]); ctx.strokeStyle = "#ffffff";
-        ctx.beginPath(); ctx.moveTo(sx, pad.t); ctx.lineTo(sx, pad.t + plotH); ctx.stroke();
-        ctx.fillStyle = "#ffffff"; ctx.textAlign = "left";
-        ctx.fillText(" " + lbl, sx + 2, pad.t + 12); ctx.restore();
-      }
-    });
-  }
-
-  const onMove = (clientX) => {
-    const rect = canvasEl.getBoundingClientRect();
-    const relX = clientX - rect.left;
-    let idx = Math.floor(((relX - pad.l) / plotW) * n);
-    idx = Math.max(0, Math.min(n - 1, idx));
-    let html = `<div><b>${months[idx]} 月均持仓</b></div>`;
-    const items = allCodes.map(c => ({ c, v: (mWeights[c][idx] || 0) * 100 }))
-      .filter(x => x.v >= 1.0 || x.c === "CASH")
-      .sort((a, b) => (a.c === "CASH" ? -1 : b.v - a.v));
-    items.forEach(x => {
-      html += `<div style="color:${ASSET_COLORS[x.c] || '#e6edf7'}">${assetName(x.c)}: ${x.v.toFixed(1)}%</div>`;
-    });
-    tipEl.innerHTML = html;
-    tipEl.style.display = "block";
-    tipEl.style.left = (relX > rect.width * 0.65 ? Math.max(8, relX - 195) : relX + 12) + "px";
-    tipEl.style.top = "10px";
-  };
-  canvasEl.onmousemove = (e) => onMove(e.clientX);
-  canvasEl.ontouchmove = (e) => { if (e.touches[0]) onMove(e.touches[0].clientX); };
-  canvasEl.onmouseleave = () => { tipEl.style.display = "none"; };
-}
-
-function drawV4SwimlaneCanvas(canvasEl, tipEl, legendEl, bt) {
-  const { months, mWeights } = aggregateMonthlyWeights(bt.dates, bt.winner_daily_weights);
-  const etfCodes = Object.keys(mWeights).filter(c => c !== "CASH");
-  etfCodes.sort((a, b) => {
-    const ma = bt.winner_daily_weights[a].reduce((s, v) => s + v, 0);
-    const mb = bt.winner_daily_weights[b].reduce((s, v) => s + v, 0);
-    return mb - ma;
-  });
-  const laneCodes = ["CASH", ...etfCodes];
-  const nLanes = laneCodes.length;
-  const n = months.length;
-
-  legendEl.innerHTML = `<span style="color:#cbd5e1">每行独立展示单个标的月均仓位高度 (0%~100%)，彻底解决多颜色叠压看不清的问题</span>`;
-
-  const rowH = 30;
-  const cssH = nLanes * rowH + 38;
-  canvasEl.style.height = cssH + "px";
-  const cssW = canvasEl.parentElement.clientWidth || 880;
-  const dpr = window.devicePixelRatio || 1;
-  canvasEl.width = Math.floor(cssW * dpr);
-  canvasEl.height = Math.floor(cssH * dpr);
-  const ctx = canvasEl.getContext("2d");
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, cssW, cssH);
-
-  const pad = { l: 158, r: 16, t: 10, b: 26 };
-  const plotW = cssW - pad.l - pad.r;
-
-  for (let r = 0; r < nLanes; r++) {
-    const code = laneCodes[r];
-    const yTop = pad.t + r * rowH;
-    const laneH = rowH - 5;
-    ctx.fillStyle = r % 2 === 0 ? "rgba(255,255,255,0.03)" : "rgba(255,255,255,0.015)";
-    ctx.fillRect(pad.l, yTop, plotW, laneH);
-
-    const avg = (bt.winner_daily_weights[code].reduce((s, v) => s + v, 0) / bt.dates.length) * 100;
-    ctx.fillStyle = code === "CASH" ? "#cbd5e1" : "#e6edf7";
-    ctx.font = "11px sans-serif";
-    ctx.textAlign = "right";
-    ctx.fillText(`${assetName(code)} ${avg.toFixed(1)}%`, pad.l - 8, yTop + laneH - 7);
-
-    const col = ASSET_COLORS[code] || "#3b82f6";
-    for (let i = 0; i < n; i++) {
-      const w = mWeights[code][i] || 0;
-      if (w <= 0.002) continue;
-      const x0 = pad.l + (i / n) * plotW;
-      const bw = Math.max(2.0, (plotW / n) - 0.8);
-      const bh = Math.max(1.5, w * laneH);
-      ctx.fillStyle = col;
-      ctx.globalAlpha = code === "CASH" ? 0.72 : 0.94;
-      ctx.fillRect(x0, yTop + laneH - bh, bw, bh);
-    }
-  }
-  ctx.globalAlpha = 1.0;
-
-  ctx.fillStyle = "#8ea0bf";
-  ctx.font = "11px sans-serif";
-  ctx.textAlign = "center";
-  [0, Math.floor((n - 1) * 0.33), Math.floor((n - 1) * 0.66), n - 1].forEach(idx => {
-    ctx.fillText(months[idx], pad.l + ((idx + 0.5) / n) * plotW, cssH - 7);
-  });
-
-  if (bt.splits) {
-    [["val", "Val"], ["oos", "OOS"]].forEach(([k, lbl]) => {
-      const startM = bt.splits[k]?.[0]?.slice(0, 7);
-      const idx = months.findIndex(m => m >= startM);
-      if (idx > 0) {
-        const sx = pad.l + (idx / n) * plotW;
-        ctx.save(); ctx.setLineDash([4, 3]); ctx.strokeStyle = "rgba(255,255,255,0.75)";
-        ctx.beginPath(); ctx.moveTo(sx, pad.t); ctx.lineTo(sx, cssH - pad.b); ctx.stroke();
-        ctx.restore();
-      }
-    });
-  }
-
-  const onMove = (clientX) => {
-    const rect = canvasEl.getBoundingClientRect();
-    const relX = clientX - rect.left;
-    let idx = Math.floor(((relX - pad.l) / plotW) * n);
-    idx = Math.max(0, Math.min(n - 1, idx));
-    let html = `<div><b>${months[idx]} 月均持仓</b></div>`;
-    laneCodes.forEach(c => {
-      const v = (mWeights[c][idx] || 0) * 100;
-      if (v >= 1.0 || c === "CASH") {
-        html += `<div style="color:${ASSET_COLORS[c] || '#e6edf7'}">${assetName(c)}: ${v.toFixed(1)}%</div>`;
-      }
-    });
-    tipEl.innerHTML = html;
-    tipEl.style.display = "block";
-    tipEl.style.left = (relX > rect.width * 0.65 ? Math.max(8, relX - 195) : relX + 12) + "px";
-    tipEl.style.top = "10px";
-  };
-  canvasEl.onmousemove = (e) => onMove(e.clientX);
-  canvasEl.ontouchmove = (e) => { if (e.touches[0]) onMove(e.touches[0].clientX); };
-  canvasEl.onmouseleave = () => { tipEl.style.display = "none"; };
-}
-
-function renderV4Holdings() {
-  const bt = DATA.backtest;
-  if (!bt || !bt.winner_daily_weights) return;
-  const cEl = document.getElementById("v4-hold-canvas");
-  const tEl = document.getElementById("v4-hold-tip");
-  const lEl = document.getElementById("v4-hold-legend");
-  if (v4HoldMode === "lane") {
-    drawV4SwimlaneCanvas(cEl, tEl, lEl, bt);
-  } else {
-    drawV4MacroMonthlyCanvas(cEl, tEl, lEl, bt);
-  }
 }
 
 function renderD4Holdings() {
@@ -2023,7 +1602,6 @@ function renderDividendSection() {
 }
 
 window.addEventListener("resize", () => {
-  if (!document.getElementById("tab-backtest").classList.contains("hidden")) renderV4Holdings();
   if (!document.getElementById("tab-dividend").classList.contains("hidden")) renderD4Holdings();
 });
 
@@ -2262,7 +1840,7 @@ function renderGuideSection() {
       "省心核卫配置 + 平滑降波动（原版不动）",
       "同上（核心仓位 + 卫星轮动）",
       "每周检查1次（平均约6.8天动1次）",
-      "8年 +24.7%/-14.0%<br/>12.5年 +22.3%/-20.2%<br/>19年 +16.8%/-22.8%",
+      "<span style='white-space:nowrap;'>8年 +24.7%/-14.0%</span><br/><span style='white-space:nowrap;'>12.5年 +22.3%/-20.2%</span><br/><span style='white-space:nowrap;'>19年 +16.8%/-22.8%</span>",
       "1万起（低门槛）",
       fmtHold("m4_weekly"),
     ],
@@ -2280,7 +1858,7 @@ function renderGuideSection() {
       "央国企 Top4 + MA120慢熊半仓 + 20股池下行波动急杀熔断",
       "A股 7 行业 20 龙头中选 Top4 (≤2只/行业)",
       "每20交易日(月度) + 双护盾/排雷/止盈",
-      "8年 +22.7%/-18.0%<br/>12.5年 +23.3%/-25.1%<br/>19年 +16.2%/-25.1%<br/><span style='font-size:0.72rem;color:#94a3b8;'>(均已扣FIFO红利税)</span>",
+      "<span style='white-space:nowrap;'>8年 +22.7%/-18.0%</span><br/><span style='white-space:nowrap;'>12.5年 +23.3%/-25.1%</span><br/><span style='white-space:nowrap;'>19年 +16.2%/-25.1%</span><br/><span style='font-size:0.72rem;color:#94a3b8;white-space:nowrap;'>(均已扣FIFO红利税)</span>",
       "3万–5万+（贪心凑整减少现金拖累）",
       ahHoldTxt + (ah.dvol_breaker_active ? " [🚨急杀熔断0%]" : (ah.shield_active ? " [🛡️广度护盾半仓]" : "")),
     ],
@@ -2289,7 +1867,7 @@ function renderGuideSection() {
       "跨资产低相关合成（进攻+防回撤主力）",
       "50% ②周频冠军M4 + 50% ④高股息Top4(双护盾)",
       "随 ②、④ 各自节奏同步合成",
-      "8年 +24.4%/-11.2% (Sh 1.62)<br/>12.5年 +23.3%/-13.7% (Sh 1.60)<br/>19年 +16.8%/-14.7% (Sh 1.26)",
+      "<span style='white-space:nowrap;'>8年 +24.4%/-11.2% (Sh 1.62)</span><br/><span style='white-space:nowrap;'>12.5年 +23.3%/-13.7% (Sh 1.60)</span><br/><span style='white-space:nowrap;'>19年 +16.8%/-14.7% (Sh 1.26)</span>",
       "无独立持仓（按总资金对半分跟 ② 和 ④）",
       "纯加权合成曲线 · 无独立持仓",
     ],
@@ -2418,12 +1996,12 @@ function renderAhSection() {
   const brkOn = Boolean(ah.dvol_breaker_active);
 
   document.getElementById("ah-kpis").innerHTML = [
-    [`10年期中国国债 (${macro.bond_date || "-"})`, `${cn10y.toFixed(2)}%`, "无风险利率锚（计算股债利差）"],
-    [`当前 Top${topH.length} 平均股息率`, `${avgDy.toFixed(2)}%`, `相对国债利差 +${(avgDy - cn10y).toFixed(2)}% · 覆盖 ${nSec}/7 行业`],
-    [`MA120 慢熊广度护盾 (<35%降半仓)`, `${bPct.toFixed(0)}% (${bCnt}/20)`, shOn ? "🛡️ 当前触发防御半仓(50%权益)" : "🟢 当前满仓进攻(100%权益)"],
-    [`20股池下行波动熔断 (>24%清仓/<18%恢复)`, `${dvPct.toFixed(2)}%`, brkOn ? "🚨 当前触发急杀熔断(0%权益)" : "🟢 当前波动正常（无误伤）"],
-    [`月度调仓倒计时 (20交易日)`, `距下次 ${ah.days_to_next_rebal ?? "-"} 天`, `上次调仓: ${ah.last_rebal_date || "-"}`],
-  ].map(([l, v, s]) => `<div class="card" style="margin-bottom:0"><div class="kpi-label">${l}</div><div class="kpi-val" style="font-size:1.15rem">${v}</div><div class="kpi-sub">${s}</div></div>`).join("");
+    [`10Y 中国国债 (${macro.bond_date || "-"})`, `${cn10y.toFixed(2)}%`, "无风险利率锚（计算股债利差）"],
+    [`Top${topH.length} 平均股息率`, `${avgDy.toFixed(2)}%`, `利差 +${(avgDy - cn10y).toFixed(2)}% · 覆盖 ${nSec}/7 行业`],
+    [`MA120 慢熊护盾 (<35%半仓)`, `${bPct.toFixed(0)}% (${bCnt}/20)`, shOn ? "🛡️ 防御半仓 (50%权益)" : "🟢 满仓进攻 (100%权益)"],
+    [`急杀熔断 (>24%清仓/<18%恢复)`, `${dvPct.toFixed(2)}%`, brkOn ? "🚨 急杀熔断 (0%权益)" : "🟢 波动正常（无误伤）"],
+    [`月度调仓倒计时 (20交易日)`, `距下次 ${ah.days_to_next_rebal ?? "-"} 天`, `上次调仓 ${ah.last_rebal_date || "-"}`],
+  ].map(([l, v, s]) => `<div class="card" style="margin-bottom:0"><div class="kpi-label" style="white-space:nowrap;">${l}</div><div class="kpi-val" style="font-size:1.18rem">${v}</div><div class="kpi-sub" style="white-space:nowrap;">${s}</div></div>`).join("");
 
   document.getElementById("ah-summary-box").innerHTML =
     `<b>模型名称：</b>${ah.model_name || "V5 + 鳄鱼两精华 · Top4/Cap2 + 双护盾(广度+急杀熔断 · 20交易日)"} &nbsp;|&nbsp; ` +
@@ -2540,12 +2118,11 @@ renderHeaderAndKpis();
 renderPaperSection();
 renderGuideSection();
 renderAhSection();
-renderBacktestSection();
 renderDividendSection();
 renderAllWeatherSection();
 (function() {
   const h = (location.hash || "").replace("#", "");
-  if (["paper", "guide", "ah", "backtest", "dividend", "allweather"].includes(h)) {
+  if (["paper", "guide", "ah", "dividend", "allweather"].includes(h)) {
     switchTab(h);
   }
 })();

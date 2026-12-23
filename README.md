@@ -35,7 +35,7 @@
   - `ah_data_fetcher.py`：A 股高股息 20 龙头数据引擎（**多源自动容灾 + `fund_meta.json` 日期元数据缓存**）。
   - `ah_signal_model.py`：`V5 + 鳄鱼两精华 · Top4/Cap2 + 双护盾(广度+急杀熔断 · 20交易日)` 选股模型、双口径 5 层反过拟合验证、事件检测与独立看板生成。
   - `paper_trader.py`：**4×10 万元实盘级模拟盘 + ⭐第5策略双核50/50合成曲线**（100 股整数手、余钱贪心凑整、买一/卖一盘口成交、个股卖出万 5 印花税、除息分红入账与 **FIFO 差异化红利税**自动补扣、相对纳指/沪深300 实时收益率对比、双核 60/40 仓位失衡邮件头自动预警）+ **纯 SMTP 统一五策略邮件引擎**。
-  - `dashboard.py`：生成完全离线、零外部 CDN 依赖的 `docs/index.html`（6 标签页）。
+  - `dashboard.py`：生成完全离线、零外部 CDN 依赖的 `docs/index.html`（5 标签页，聚焦当前五大运行策略）。
 - `scripts/`
   - `run_daily_paper.py`：每日四策略统一入口（3 ETF 模拟盘 + 故障隔离运行 AH 月度版 + 更新看板 + 统一发信）。
   - `run_ah_signals.py`：高股息 20 龙头独立运行/验证脚本（支持 `--validate`、`--dry-run`、`--test-email`）。

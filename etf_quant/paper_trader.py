@@ -1223,6 +1223,7 @@ def compute_combo_balance(
     light_side = "④ 高股息 Top4(双护盾)" if w_m4 >= 0.50 else "② 周频冠军 M4"
     w_m4_pct = round(w_m4 * 100.0, 1)
     w_ah_pct = round(w_ah * 100.0, 1)
+    m4_r = int(w_m4 * 100.0 + 0.5)
     return {
         "w_m4": round(w_m4, 6),
         "w_ah": round(w_ah, 6),
@@ -1239,7 +1240,7 @@ def compute_combo_balance(
         "light_side": light_side,
         "transfer_pct": round(drift * 100.0, 1),
         "ratio_str": f"{w_m4_pct:.1f}/{w_ah_pct:.1f}",
-        "short_ratio": f"{w_m4*100:.0f}/{w_ah*100:.0f}",
+        "short_ratio": f"{m4_r}/{100 - m4_r}",
     }
 
 
@@ -1286,7 +1287,7 @@ def build_notification_email(
     prem_nq = float(result.get("prem_513100", 0.0))
     prem_sp = float(result.get("prem_513500", 0.0))
     prem_diff = float(result.get("prem_spread", prem_nq - prem_sp))
-    dash_url = os.environ.get("DASHBOARD_URL", "").strip()
+    dash_url = os.environ.get("DASHBOARD_URL", "").strip() or "https://alan757.github.io/etf-quant/"
     quote_src = result.get("quote_source", "tencent")
 
     ah_status = (ah_result or {}).get("status", "")
@@ -1489,8 +1490,8 @@ def build_notification_email(
     if dash_url:
         d_base = dash_url.rstrip("/")
         btn_html = (
-            f'<a href="{html.escape(d_base)}/" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;padding:6px 11px;border-radius:6px;font-size:12px;font-weight:700;margin-left:8px;white-space:nowrap;">打开五策略看板</a>'
-            f'<a href="{html.escape(d_base)}/#guide" style="display:inline-block;background:#f1f5f9;color:#0f172a;border:1px solid #cbd5e1;text-decoration:none;padding:5px 10px;border-radius:6px;font-size:12px;font-weight:600;margin-left:6px;white-space:nowrap;">白话详解</a>'
+            f'<a href="{html.escape(d_base)}/" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;padding:6px 12px;border-radius:6px;font-size:11.5px;font-weight:700;white-space:nowrap;">打开看板 ↗</a>'
+            f'<a href="{html.escape(d_base)}/#guide" style="display:inline-block;background:rgba(255,255,255,0.12);color:#e2e8f0;border:1px solid rgba(255,255,255,0.28);text-decoration:none;padding:5px 10px;border-radius:6px;font-size:11.5px;font-weight:600;margin-left:6px;white-space:nowrap;">白话详解</a>'
         )
 
     # Compact 5-strategy Executive Summary Strip (email-safe table layout)
@@ -1626,7 +1627,20 @@ def build_notification_email(
             "</div>"
         )
 
-    # Comparison table rows: 4 trading accounts + #5 weighted composite + 5 benchmarks
+    if moved_sids:
+        sec1_html = (
+            f'<div style="font-size:14px;font-weight:700;color:#0f172a;margin:4px 0 8px 0;">'
+            f'一、四交易账户调仓前后仓位与操作指令（各 10 万元，附 1 万元参考）{sec1_badge}</div>'
+            f'{cards_html}'
+        )
+    else:
+        sec1_html = (
+            '<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-left:4px solid #16a34a;border-radius:6px;padding:8px 12px;margin-bottom:14px;font-size:12.5px;color:#166534;">'
+            '<b>✅ 今日无需动手：</b>四独立账户（M1 / M4 / S15 / 高股息Top4双护盾）今日均无买卖，保持原仓位；策略⑤为合成曲线。'
+            '</div>'
+        )
+
+    # Comparison table rows: 4 trading accounts + #5 weighted composite + divider + 5 benchmarks
     cmp_rows = []
     for sid, _ in STRATEGY_SPECS:
         si = smap.get(sid)
@@ -1637,12 +1651,12 @@ def build_notification_email(
         cmp_rows.append(
             f'<tr style="background:#f8fafc;">'
             f'<td style="padding:6px 8px;border:1px solid #e2e8f0;font-weight:700;color:#0f172a;white-space:nowrap;">{html.escape(si["name"])}</td>'
-            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;font-weight:700;">{si["equity"]:,.2f}</td>'
-            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;font-weight:700;color:{_pct_color(si["cum_ret"])};">{_fmt_pct_signed(si["cum_ret"])}</td>'
-            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;color:{_pct_color(si["daily_ret"])};">{_fmt_pct_signed(si["daily_ret"])}</td>'
-            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;color:{_pct_color(ex_nq)};">{_fmt_pct_signed(ex_nq)}</td>'
-            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;color:{_pct_color(ex_hs)};">{_fmt_pct_signed(ex_hs)}</td>'
-            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;color:#16a34a;">{si["dd"]*100:.2f}%</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;">{si["equity"]:,.2f}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;color:{_pct_color(si["cum_ret"])};">{_fmt_pct_signed(si["cum_ret"])}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;color:{_pct_color(si["daily_ret"])};">{_fmt_pct_signed(si["daily_ret"])}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;color:{_pct_color(ex_nq)};">{_fmt_pct_signed(ex_nq)}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;color:{_pct_color(ex_hs)};">{_fmt_pct_signed(ex_hs)}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;color:#16a34a;">{si["dd"]*100:.2f}%</td>'
             f'<td style="padding:6px 8px;border:1px solid #e2e8f0;font-size:11.5px;color:#334155;">{html.escape(si["actual_holding"])}</td>'
             f"</tr>"
         )
@@ -1652,15 +1666,19 @@ def build_notification_email(
         cmp_rows.append(
             f'<tr style="background:#fdf2f8;">'
             f'<td style="padding:6px 8px;border:1px solid #fbcfe8;font-weight:700;color:#9d174d;white-space:nowrap;">⭐ {html.escape(combo_sum["name"])}</td>'
-            f'<td style="padding:6px 8px;border:1px solid #fbcfe8;text-align:right;font-weight:700;">{combo_sum["equity"]:,.2f}</td>'
-            f'<td style="padding:6px 8px;border:1px solid #fbcfe8;text-align:right;font-weight:700;color:{_pct_color(combo_sum["cum_ret"])};">{_fmt_pct_signed(combo_sum["cum_ret"])}</td>'
-            f'<td style="padding:6px 8px;border:1px solid #fbcfe8;text-align:right;color:{_pct_color(combo_sum["daily_ret"])};">{_fmt_pct_signed(combo_sum["daily_ret"])}</td>'
-            f'<td style="padding:6px 8px;border:1px solid #fbcfe8;text-align:right;color:{_pct_color(ex_nq)};">{_fmt_pct_signed(ex_nq)}</td>'
-            f'<td style="padding:6px 8px;border:1px solid #fbcfe8;text-align:right;color:{_pct_color(ex_hs)};">{_fmt_pct_signed(ex_hs)}</td>'
-            f'<td style="padding:6px 8px;border:1px solid #fbcfe8;text-align:right;color:#16a34a;">{combo_sum["dd"]*100:.2f}%</td>'
+            f'<td style="padding:6px 8px;border:1px solid #fbcfe8;text-align:right;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;">{combo_sum["equity"]:,.2f}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #fbcfe8;text-align:right;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;color:{_pct_color(combo_sum["cum_ret"])};">{_fmt_pct_signed(combo_sum["cum_ret"])}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #fbcfe8;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;color:{_pct_color(combo_sum["daily_ret"])};">{_fmt_pct_signed(combo_sum["daily_ret"])}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #fbcfe8;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;color:{_pct_color(ex_nq)};">{_fmt_pct_signed(ex_nq)}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #fbcfe8;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;color:{_pct_color(ex_hs)};">{_fmt_pct_signed(ex_hs)}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #fbcfe8;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;color:#16a34a;">{combo_sum["dd"]*100:.2f}%</td>'
             f'<td style="padding:6px 8px;border:1px solid #fbcfe8;font-size:11.5px;color:#9d174d;">加权合成：<b>{html.escape(combo_sum.get("formula", COMBO_SPEC[2]))}</b>（无独立持仓）</td>'
             f"</tr>"
         )
+    cmp_rows.append(
+        '<tr><td colspan="8" style="padding:4px 8px;background:#f1f5f9;border:1px solid #e2e8f0;font-size:10.5px;font-weight:700;color:#64748b;letter-spacing:0.3px;">'
+        '同期静态持有基准对照（同起点 100,000 元）</td></tr>'
+    )
     for bkey, blabel, bhold in BENCH_DISPLAY_ORDER:
         bm = bmap.get(bkey)
         if not bm:
@@ -1670,13 +1688,13 @@ def build_notification_email(
         cmp_rows.append(
             f'<tr style="background:#ffffff;color:#475569;">'
             f'<td style="padding:6px 8px;border:1px solid #e2e8f0;white-space:nowrap;">{html.escape(blabel)}</td>'
-            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;">{bm["equity"]:,.2f}</td>'
-            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;color:{_pct_color(bm["cum_ret"])};">{_fmt_pct_signed(bm["cum_ret"])}</td>'
-            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;color:{_pct_color(bm["daily_ret"])};">{_fmt_pct_signed(bm["daily_ret"])}</td>'
-            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;">{ex_nq_txt}</td>'
-            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;">{ex_hs_txt}</td>'
-            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;">{bm["dd"]*100:.2f}%</td>'
-            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;font-size:11.5px;">{html.escape(bhold)}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;">{bm["equity"]:,.2f}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;color:{_pct_color(bm["cum_ret"])};">{_fmt_pct_signed(bm["cum_ret"])}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;color:{_pct_color(bm["daily_ret"])};">{_fmt_pct_signed(bm["daily_ret"])}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;">{ex_nq_txt}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;">{ex_hs_txt}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;">{bm["dd"]*100:.2f}%</td>'
+            f'<td style="padding:6px 8px;border:1px solid #e2e8f0;font-size:11.5px;white-space:nowrap;">{html.escape(bhold)}</td>'
             f"</tr>"
         )
 
@@ -1762,13 +1780,27 @@ def build_notification_email(
             note_bits.append("过热预警(不追高): " + "、".join(hots))
         pool_note = f'<div style="font-size:11px;color:#64748b;margin-top:5px;">池内风控提示：{" ｜ ".join(note_bits)}</div>' if note_bits else ""
         ah_section_html = f"""
-        <div style="font-size:14px;font-weight:700;color:#0f172a;margin:16px 0 6px 0;">三、第四策略：A股高股息 Top4/Cap2 + 双护盾（广度+急杀下行波动熔断 · 20交易日）</div>
-        <div style="font-size:11.5px;color:#475569;margin-bottom:8px;">
-          信号日 <b>{html.escape(str(ah_live.get('signal_date', '')))}</b> · 中债10Y <b>{macro.get('cn10y', 0.0):.2f}%</b> ·
-          MA120广度 <b>{b_pct:.0f}%({b_cnt}/20)</b> {shield_pill} ·
-          池20日下行波动 <b>{dv_pct:.2f}%</b> {brk_pill} ·
-          Top4平均股息 <b>{avg_dy:.2f}%</b> · 距下次月度调仓 <b>{ah_live.get('days_to_next_rebal', 0)}</b> 交易日
-        </div>
+        <div style="font-size:14px;font-weight:700;color:#0f172a;margin:16px 0 8px 0;">三、第四策略：A股高股息 Top4/Cap2 + 双护盾（广度+急杀熔断 · 20交易日）</div>
+        <table style="width:100%;border-collapse:separate;border-spacing:5px 0;margin:0 -5px 8px -5px;">
+          <tr>
+            <td style="width:22%;padding:6px 8px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">
+              <div style="font-size:10px;color:#64748b;">中债 10Y · 信号日</div>
+              <div style="font-size:12.5px;font-weight:700;color:#0f172a;">{macro.get('cn10y', 0.0):.2f}% <span style="font-size:10.5px;font-weight:400;color:#64748b;">({html.escape(str(ah_live.get('signal_date', '')))})</span></div>
+            </td>
+            <td style="width:26%;padding:6px 8px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">
+              <div style="font-size:10px;color:#64748b;">MA120 慢熊广度</div>
+              <div style="font-size:12.5px;font-weight:700;color:#0f172a;">{b_pct:.0f}%({b_cnt}/20) {shield_pill}</div>
+            </td>
+            <td style="width:26%;padding:6px 8px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">
+              <div style="font-size:10px;color:#64748b;">池 20 日下行波动</div>
+              <div style="font-size:12.5px;font-weight:700;color:#0f172a;">{dv_pct:.2f}% {brk_pill}</div>
+            </td>
+            <td style="width:26%;padding:6px 8px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">
+              <div style="font-size:10px;color:#64748b;">Top4 均息 · 调仓倒计时</div>
+              <div style="font-size:12.5px;font-weight:700;color:#0f172a;">{avg_dy:.2f}% · 距下次 {ah_live.get('days_to_next_rebal', 0)} 天</div>
+            </td>
+          </tr>
+        </table>
         {ah_action_html}
         <div style="overflow-x:auto;">
           <table style="width:100%;border-collapse:collapse;font-size:11.5px;">
@@ -1887,25 +1919,26 @@ def build_notification_email(
 <html lang="zh-CN">
 <head><meta charset="UTF-8" /><title>{html.escape(subject)}</title></head>
 <body style="margin:0;padding:16px;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif;color:#0f172a;">
-  <div style="max-width:880px;margin:0 auto;background:#ffffff;border-radius:10px;padding:18px 20px;border:1px solid #cbd5e1;">
-    <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #0f172a;padding-bottom:10px;margin-bottom:12px;">
-      <div>
-        <div style="font-size:16.5px;font-weight:700;color:#0f172a;">{html.escape(subject)}</div>
-        <div style="font-size:12px;color:#64748b;margin-top:3px;">生成时间: {html.escape(time_bjt)} BJT · 行情源: {html.escape(quote_src)} · 513100溢价 {prem_nq:.2f}% vs 513500溢价 {prem_sp:.2f}% (差 {prem_diff:+.2f}%)</div>
-      </div>
-      <div>{btn_html}</div>
-    </div>
+  <div style="max-width:900px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #cbd5e1;box-shadow:0 4px 16px rgba(15,23,42,0.06);">
+    <table style="width:100%;border-collapse:collapse;background:#0f172a;color:#ffffff;">
+      <tr>
+        <td style="padding:14px 18px;vertical-align:middle;">
+          <div style="font-size:15.5px;font-weight:700;color:#f8fafc;line-height:1.35;">{html.escape(subject)}</div>
+          <div style="font-size:11.5px;color:#94a3b8;margin-top:4px;">生成时间: {html.escape(time_bjt)} BJT · 行情源: {html.escape(quote_src)} · 513100溢价 {prem_nq:.2f}% vs 513500溢价 {prem_sp:.2f}% (差 {prem_diff:+.2f}%)</div>
+        </td>
+        <td style="padding:14px 18px 14px 0;text-align:right;vertical-align:middle;white-space:nowrap;">{btn_html}</td>
+      </tr>
+    </table>
+    <div style="padding:16px 20px;">
 
-    <div style="background:{banner_bg};border:1px solid {banner_bd};border-left:4px solid {banner_bd};border-radius:6px;padding:8px 12px;font-size:12.5px;color:{banner_fg};margin-bottom:14px;">
+    <div style="background:{banner_bg};border:1px solid {banner_bd};border-left:4px solid {banner_bd};border-radius:6px;padding:8px 12px;font-size:12.5px;color:{banner_fg};margin-bottom:12px;">
       {banner_txt}
     </div>
     {combo_imb_banner_html}
     {inact_banner_html}
     {pat_banner_html}
     {exec_strip_html}
-
-    <div style="font-size:14px;font-weight:700;color:#0f172a;margin-bottom:8px;">一、四交易账户调仓前后仓位与操作指令（各 10 万元，附 1 万元参考）{sec1_badge}</div>
-    {cards_html}
+    {sec1_html}
 
     <div style="font-size:14px;font-weight:700;color:#0f172a;margin:14px 0 8px 0;">二、五大策略 vs 静态持有纳指 / 沪深300 实时收益率对比（同起点 100,000 元）</div>
     <div style="overflow-x:auto;">
@@ -1929,6 +1962,7 @@ def build_notification_email(
     {hb_note}
     <div style="margin-top:12px;padding-top:8px;border-top:1px solid #e2e8f0;font-size:11px;color:#94a3b8;">
       免责声明：本邮件由自动化模拟盘脚本生成，仅用于量化策略跟踪与复盘研究，不构成任何投资建议。网站内附「五大策略白话详解」与 20 股完整排位表。
+    </div>
     </div>
   </div>
 </body>
