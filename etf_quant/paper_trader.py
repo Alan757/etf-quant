@@ -114,12 +114,65 @@ def _etf_name(code: str) -> str:
     return code
 
 
+def _ensure_pos_lots(pos: dict[str, Any], default_buy_date: str) -> list[dict[str, Any]]:
+    lots = pos.get("lots")
+    if isinstance(lots, list) and lots:
+        return lots
+    sh = int(pos.get("shares", 0))
+    lots = [{"buy_date": default_buy_date, "shares": sh, "unpaid_dps": 0.0}] if sh > 0 else []
+    pos["lots"] = lots
+    return lots
+
+
+def _calc_fifo_div_tax(
+    pos: dict[str, Any],
+    sell_sh: int,
+    sell_date: str,
+    default_buy_date: str = "2026-12-18",
+) -> float:
+    """Compute CSDC FIFO differential dividend tax on stock sell (<=30d:20%, 31-365d:10%, >365d:0%)."""
+    lots = _ensure_pos_lots(pos, default_buy_date)
+    if sell_sh <= 0 or not lots:
+        return 0.0
+    try:
+        sell_dt = datetime.strptime(sell_date[:10], "%Y-%m-%d").date()
+    except Exception:
+        return 0.0
+    to_sell = int(sell_sh)
+    total_tax = 0.0
+    new_lots: list[dict[str, Any]] = []
+    for lot in lots:
+        l_sh = int(lot.get("shares", 0))
+        if l_sh <= 0:
+            continue
+        if to_sell <= 0:
+            new_lots.append(lot)
+            continue
+        take = min(l_sh, to_sell)
+        rem = l_sh - take
+        to_sell -= take
+        unpaid_dps = float(lot.get("unpaid_dps", 0.0) or 0.0)
+        if unpaid_dps > 0.0:
+            try:
+                buy_dt = datetime.strptime(str(lot.get("buy_date", default_buy_date))[:10], "%Y-%m-%d").date()
+                hold_days = (sell_dt - buy_dt).days
+            except Exception:
+                hold_days = 100
+            rate = 0.20 if hold_days <= 30 else (0.10 if hold_days <= 365 else 0.00)
+            total_tax += take * unpaid_dps * rate
+        if rem > 0:
+            new_lots.append({"buy_date": str(lot.get("buy_date", default_buy_date))[:10], "shares": rem, "unpaid_dps": unpaid_dps})
+    pos["lots"] = new_lots
+    return round(total_tax, 2)
+
+
 def _credit_stock_dividends(
     acct: dict[str, Any],
     trade_date: str,
     prev_run_date: str,
+    default_buy_date: str = "2026-12-18",
 ) -> list[str]:
-    """Automatically credit cash dividends for held A-share stocks on ex-dividend dates."""
+    """Automatically credit cash dividends for held A-share stocks on ex-dividend dates & accrue FIFO unpaid DPS."""
     credited_keys: list[str] = acct.setdefault("credited_dividends", [])
     notes: list[str] = []
     for code, pos in list(acct.get("positions", {}).items()):
@@ -143,6 +196,8 @@ def _credit_stock_dividends(
                 if in_win and dkey not in credited_keys:
                     amt = round(shares * dps, 2)
                     acct["cash"] = round(float(acct["cash"]) + amt, 2)
+                    for lot in _ensure_pos_lots(pos, default_buy_date):
+                        lot["unpaid_dps"] = round(float(lot.get("unpaid_dps", 0.0) or 0.0) + dps, 6)
                     credited_keys.append(dkey)
                     notes.append(f"{_etf_name(code)}分红+{amt:.2f}元({ex_dt})")
         except Exception as exc:
@@ -314,6 +369,7 @@ def _rebalance_account(
     is_stock: bool = False,
     allow_trade: bool = True,
     greedy_fill: bool = False,
+    default_buy_date: str = "2026-12-18",
 ) -> tuple[list[dict[str, Any]], float, float, dict[str, Any], list[str]]:
     """Execute realistic order-book rebalance (SELL at bid1 first, then BUY at ask1, 100-share lots)."""
     positions: dict[str, dict[str, Any]] = acct["positions"]
@@ -382,9 +438,11 @@ def _rebalance_account(
         amount = round(sell_sh * exec_px, 2)
         comm = _calc_commission(amount)
         stamp = round(amount * STOCK_STAMP_DUTY_RATE, 2) if is_stock else 0.0
-        total_fee = round(comm + stamp, 2)
+        div_tax = _calc_fifo_div_tax(positions[code], sell_sh, trade_date, default_buy_date) if is_stock else 0.0
+        total_fee = round(comm + stamp + div_tax, 2)
         avg_cost = float(positions[code]["avg_cost"])
         realized_pnl = round((exec_px - avg_cost) * sell_sh - total_fee, 2)
+        tr_reason = reason + (f" [补扣红利税{div_tax:.2f}元]" if div_tax > 0 else "")
 
         cash = round(cash + amount - total_fee, 2)
         rem_sh = cur_sh - sell_sh
@@ -408,7 +466,7 @@ def _rebalance_account(
                 "amount": amount,
                 "commission": total_fee,
                 "realized_pnl": realized_pnl,
-                "reason": reason,
+                "reason": tr_reason,
             }
         )
 
@@ -453,6 +511,12 @@ def _rebalance_account(
             positions[code]["shares"] = new_sh
             positions[code]["avg_cost"] = round(new_avg, 4)
             positions[code]["last_price"] = float(q["price"])
+            if is_stock:
+                lots = _ensure_pos_lots(positions[code], default_buy_date)
+                if lots and lots[-1].get("buy_date") == trade_date and float(lots[-1].get("unpaid_dps", 0.0) or 0.0) == 0.0:
+                    lots[-1]["shares"] = int(lots[-1]["shares"]) + buy_sh
+                else:
+                    lots.append({"buy_date": trade_date, "shares": buy_sh, "unpaid_dps": 0.0})
         else:
             positions[code] = {
                 "code": code,
@@ -461,6 +525,8 @@ def _rebalance_account(
                 "avg_cost": round((amount + comm) / buy_sh, 4),
                 "last_price": float(q["price"]),
             }
+            if is_stock:
+                positions[code]["lots"] = [{"buy_date": trade_date, "shares": buy_sh, "unpaid_dps": 0.0}]
 
         executed.append(
             {
@@ -529,6 +595,12 @@ def _rebalance_account(
                 positions[code]["shares"] = new_sh
                 positions[code]["avg_cost"] = round((old_sh * old_cost + amount + comm) / new_sh, 4)
                 positions[code]["last_price"] = float(q["price"])
+                if is_stock:
+                    lots = _ensure_pos_lots(positions[code], default_buy_date)
+                    if lots and lots[-1].get("buy_date") == trade_date and float(lots[-1].get("unpaid_dps", 0.0) or 0.0) == 0.0:
+                        lots[-1]["shares"] = int(lots[-1]["shares"]) + buy_sh
+                    else:
+                        lots.append({"buy_date": trade_date, "shares": buy_sh, "unpaid_dps": 0.0})
             else:
                 positions[code] = {
                     "code": code,
@@ -537,6 +609,8 @@ def _rebalance_account(
                     "avg_cost": round((amount + comm) / buy_sh, 4),
                     "last_price": float(q["price"]),
                 }
+                if is_stock:
+                    positions[code]["lots"] = [{"buy_date": trade_date, "shares": buy_sh, "unpaid_dps": 0.0}]
             # Merge into existing BUY record for the same code to keep trade log crisp
             merged = False
             for tr in executed:
@@ -699,7 +773,12 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
                     "up_limit": 0.0,
                     "down_limit": 0.0,
                 }
-        div_notes = _credit_stock_dividends(ah_acct, trade_date, prev_run_date)
+        div_notes = _credit_stock_dividends(
+            ah_acct,
+            trade_date,
+            prev_run_date,
+            default_buy_date=(state.get("start_date") or "2026-12-18"),
+        )
         ah_top = [s for s in ah_sigs if float(s.get("target_weight", 0.0)) >= 0.01]
         w_ah = {s["code"]: round(float(s["target_weight"]), 4) for s in ah_top}
         ev_list = list(ah_events.get("triggered") or [])
@@ -775,6 +854,7 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
             is_stock=(sid == "ah_div20"),
             allow_trade=(ah_allow_trade if sid == "ah_div20" else True),
             greedy_fill=(sid == "ah_div20"),
+            default_buy_date=(state.get("start_date") or "2026-12-18"),
         )
         all_trades.extend(trades)
 
@@ -1774,7 +1854,7 @@ def build_notification_email(
             f'<b>② 周频冠军 M4 {imb_w_m4:.1f}% / ④ 高股息 Top4(双护盾) {imb_w_ah:.1f}%</b>。'
             f'建议将超配的 <b>{html.escape(c_bal["heavy_side"])}</b> 约 <b>{c_bal["transfer_pct"]:.1f}%</b> 总资金划转至 '
             f'<b>{html.escape(c_bal["light_side"])}</b>（或用新增资金优先补仓 <b>{html.escape(c_bal["light_side"])}</b>），恢复 50/50 平衡。'
-            f'<span style="font-size:11.5px;display:block;margin-top:3px;">回测依据：12.5 年（2014–2026）仅触发 2 次，年化 +23.52%、最大回撤由 -15.56% 压至 -13.79%，修复期由 125 天缩至 69 天；触发后模拟盘自动按 50/50 复位，避免重复刷屏。</span>'
+            f'<span style="font-size:11.5px;display:block;margin-top:3px;">回测依据（已扣严格FIFO红利税）：12.5 年（2014–2026）仅触发 2 次，年化 +23.26%、最大回撤由 -15.56% 压至 -13.73%，修复期由 125 天缩至 69 天；触发后模拟盘自动按 50/50 复位，避免重复刷屏。</span>'
             f'</div>'
         )
 

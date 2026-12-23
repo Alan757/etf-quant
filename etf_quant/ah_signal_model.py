@@ -573,6 +573,109 @@ def _build_true_tr_mat(
     return true_r
 
 
+def _compute_fifo_after_tax_nav(
+    ds: dict[str, Any],
+    frames: dict[str, pd.DataFrame],
+    specs: list[AssetSpec],
+    w_mat: pd.DataFrame,
+    ret_mat: pd.DataFrame,
+    dates: list[str],
+    *,
+    cost_rate: float = 0.0015,
+    cash_yield_annual: float = 0.022,
+) -> pd.Series:
+    """Compute strict CSDC FIFO differential dividend-tax after-tax NAV series.
+
+    Tax tiers on sell date (calendar holding days from buy lot):
+      - <= 30 days: 20%
+      - 31..365 days: 10%
+      - > 365 days: 0%
+    Adjusts FIFO lots ONLY on actual trade days (avoids spurious daily drift turnover).
+    """
+    codes = [s.code for s in specs]
+    if not dates:
+        return pd.Series(dtype=float)
+    exec_w = w_mat.reindex(dates).shift(1).fillna(0.0)
+    raw_mat = pd.DataFrame(index=dates, columns=codes, dtype=float)
+    div_mat = pd.DataFrame(0.0, index=dates, columns=codes, dtype=float)
+    d0, d1 = dates[0], dates[-1]
+    for sp in specs:
+        c = sp.code
+        df_c = frames[c].set_index("date")
+        raw_mat[c] = df_c["raw_close"].reindex(dates).ffill().bfill()
+        ddf = ds["assets"][c].get("dividends")
+        if ddf is not None and not ddf.empty:
+            work = ddf.dropna(subset=["ex_date", "dps_rmb"]).copy()
+            work["ex_date"] = work["ex_date"].astype(str).str[:10]
+            for ex, dps in work.groupby("ex_date")["dps_rmb"].sum().items():
+                if d0 <= ex <= d1 and float(dps) > 0:
+                    mapped = next((dt for dt in dates if dt >= ex), None)
+                    if mapped is not None:
+                        div_mat.loc[mapped, c] += float(dps)
+
+    daily_cash_r = (1.0 + cash_yield_annual) ** (1.0 / 252.0) - 1.0
+    dt_objs = [pd.Timestamp(d) for d in dates]
+    rm_vals = ret_mat.reindex(dates)[codes].fillna(0.0).to_numpy()
+    ew_vals = exec_w[codes].to_numpy()
+    raw_vals = raw_mat[codes].to_numpy()
+    div_vals = div_mat[codes].to_numpy()
+
+    # FIFO lots per stock: list of [buy_dt, shares, unpaid_dps_sum]
+    lots: dict[int, list[list[Any]]] = {j: [] for j in range(len(codes))}
+    nav = 1.0
+    nav_arr = np.empty(len(dates), dtype=float)
+    prev_w = np.zeros(len(codes), dtype=float)
+    for i in range(len(dates)):
+        dt = dt_objs[i]
+        w_cur = ew_vals[i]
+        dw_row = float(np.abs(w_cur - prev_w).sum())
+        cw = max(0.0, 1.0 - float(w_cur.sum()))
+        day_r_pre = float((w_cur * rm_vals[i]).sum()) + cw * daily_cash_r - dw_row * cost_rate
+
+        tax_today = 0.0
+        if dw_row > 1e-6:
+            for j in range(len(codes)):
+                if abs(w_cur[j] - prev_w[j]) <= 1e-6:
+                    continue
+                px_ref = raw_vals[i - 1, j] if (i > 0 and raw_vals[i - 1, j] > 0) else raw_vals[i, j]
+                if not np.isfinite(px_ref) or px_ref <= 0:
+                    continue
+                target_sh = (w_cur[j] * nav) / px_ref if w_cur[j] > 1e-9 else 0.0
+                cur_sh = sum(lot[1] for lot in lots[j])
+                diff_sh = target_sh - cur_sh
+                if diff_sh > 1e-12:
+                    b_dt = dt_objs[i - 1] if i > 0 else dt
+                    lots[j].append([b_dt, diff_sh, 0.0])
+                elif diff_sh < -1e-12:
+                    to_sell = -diff_sh
+                    new_lots: list[list[Any]] = []
+                    for lot in lots[j]:
+                        if to_sell <= 1e-12:
+                            new_lots.append(lot)
+                            continue
+                        take = min(lot[1], to_sell)
+                        rem = lot[1] - take
+                        to_sell -= take
+                        if lot[2] > 0.0:
+                            hold_days = (dt - lot[0]).days
+                            rate = 0.20 if hold_days <= 30 else (0.10 if hold_days <= 365 else 0.00)
+                            tax_today += take * lot[2] * rate
+                        if rem > 1e-12:
+                            new_lots.append([lot[0], rem, lot[2]])
+                    lots[j] = new_lots
+
+        for j in range(len(codes)):
+            dps = div_vals[i, j]
+            if dps > 0.0 and lots[j]:
+                for lot in lots[j]:
+                    lot[2] += dps
+
+        nav = max(1e-6, nav * (1.0 + day_r_pre) - tax_today)
+        nav_arr[i] = nav
+        prev_w = w_cur
+    return pd.Series(nav_arr, index=dates, dtype=float)
+
+
 def _eval_portfolio(
     ds: dict[str, Any],
     params: dict[str, Any],
@@ -611,9 +714,20 @@ def _eval_portfolio(
     exec_w = w_mat.shift(1).fillna(0.0)
     dw = exec_w.diff().abs().fillna(0.0).sum(axis=1)
     to_yr = float(dw.sum() / max(len(rot["dates"]) / 252.0, 0.1))
-    cash_w = (1.0 - exec_w.sum(axis=1)).clip(lower=0.0) if use_true_tr else 0.0
-    daily_cash_r = ((1.0 + cash_yield_annual) ** (1.0 / 252.0) - 1.0) if use_true_tr else 0.0
-    port_r = (exec_w * ret_mat.fillna(0.0)).sum(axis=1) + cash_w * daily_cash_r - dw * cost_rate
+    if use_true_tr:
+        port_nav = _compute_fifo_after_tax_nav(
+            ds,
+            frames,
+            use_specs,
+            w_mat,
+            ret_mat,
+            rot["dates"],
+            cost_rate=cost_rate,
+            cash_yield_annual=cash_yield_annual,
+        )
+        port_r = port_nav.pct_change().fillna(0.0)
+    else:
+        port_r = (exec_w * ret_mat.fillna(0.0)).sum(axis=1) - dw * cost_rate
     bh_r = ret_mat.mean(axis=1).fillna(0.0)
 
     def _seg(rs: pd.Series, rb: pd.Series, ws: pd.Series) -> tuple[dict[str, float], dict[str, float]]:
@@ -852,14 +966,14 @@ def _write_validation_markdown(val: dict[str, Any]) -> None:
         f"- 生成时间: `{val['generated_at_bjt']} BJT`",
         "- 战略聚焦: 纯 **A 股 7 大行业 20 只高股息核心龙头**（电力公用 / 银行 / 煤炭 / 油气 / 通信 / 交运收租 / 消费家电）。",
         "- 核心规则: 严格因果（`NOTICE_DATE` 公告日 + 除息日 + `T+1` 执行 + 单边 `15bps` 成本）；**1/3 价值安全垫（含鳄鱼精华①自身 3 年股息率历史分位） + 1/3 分红质量 + 1/3 平滑趋势（`Slope*R²` + 双均线）**，叠加 **Top4 持股 / Top7 缓冲 / 单行业≤2只 / 月度（20交易日）调仓 / 双护盾（MA120 慢熊广度<35%降至半仓 + 20股池20日下行波动>24%急杀熔断空仓/<18%恢复） / 鳄鱼精华②超涨失光环减半轮换 + 反波动配权（单股上限35%）**。",
-        "- 双口径透明度: 同时呈现 **真实含息口径（`raw_close + 除息日现金分红 + 现金 2.2% 年化`）** 与 **保守 `hfq` 复权口径**（5 组均匀错位起始日 0/4/8/12/16 平均）。",
+        "- 双口径透明度: 同时呈现 **真实含息·税后口径（`raw_close + 除息日现金分红 - 中国结算FIFO差异化红利税(≤30天20%/31-365天10%/>365天0%) + 现金 2.2% 年化`）** 与 **保守 `hfq` 复权口径**（5 组均匀错位起始日 0/4/8/12/16 平均）。",
         "",
     ]
     if pt:
         lines.extend([
-            "## 一（A）、真实含息全收益口径（`raw_close + 除息日分红 + 现金2.2%`，5偏移均值）",
+            "## 一（A）、真实含息·税后全收益口径（`raw_close + 除息分红 - 严格FIFO红利税 + 现金2.2%`，5偏移均值）",
             "",
-            "| 区间 | **Top4+双护盾(含息)** | 20股等权(含息) | 中证红利(H00922) | **策略夏普** | **策略回撤** | **Calmar** | 平均权益仓位 |",
+            "| 区间 | **Top4+双护盾(含息税后)** | 20股等权(含息) | 中证红利(H00922) | **策略夏普** | **策略回撤** | **Calmar** | 平均权益仓位 |",
             "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
         ])
         for seg, slabel in (("full", "全样本 2019-2026"), ("early", "前半段 2019-2022"), ("oos", "样本外 2023-2026")):
@@ -898,7 +1012,7 @@ def _write_validation_markdown(val: dict[str, Any]) -> None:
         lines.extend(["", "## 二、分年度收益率对比（2019–2026，5 偏移均值）", ""])
         hdr = "| 标的 | " + " | ".join(sorted(yrs.keys())) + " |"
         sep = "| :--- | " + " | ".join("---:" for _ in sorted(yrs.keys())) + " |"
-        row_t = "| **Top4+双护盾(真实含息)** | " + " | ".join(f"{yrs[y]*100:+.1f}%" for y in sorted(yrs.keys())) + " |"
+        row_t = "| **Top4+双护盾(真实含息·税后)** | " + " | ".join(f"{yrs[y]*100:+.1f}%" for y in sorted(yrs.keys())) + " |"
         row_h = "| Top4+双护盾(保守hfq) | " + " | ".join(f"{hfq_yrs[y]*100:+.1f}%" for y in sorted(yrs.keys())) + " |"
         row_c = "| 中证红利(H00922) | " + " | ".join(
             f"{csi_yrs[y]*100:+.1f}%" if y in csi_yrs else "-" for y in sorted(yrs.keys())
@@ -1623,17 +1737,17 @@ def generate_ah_signals_html(
             <div style="margin-top:12px;">
               <h3 style="font-size:13.5px;margin:0 0 6px 0;">分年度收益率（2019–2026，5 偏移均值）</h3>
               <div class="table-wrap"><table><thead><tr><th>标的</th>{yr_cols}</tr></thead><tbody>
-                <tr><td><b>Top4+双护盾(真实含息)</b></td>{yr_t}</tr>
+                <tr><td><b>Top4+双护盾(真实含息·税后)</b></td>{yr_t}</tr>
                 <tr><td>Top4+双护盾(保守hfq)</td>{yr_h}</tr>
                 <tr><td>中证红利(H00922)</td>{yr_c}</tr>
               </tbody></table></div>
             </div>"""
         val_section = f"""
         <section class="card">
-          <h2>二、严格因果回测 &amp; 双口径反过拟合审计 (2019–2026 · 5偏移均值 · T+1执行 · 15bps成本)</h2>
+          <h2>二、严格因果回测 &amp; 双口径反过拟合审计 (2019–2026 · 5偏移均值 · T+1执行 · 15bps成本 · 含严格FIFO红利税)</h2>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>区间</th><th class="num">真实含息年化</th><th class="num">含息回撤</th><th class="num">保守hfq年化</th><th class="num">20股hfq</th><th class="num">中证红利</th><th class="num">hfq夏普</th><th class="num">红利夏普</th><th class="num">hfq回撤</th></tr></thead>
+              <thead><tr><th>区间</th><th class="num">真实含息税后年化</th><th class="num">税后回撤</th><th class="num">保守hfq年化</th><th class="num">20股hfq</th><th class="num">中证红利</th><th class="num">hfq夏普</th><th class="num">红利夏普</th><th class="num">hfq回撤</th></tr></thead>
               <tbody>{''.join(p_rows)}</tbody>
             </table>
           </div>
