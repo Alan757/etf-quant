@@ -1359,14 +1359,16 @@ def build_notification_email(
     if inact_warn:
         t_lines.append(
             f"⏰ GitHub 60天防停用续期提醒: 上次人工提交 {inact_last}（已过 {inact_days} 天，距自动停用仅剩 {inact_left} 天）。"
-            "请花10秒在 GitHub 网页微调 README.md 并提交一次（仅点 Run workflow 可能无法重置60天计时；若已停用需先点 Enable workflow）。"
+            "请花10秒打开 https://github.com/Alan757/etf-quant/edit/main/README.md 末尾增删一个空行/空格并点 Commit changes"
+            "（仅点 Run workflow 可能无法重置60天计时；若已停用需先在 https://github.com/Alan757/etf-quant/actions/workflows/daily_paper.yml 点 Enable workflow）。"
         )
     if pat_warn:
         pat_state = f"距到期仅剩 {pat_left} 天" if pat_left > 0 else (f"今日到期" if pat_left == 0 else f"已过期 {abs(pat_left)} 天")
         t_lines.append(
             f"🔑 cron-job.org GitHub Token 续期提醒: 到期日 {pat_exp}（{pat_state}）。"
             "请打开 https://github.com/settings/personal-access-tokens/new 新建 Fine-grained Token（仅勾选 Alan757/etf-quant，Actions: Read and write），"
-            "替换 cron-job.org Header 中的 Authorization: Bearer ...，并在 GitHub 仓库 Settings -> Variables 更新 CRON_PAT_EXPIRE_DATE。"
+            "前往 https://console.cron-job.org/jobs 替换 Header 中的 Authorization: Bearer ...，"
+            "并在 https://github.com/Alan757/etf-quant/settings/variables/actions 更新 CRON_PAT_EXPIRE_DATE。"
         )
     if imb_warn:
         t_lines.append(
@@ -1822,6 +1824,7 @@ def build_notification_email(
         </div>
         {pool_note}"""
 
+    link_style = "color:#1d4ed8;text-decoration:underline;font-weight:600;"
     inact_banner_html = ""
     if inact_warn:
         ia_bg = "#fef2f2" if inact_left <= 3 else "#fffbeb"
@@ -1832,8 +1835,9 @@ def build_notification_email(
             f'border-radius:6px;padding:9px 12px;font-size:12.5px;color:{ia_fg};margin-bottom:14px;">'
             f'<b>⏰ GitHub 60 天防停用续期提醒：</b>上次人工提交日期为 <b>{html.escape(inact_last)}</b>'
             f'（已过 <b>{inact_days}</b> 天，距自动停用仅剩 <b>{inact_left}</b> 天）。'
-            f'请花 10 秒登录 GitHub 网页，在 <code>README.md</code> 末尾增删一个空行/空格并点 <b>Commit changes</b>，即可可靠重置 60 天计时。'
-            f'<span style="font-size:11.5px;display:block;margin-top:3px;">注：仅点 “Run workflow” 可能无法重置 60 天计时；若已被自动停用，需在 Actions 页面先点 “Enable workflow”。</span>'
+            f'请花 10 秒点此 <a href="https://github.com/Alan757/etf-quant/edit/main/README.md" target="_blank" rel="noopener noreferrer" style="{link_style}">直达编辑 README.md ↗</a>'
+            f'（末尾增删一个空行/空格并点 <b>Commit changes</b>），即可可靠重置 60 天计时。'
+            f'<span style="font-size:11.5px;display:block;margin-top:3px;">注：仅点 “Run workflow” 可能无法重置 60 天计时；若已被自动停用，需先在 <a href="https://github.com/Alan757/etf-quant/actions/workflows/daily_paper.yml" target="_blank" rel="noopener noreferrer" style="{link_style}">Actions 页面 ↗</a> 点 “Enable workflow”。</span>'
             f'</div>'
         )
 
@@ -1852,10 +1856,10 @@ def build_notification_email(
             f'<div style="background:{pt_bg};border:1px solid {pt_bd};border-left:4px solid {pt_bd};'
             f'border-radius:6px;padding:9px 12px;font-size:12.5px;color:{pt_fg};margin-bottom:14px;">'
             f'<b>{pt_title}'
-            f'请前往 <code>github.com/settings/personal-access-tokens/new</code> 新建 Fine-grained Token'
+            f'请前往 <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer" style="{link_style}">新建 Fine-grained Token ↗</a>'
             f'（仅选 <code>Alan757/etf-quant</code>，<code>Actions: Read and write</code>），'
-            f'替换 cron-job.org Header 中的 <code>Authorization: Bearer ...</code>。'
-            f'<span style="font-size:11.5px;display:block;margin-top:3px;">换完后，在 GitHub 仓库 Settings → Secrets and variables → Actions → Variables 更新 <code>CRON_PAT_EXPIRE_DATE</code>（格式 <code>YYYY-MM-DD</code>）即可重置提醒。</span>'
+            f'并打开 <a href="https://console.cron-job.org/jobs" target="_blank" rel="noopener noreferrer" style="{link_style}">cron-job.org ↗</a> 替换 Header 中的 <code>Authorization: Bearer ...</code>。'
+            f'<span style="font-size:11.5px;display:block;margin-top:3px;">换完后，前往 <a href="https://github.com/Alan757/etf-quant/settings/variables/actions" target="_blank" rel="noopener noreferrer" style="{link_style}">GitHub 仓库 Variables 页面 ↗</a> 更新 <code>CRON_PAT_EXPIRE_DATE</code>（格式 <code>YYYY-MM-DD</code>）即可重置提醒。</span>'
             f'</div>'
         )
 
