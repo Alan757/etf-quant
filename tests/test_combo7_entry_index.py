@@ -142,6 +142,52 @@ class TestCombo7EntryIndex(unittest.TestCase):
         finally:
             Path(tmp_js).unlink(missing_ok=True)
 
+    def test_05_email_prioritizes_strategy_2_6_7_together(self) -> None:
+        import copy
+
+        replay = _build_replay_result_for_test()
+        ah = _load_ah_replay_for_test()
+        hs = _load_hs300_replay_for_test()
+
+        # Case A: Heartbeat (no trades) — ② / ⑥ / ⑦ all grouped in Section 1 before Section 2 & 4
+        _, text_a, html_a = build_notification_email(replay, is_heartbeat=True, ah_result=ah, hs300_result=hs)
+        self.assertLess(html_a.index("主力组合专区：策略 ② + 策略 ⑥ + 策略 ⑦"), html_a.index("沪深300高股息 Top4(Pro"))
+        self.assertLess(html_a.index("沪深300高股息 Top4(Pro"), html_a.index("推荐入市指数"))
+        self.assertLess(html_a.index("推荐入市指数"), html_a.index("二、其他策略速览与今日操作"))
+        self.assertLess(html_a.index("二、其他策略速览与今日操作"), html_a.index("三、七大策略"))
+        self.assertLess(html_a.index("三、七大策略"), html_a.index("四、第四策略：A股高股息"))
+        # Plain text ordering matches
+        self.assertLess(text_a.index("主力组合专区：策略 ② + 策略 ⑥ + 策略 ⑦"), text_a.index("沪深300高股息 Top4(Pro"))
+        self.assertLess(text_a.index("沪深300高股息 Top4(Pro"), text_a.index("推荐入市指数"))
+        self.assertLess(text_a.index("推荐入市指数"), text_a.index("二、其他策略今日操作"))
+        self.assertLess(text_a.index("二、其他策略今日操作"), text_a.index("三、七大策略"))
+        self.assertLess(text_a.index("三、七大策略"), text_a.index("四、第四策略：A股高股息"))
+
+        # Case B: Simulated trade on ② (m4_weekly) + ① (m1_daily)
+        r_tr = copy.deepcopy(replay)
+        t_m4 = {
+            "action": "BUY", "code": "sh513100", "name": "纳指ETF_M4模拟", "shares": 1000,
+            "exec_price": 1.50, "amount": 1500.0, "commission": 5.0, "realized_pnl": 0.0,
+        }
+        t_m1 = {
+            "action": "SELL", "code": "sh518880", "name": "黄金ETF_M1模拟", "shares": 500,
+            "exec_price": 6.00, "amount": 3000.0, "commission": 5.0, "realized_pnl": 120.0,
+        }
+        r_tr["executed_trades"] = [t_m4, t_m1]
+        r_tr["summary_by_strat"]["m4_weekly"]["trades_count"] = 1
+        r_tr["summary_by_strat"]["m4_weekly"]["trades"] = [t_m4]
+        r_tr["summary_by_strat"]["m1_daily"]["trades_count"] = 1
+        r_tr["summary_by_strat"]["m1_daily"]["trades"] = [t_m1]
+        _, text_b, html_b = build_notification_email(r_tr, ah_result=ah, hs300_result=hs)
+        sec2_h = html_b.index("二、其他策略速览与今日操作")
+        self.assertLess(html_b.index("纳指ETF_M4模拟"), sec2_h)
+        self.assertGreater(html_b.index("黄金ETF_M1模拟"), sec2_h)
+        self.assertIn("主力今日需操作（共 1 笔）", html_b)
+        self.assertIn("今日需操作（共 1 笔）", html_b)
+        sec2_t = text_b.index("二、其他策略今日操作")
+        self.assertLess(text_b.index("纳指ETF_M4模拟"), sec2_t)
+        self.assertGreater(text_b.index("黄金ETF_M1模拟"), sec2_t)
+
 
 if __name__ == "__main__":
     unittest.main()
