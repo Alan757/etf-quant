@@ -597,6 +597,25 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     <div class="kpi-grid" id="paper-kpis"></div>
     <div class="signal-box" id="signal-box"></div>
     <div id="entry-idx-live-card"></div>
+    <div id="entry-idx-live-drawer" class="card hidden" style="margin-top:-10px;border-top:1px dashed var(--border);border-top-left-radius:0;border-top-right-radius:0;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+        <div class="win-tabs">
+          <button type="button" class="win-btn active" id="live-ei-btn-8y" onclick="setLiveEiWin('8y')">近 8 年 (2019–2026)</button>
+          <button type="button" class="win-btn" id="live-ei-btn-12y" onclick="setLiveEiWin('12y')">12.5 年 (2014–2026)</button>
+          <button type="button" class="win-btn" id="live-ei-btn-19y" onclick="setLiveEiWin('19y')">19 年 (2008–2026)</button>
+        </div>
+        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:0.73rem;color:var(--muted);">
+          <span><i class="legend-dot" style="background:linear-gradient(90deg,#ef4444,#f59e0b,#38bdf8,#22c55e)"></i>评分主线</span>
+          <span><span style="display:inline-block;width:14px;height:0;border-top:2px dashed #a78bfa;margin-right:4px;vertical-align:middle;"></span>策略⑦增长(虚线)</span>
+          <button type="button" class="small-btn" onclick="switchTab('guide')">完整验真 ↗</button>
+        </div>
+      </div>
+      <div id="live-ei-stats" style="display:flex;gap:12px;flex-wrap:wrap;font-size:0.75rem;color:#cbd5e1;margin-bottom:6px;"></div>
+      <div class="chart-wrap" id="entry-idx-live-wrap" style="position:relative;">
+        <svg id="entry-idx-live-svg" viewBox="0 0 920 245" style="width:100%;height:auto;display:block;"></svg>
+        <div id="entry-idx-live-tip" class="tooltip hidden"></div>
+      </div>
+    </div>
 
     <div class="card">
       <div class="card-head">
@@ -744,56 +763,79 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     </div>
 
     <div class="card">
-      <div class="card-head">
-        <div class="card-title">二、策略 ②（M4）与策略 ⑦（双核Pro）全部 19 年持股结构演变图（2008–2026）</div>
+      <div class="card-head" style="gap:10px;flex-wrap:wrap;">
+        <div class="win-tabs" id="gviz-mode-tabs">
+          <button type="button" class="win-btn active" id="gviz-tab-entry" onclick="setGuideViz('entry')">🧭 ⑦ 入市评分曲线</button>
+          <button type="button" class="win-btn" id="gviz-tab-c7" onclick="setGuideViz('c7')">🚀 ⑦ 持股结构演变</button>
+          <button type="button" class="win-btn" id="gviz-tab-m4" onclick="setGuideViz('m4')">🌐 ② M4 持股结构演变</button>
+        </div>
         <div class="win-tabs">
-          <button type="button" class="win-btn active" id="st-btn-19y" onclick="setStructWin('19y')">全部 19 年 (2008–2026)</button>
-          <button type="button" class="win-btn" id="st-btn-12y" onclick="setStructWin('12y')">12.5 年 (2014–2026)</button>
           <button type="button" class="win-btn" id="st-btn-8y" onclick="setStructWin('8y')">近 8 年 (2019–2026)</button>
+          <button type="button" class="win-btn" id="st-btn-12y" onclick="setStructWin('12y')">12.5 年 (2014–2026)</button>
+          <button type="button" class="win-btn active" id="st-btn-19y" onclick="setStructWin('19y')">19 年 (2008–2026)</button>
         </div>
       </div>
-      <div style="font-size:0.82rem;font-weight:700;color:#93c5fd;margin-bottom:4px;">② 周频冠军 M4（周频锁仓 · 2%防碎单）— 月度平均资产配置（合计 100%）</div>
-      <div class="legend" id="struct-m4-legend" style="margin-bottom:6px;font-size:0.75rem;"></div>
-      <div class="chart-wrap" id="struct-m4-wrap" style="position:relative;margin-bottom:14px;">
-        <svg id="struct-m4-svg" viewBox="0 0 920 230" style="width:100%;height:auto;display:block;"></svg>
-        <div id="struct-m4-tip" class="tooltip hidden"></div>
+
+      <div id="gviz-panel-entry">
+        <div id="entry-idx-kpi-strip" style="display:flex;gap:12px;flex-wrap:wrap;font-size:0.76rem;color:#cbd5e1;margin-bottom:8px;padding:6px 10px;background:var(--card-2);border:1px solid var(--border);border-radius:8px;"></div>
+        <div class="legend" style="margin-bottom:6px;font-size:0.74rem;">
+          <span><i class="legend-dot" style="background:linear-gradient(90deg,#ef4444,#f59e0b,#38bdf8,#22c55e)"></i>推荐入市评分 0–100（右轴 · 分档变色）</span>
+          <span><span style="display:inline-block;width:16px;height:0;border-top:2px dashed #a78bfa;margin-right:5px;vertical-align:middle;"></span>策略 ⑦ 增长曲线（左对数轴 · 起点归一1x）</span>
+          <span><i class="legend-dot" style="background:rgba(34,197,94,0.6)"></i>70–100 黄金窗口</span>
+          <span><i class="legend-dot" style="background:rgba(239,68,68,0.6)"></i>0–30 偏热区</span>
+        </div>
+        <div class="chart-wrap" id="entry-idx-wrap" style="position:relative;">
+          <svg id="entry-idx-svg" viewBox="0 0 920 265" style="width:100%;height:auto;display:block;"></svg>
+          <div id="entry-idx-tip" class="tooltip hidden"></div>
+        </div>
+        <div class="cmp-note" style="margin-top:8px;">
+          <b>读图说明：</b>彩色主线为策略 ⑦ 推荐入市指数（0–100，红偏热 / 橙偏温 / 蓝舒适 / 绿黄金）；紫色虚线为策略 ⑦ 同期增长净值曲线（每次切换窗口自动从 <b>1.00x</b> 起算）。19 年视图下 2008–2009 为滚动窗口预热期，虚线收益照常完整展示。
+        </div>
       </div>
-      <div style="font-size:0.82rem;font-weight:700;color:#d8b4fe;margin-bottom:4px;">🚀⑦ 双核 Pro 50/50（穿透到底层：② M4 + ⑥ 沪深300高股息Pro）— 月度平均资产配置（合计 100%）</div>
-      <div class="legend" id="struct-c7-legend" style="margin-bottom:6px;font-size:0.75rem;"></div>
-      <div class="chart-wrap" id="struct-c7-wrap" style="position:relative;">
-        <svg id="struct-c7-svg" viewBox="0 0 920 230" style="width:100%;height:auto;display:block;"></svg>
-        <div id="struct-c7-tip" class="tooltip hidden"></div>
+
+      <div id="gviz-panel-c7" class="hidden">
+        <div style="font-size:0.82rem;font-weight:700;color:#d8b4fe;margin-bottom:4px;">🚀⑦ 双核 Pro 50/50（穿透到底层：② M4 + ⑥ 沪深300高股息Pro）— 月度平均资产配置（合计 100%）</div>
+        <div class="legend" id="struct-c7-legend" style="margin-bottom:6px;font-size:0.75rem;"></div>
+        <div class="chart-wrap" id="struct-c7-wrap" style="position:relative;">
+          <svg id="struct-c7-svg" viewBox="0 0 920 240" style="width:100%;height:auto;display:block;"></svg>
+          <div id="struct-c7-tip" class="tooltip hidden"></div>
+        </div>
+        <div class="cmp-note" style="margin-top:8px;">
+          <b>读图说明：</b>月度日均持仓权重堆叠面积图（悬停查看任意月份占比），合计严格 <b>100%</b>。2008–2014 段 ② 含人民币折算 QQQ/SPY/GLD 代理，⑥ 按历史沪深300成分股半年度滚动（纯现金无城投债）。
+        </div>
       </div>
-      <div class="cmp-note" style="margin-top:10px;">
-        <b>读图说明：</b>以上均为月度日均持仓权重堆叠面积图（鼠标悬停可看任意月份精准占比），每期五类资产合计严格等于 <b>100%</b>。2008–2014 段 ② 含人民币折算 QQQ/SPY/GLD 代理，⑥ 按历史沪深300成分股半年度滚动（纯现金无城投债）。
+
+      <div id="gviz-panel-m4" class="hidden">
+        <div style="font-size:0.82rem;font-weight:700;color:#93c5fd;margin-bottom:4px;">② 周频冠军 M4（周频锁仓 · 2%防碎单）— 月度平均资产配置（合计 100%）</div>
+        <div class="legend" id="struct-m4-legend" style="margin-bottom:6px;font-size:0.75rem;"></div>
+        <div class="chart-wrap" id="struct-m4-wrap" style="position:relative;">
+          <svg id="struct-m4-svg" viewBox="0 0 920 240" style="width:100%;height:auto;display:block;"></svg>
+          <div id="struct-m4-tip" class="tooltip hidden"></div>
+        </div>
+        <div class="cmp-note" style="margin-top:8px;">
+          <b>读图说明：</b>月度日均持仓权重堆叠面积图（悬停查看任意月份占比），合计严格 <b>100%</b>。2008–2014 段含人民币折算 QQQ/SPY/GLD 代理。
+        </div>
       </div>
     </div>
 
-    <div class="card">
-      <div class="card-head">
-        <div class="card-title">二·附：策略 ⑦（双核 Pro）推荐入市指数 · 18年历史验真与精细加权成绩单</div>
-        <div class="win-tabs">
-          <button type="button" class="win-btn active" id="ei-btn-full" onclick="setEntryIdxWin('full')">全周期 (2009–2026)</button>
-          <button type="button" class="win-btn" id="ei-btn-early" onclick="setEntryIdxWin('early')">前半 (2009–2017)</button>
-          <button type="button" class="win-btn" id="ei-btn-recent" onclick="setEntryIdxWin('recent')">后半样本外 (2018–2026)</button>
+    <details class="card drawer-card" open>
+      <summary>📊 二·附：策略 ⑦ 推荐入市指数 · 18年分档成绩单与防踏空实测（点击可折叠）</summary>
+      <div class="drawer-body">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+          <span style="font-size:0.8rem;color:#94a3b8;">切换验真样本区间：</span>
+          <div class="win-tabs">
+            <button type="button" class="win-btn active" id="ei-btn-full" onclick="setEntryIdxWin('full')">全周期 (2009–2026)</button>
+            <button type="button" class="win-btn" id="ei-btn-early" onclick="setEntryIdxWin('early')">前半 (2009–2017)</button>
+            <button type="button" class="win-btn" id="ei-btn-recent" onclick="setEntryIdxWin('recent')">后半样本外 (2018–2026)</button>
+          </div>
         </div>
+        <div class="signal-box" id="entry-idx-guide-summary" style="border-left-color:#06b6d4;margin-bottom:12px;"></div>
+        <div class="table-wrap" id="entry-idx-tiers-table"></div>
+        <div style="font-size:0.84rem;font-weight:700;color:#e2e8f0;margin:14px 0 6px 0;">一把满仓直接进 vs 持币（2.2%现金）等高分再进 · 18年防踏空实测（低于30分时触发）</div>
+        <div class="table-wrap" id="entry-idx-wait-table"></div>
+        <div class="cmp-note" id="entry-idx-method-note" style="margin-top:10px;"></div>
       </div>
-      <div class="signal-box" id="entry-idx-guide-summary" style="border-left-color:#06b6d4;margin-bottom:12px;"></div>
-      <div class="legend" style="margin-bottom:6px;font-size:0.75rem;">
-        <span><i class="legend-dot" style="background:#cbd5e1"></i>策略 ⑦ 净值（左对数轴）</span>
-        <span><i class="legend-dot" style="background:#38bdf8"></i>推荐入市指数 0–100（右轴）</span>
-        <span><i class="legend-dot" style="background:rgba(34,197,94,0.65)"></i>70–100 黄金窗口</span>
-        <span><i class="legend-dot" style="background:rgba(239,68,68,0.65)"></i>0–30 偏热预警区</span>
-      </div>
-      <div class="chart-wrap" id="entry-idx-wrap" style="position:relative;margin-bottom:14px;">
-        <svg id="entry-idx-svg" viewBox="0 0 920 250" style="width:100%;height:auto;display:block;"></svg>
-        <div id="entry-idx-tip" class="tooltip hidden"></div>
-      </div>
-      <div class="table-wrap" id="entry-idx-tiers-table"></div>
-      <div style="font-size:0.84rem;font-weight:700;color:#e2e8f0;margin:14px 0 6px 0;">一把满仓直接进 vs 持币（2.2%现金）等高分再进 · 18年防踏空实测（低于30分时触发）</div>
-      <div class="table-wrap" id="entry-idx-wait-table"></div>
-      <div class="cmp-note" id="entry-idx-method-note" style="margin-top:10px;"></div>
-    </div>
+    </details>
 
     <div class="guide-grid" id="guide-cards"></div>
 
@@ -2096,6 +2138,31 @@ const CORE_CMP_DATA = {
 };
 
 let structWin = "19y";
+let guideViz = "entry";
+function setGuideViz(v) {
+  guideViz = v;
+  ["entry", "c7", "m4"].forEach(k => {
+    const b = document.getElementById("gviz-tab-" + k);
+    const p = document.getElementById("gviz-panel-" + k);
+    if (b) b.classList.toggle("active", k === v);
+    if (p) p.classList.toggle("hidden", k !== v);
+  });
+  if (v === "entry") {
+    const ref = DATA.entry_index_ref || {};
+    const ei = DATA.entry_index || {};
+    drawEntryIdxChart(
+      document.getElementById("entry-idx-svg"),
+      document.getElementById("entry-idx-tip"),
+      document.getElementById("entry-idx-wrap"),
+      ref.history_monthly_19y || ref.history_monthly_18y,
+      ei.score,
+      structWin,
+      document.getElementById("entry-idx-kpi-strip")
+    );
+  } else {
+    renderStructCharts();
+  }
+}
 function setStructWin(w) {
   structWin = w;
   ["19y", "12y", "8y"].forEach(k => {
@@ -2103,6 +2170,17 @@ function setStructWin(w) {
     if (b) b.classList.toggle("active", k === w);
   });
   renderStructCharts();
+  const ref = DATA.entry_index_ref || {};
+  const ei = DATA.entry_index || {};
+  drawEntryIdxChart(
+    document.getElementById("entry-idx-svg"),
+    document.getElementById("entry-idx-tip"),
+    document.getElementById("entry-idx-wrap"),
+    ref.history_monthly_19y || ref.history_monthly_18y,
+    ei.score,
+    structWin,
+    document.getElementById("entry-idx-kpi-strip")
+  );
 }
 
 function drawStackedAreaSvg(svgEl, tipEl, wrapEl, dates, layers, avgMap) {
@@ -2776,6 +2854,36 @@ function renderAhSection() {
   }
 }
 
+let liveEiChartOpen = false;
+let liveEiWin = "8y";
+function toggleLiveEiChart() {
+  liveEiChartOpen = !liveEiChartOpen;
+  const dr = document.getElementById("entry-idx-live-drawer");
+  if (dr) dr.classList.toggle("hidden", !liveEiChartOpen);
+  renderEntryIdxLiveCard();
+}
+function setLiveEiWin(w) {
+  liveEiWin = w;
+  ["8y", "12y", "19y"].forEach(k => {
+    const b = document.getElementById("live-ei-btn-" + k);
+    if (b) b.classList.toggle("active", k === w);
+  });
+  renderLiveEiChart();
+}
+function renderLiveEiChart() {
+  const ref = DATA.entry_index_ref || {};
+  const ei = DATA.entry_index || {};
+  drawEntryIdxChart(
+    document.getElementById("entry-idx-live-svg"),
+    document.getElementById("entry-idx-live-tip"),
+    document.getElementById("entry-idx-live-wrap"),
+    ref.history_monthly_19y || ref.history_monthly_18y,
+    ei.score,
+    liveEiWin,
+    document.getElementById("live-ei-stats")
+  );
+}
+
 let entryIdxWin = "full";
 function setEntryIdxWin(w) {
   entryIdxWin = w;
@@ -2841,12 +2949,12 @@ function renderEntryIdxLiveCard() {
           数据截至 ${ei.as_of_date || "-"} · 长期赔率分 <b style="color:#e2e8f0;">${Number(sub.val_odds_score || 0).toFixed(0)}</b> · 短期防坑分 <b style="color:#e2e8f0;">${Number(sub.dd_safety_score || 0).toFixed(0)}</b> · 较5日前 <b style="color:${d5Col};">${d5 >= 0 ? "+" : ""}${d5.toFixed(1)}</b>
         </div>
       </div>
-      <div style="display:flex;align-items:center;gap:12px;">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
         <div style="text-align:right;">
           <span style="font-size:1.85rem;font-weight:800;color:${col};line-height:1;">${sc.toFixed(1)}</span>
           <span style="font-size:0.78rem;color:var(--muted);font-weight:600;"> /100</span>
         </div>
-        <button type="button" class="small-btn" onclick="switchTab('guide')">18年验证 ↗</button>
+        <button type="button" class="small-btn" onclick="toggleLiveEiChart()">${liveEiChartOpen ? "收起历史曲线 ▲" : "📈 历史评分曲线 ▼"}</button>
       </div>
     </div>
     <div style="position:relative;height:10px;border-radius:999px;margin:12px 0 6px 0;background:linear-gradient(90deg,#dc2626 0%,#dc2626 30%,#d97706 30%,#d97706 50%,#0284c7 50%,#0284c7 70%,#16a34a 70%,#16a34a 100%);">
@@ -2863,85 +2971,195 @@ function renderEntryIdxLiveCard() {
     <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;margin-top:10px;">${pillarHtml}</div>
     <div style="font-size:0.73rem;color:var(--muted);margin-top:8px;line-height:1.5;">${ei.method_oneliner || ""}</div>
   </div>`;
+  if (liveEiChartOpen) renderLiveEiChart();
 }
 
-function drawEntryIdxChart(svgEl, tipEl, wrapEl, hm, latestScore) {
+function drawEntryIdxChart(svgEl, tipEl, wrapEl, hm, latestScore, winKey = "19y", statsEl = null) {
   if (!svgEl || !hm || !hm.dates || !hm.dates.length) return;
-  const dates = hm.dates, scores = hm.score, navs = hm.nav7;
+  const startYm = winKey === "8y" ? "2019-01" : (winKey === "12y" ? "2014-07" : "2008-01");
+  const idxs = [];
+  hm.dates.forEach((d, i) => { if (d >= startYm) idxs.push(i); });
+  if (!idxs.length) return;
+
+  const dates = idxs.map(i => hm.dates[i]);
+  const scores = idxs.map(i => {
+    const v = hm.score[i];
+    return (v === null || v === undefined || isNaN(Number(v))) ? null : Number(v);
+  });
+  const navRaw = idxs.map(i => Math.max(Number(hm.nav7[i] || 1), 1e-6));
+  const dds = idxs.map(i => (hm.dd250_pct && hm.dd250_pct[i] !== undefined) ? Number(hm.dd250_pct[i]) : null);
+  const baseNav = navRaw[0];
+  const navMult = navRaw.map(v => v / baseNav);
   const n = dates.length;
-  const W = 920, H = 250, padL = 48, padR = 46, padT = 16, padB = 28;
+
+  // Dynamic window KPI strip
+  if (statsEl) {
+    const validSc = scores.filter(v => v !== null);
+    const avgSc = validSc.length ? (validSc.reduce((a, b) => a + b, 0) / validSc.length) : 0;
+    const goldPct = validSc.length ? (validSc.filter(v => v >= 70).length / validSc.length * 100) : 0;
+    const hotPct = validSc.length ? (validSc.filter(v => v < 30).length / validSc.length * 100) : 0;
+    const endMult = navMult[n - 1];
+    const endGain = (endMult - 1) * 100;
+    const lblWin = winKey === "8y" ? "近 8 年" : (winKey === "12y" ? "近 12.5 年" : "近 19 年");
+    statsEl.innerHTML =
+      `<span><b>${lblWin}</b> (${dates[0]} → ${dates[n - 1]})</span>` +
+      `<span>区间均分 <b style="color:#38bdf8;">${avgSc.toFixed(1)}</b></span>` +
+      `<span>黄金窗口(≥70) <b style="color:#4ade80;">${goldPct.toFixed(1)}%</b></span>` +
+      `<span>偏热警示(&lt;30) <b style="color:#f87171;">${hotPct.toFixed(1)}%</b></span>` +
+      `<span>策略⑦同期增长 <b style="color:#c4b5fd;">${endMult.toFixed(2)}x (${endGain >= 0 ? "+" : ""}${endGain.toFixed(0)}%)</b></span>`;
+  }
+
+  const uid = (svgEl.id || "ei").replace(/[^a-zA-Z0-9_-]/g, "");
+  const W = 920, H = svgEl.viewBox && svgEl.viewBox.baseVal && svgEl.viewBox.baseVal.height ? svgEl.viewBox.baseVal.height : 265;
+  const padL = 50, padR = 54, padT = 18, padB = 28;
   const cw = W - padL - padR, ch = H - padT - padB;
   const xAt = i => padL + (n <= 1 ? 0 : (i / (n - 1)) * cw);
-  const logNavs = navs.map(v => Math.log(Math.max(Number(v || 1), 1e-6)));
-  const minL = Math.min(...logNavs), maxL = Math.max(...logNavs);
-  const yNav = lv => padT + ch - ((lv - minL) / Math.max(maxL - minL, 1e-6)) * ch;
+  const logM = navMult.map(v => Math.log(Math.max(v, 1e-6)));
+  const minL = Math.min(...logM), maxL = Math.max(...logM);
+  const padLRange = Math.max((maxL - minL) * 0.08, 0.08);
+  const loL = minL - padLRange * 0.4, hiL = maxL + padLRange;
+  const yNav = lv => padT + ch - ((lv - loL) / Math.max(hiL - loL, 1e-6)) * ch;
   const ySc = sv => padT + ch - (Math.max(0, Math.min(100, sv)) / 100.0) * ch;
 
   let parts = [];
-  // Shaded zones on score axis
-  parts.push(`<rect x="${padL}" y="${ySc(100).toFixed(1)}" width="${cw}" height="${(ySc(70) - ySc(100)).toFixed(1)}" fill="rgba(34,197,94,0.09)"/>`);
-  parts.push(`<rect x="${padL}" y="${ySc(30).toFixed(1)}" width="${cw}" height="${(ySc(0) - ySc(30)).toFixed(1)}" fill="rgba(239,68,68,0.09)"/>`);
+  parts.push(`<defs>
+    <linearGradient id="${uid}-scgrad" gradientUnits="userSpaceOnUse" x1="0" y1="${padT}" x2="0" y2="${padT + ch}">
+      <stop offset="0%" stop-color="#22c55e"/>
+      <stop offset="30%" stop-color="#22c55e"/>
+      <stop offset="30.1%" stop-color="#38bdf8"/>
+      <stop offset="50%" stop-color="#38bdf8"/>
+      <stop offset="50.1%" stop-color="#f59e0b"/>
+      <stop offset="70%" stop-color="#f59e0b"/>
+      <stop offset="70.1%" stop-color="#ef4444"/>
+      <stop offset="100%" stop-color="#ef4444"/>
+    </linearGradient>
+    <linearGradient id="${uid}-navarea" gradientUnits="userSpaceOnUse" x1="0" y1="${padT}" x2="0" y2="${padT + ch}">
+      <stop offset="0%" stop-color="#a78bfa" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#a78bfa" stop-opacity="0.01"/>
+    </linearGradient>
+  </defs>`);
+
+  // Horizontal score zone bands
+  parts.push(`<rect x="${padL}" y="${ySc(100).toFixed(1)}" width="${cw}" height="${(ySc(70) - ySc(100)).toFixed(1)}" fill="rgba(34,197,94,0.085)"/>`);
+  parts.push(`<rect x="${padL}" y="${ySc(30).toFixed(1)}" width="${cw}" height="${(ySc(0) - ySc(30)).toFixed(1)}" fill="rgba(239,68,68,0.085)"/>`);
+
+  // Warmup shading for leading nulls (19y view: 2008-01..2009-12)
+  let firstValid = scores.findIndex(v => v !== null);
+  if (firstValid > 0) {
+    const wx = xAt(firstValid);
+    parts.push(`<rect x="${padL}" y="${padT}" width="${(wx - padL).toFixed(1)}" height="${ch}" fill="rgba(148,163,184,0.08)"/>`);
+    parts.push(`<text x="${((padL + wx) / 2).toFixed(1)}" y="${(padT + 14).toFixed(1)}" fill="#94a3b8" font-size="9.5" text-anchor="middle">指标预热期</text>`);
+  }
+
+  // Right score axis gridlines & labels
   [0, 30, 50, 70, 100].forEach(gv => {
     const yy = ySc(gv);
-    const dash = (gv === 30 || gv === 70) ? 'stroke-dasharray="4,4"' : 'stroke-dasharray="2,3"';
-    const scCol = gv === 70 ? "rgba(34,197,94,0.55)" : (gv === 30 ? "rgba(239,68,68,0.55)" : "#233046");
-    parts.push(`<line x1="${padL}" y1="${yy.toFixed(1)}" x2="${W - padR}" y2="${yy.toFixed(1)}" stroke="${scCol}" ${dash} stroke-width="0.9"/>`);
-    parts.push(`<text x="${W - padR + 5}" y="${(yy + 3.5).toFixed(1)}" fill="#7dd3fc" font-size="10">${gv}</text>`);
+    const isBand = (gv === 30 || gv === 70);
+    const scCol = gv === 70 ? "rgba(34,197,94,0.48)" : (gv === 30 ? "rgba(239,68,68,0.48)" : "#233046");
+    parts.push(`<line x1="${padL}" y1="${yy.toFixed(1)}" x2="${W - padR}" y2="${yy.toFixed(1)}" stroke="${scCol}" stroke-dasharray="${isBand ? "4,4" : "2,3"}" stroke-width="${isBand ? "1.0" : "0.8"}"/>`);
+    const txtLbl = gv === 70 ? "70 黄金" : (gv === 30 ? "30 偏热" : String(gv));
+    const txtCol = gv === 70 ? "#4ade80" : (gv === 30 ? "#f87171" : "#7dd3fc");
+    parts.push(`<text x="${W - padR + 5}" y="${(yy + 3.5).toFixed(1)}" fill="${txtCol}" font-size="9.5">${txtLbl}</text>`);
   });
-  // Left nav log ticks
-  [1, 2, 5, 10, 20, 30].forEach(nv => {
-    const lv = Math.log(nv);
-    if (lv >= minL - 0.1 && lv <= maxL + 0.1) {
-      parts.push(`<text x="${padL - 5}" y="${(yNav(lv) + 3.5).toFixed(1)}" fill="#94a3b8" font-size="10" text-anchor="end">${nv}x</text>`);
+
+  // Left NAV log ticks (rebased to 1x at window start)
+  const candTicks = [0.8, 1, 1.5, 2, 3, 5, 8, 10, 15, 20, 30];
+  candTicks.forEach(tv => {
+    const lv = Math.log(tv);
+    if (lv >= loL && lv <= hiL) {
+      parts.push(`<text x="${padL - 6}" y="${(yNav(lv) + 3.5).toFixed(1)}" fill="#c4b5fd" font-size="9.5" text-anchor="end">${tv === 1 ? "1x" : (tv >= 10 ? tv + "x" : tv.toFixed(tv % 1 === 0 ? 0 : 1) + "x")}</text>`);
     }
   });
-  // X ticks
+
+  // X axis labels
   const step = Math.max(1, Math.round(n / 9));
   for (let i = 0; i < n; i += step) {
-    parts.push(`<text x="${xAt(i).toFixed(1)}" y="${H - 8}" fill="#94a3b8" font-size="10" text-anchor="middle">${dates[i].slice(0, 7)}</text>`);
+    parts.push(`<text x="${xAt(i).toFixed(1)}" y="${H - 8}" fill="#94a3b8" font-size="10" text-anchor="middle">${dates[i]}</text>`);
   }
-  parts.push(`<text x="${xAt(n - 1).toFixed(1)}" y="${H - 8}" fill="#94a3b8" font-size="10" text-anchor="middle">${dates[n - 1].slice(0, 7)}</text>`);
+  if ((n - 1) % step > step * 0.45) {
+    parts.push(`<text x="${xAt(n - 1).toFixed(1)}" y="${H - 8}" fill="#94a3b8" font-size="10" text-anchor="end">${dates[n - 1]}</text>`);
+  }
 
-  // NAV polyline
-  const navPts = logNavs.map((lv, i) => `${xAt(i).toFixed(1)},${yNav(lv).toFixed(1)}`).join(" ");
-  parts.push(`<polyline fill="none" stroke="#cbd5e1" stroke-width="1.6" points="${navPts}" opacity="0.88"/>`);
-  // Score polyline
-  const scPts = scores.map((sv, i) => `${xAt(i).toFixed(1)},${ySc(sv).toFixed(1)}`).join(" ");
-  parts.push(`<polyline fill="none" stroke="#38bdf8" stroke-width="1.5" points="${scPts}"/>`);
-  // Live marker
-  if (latestScore !== undefined && latestScore !== null) {
-    const lx = xAt(n - 1), ly = ySc(Number(latestScore));
-    parts.push(`<circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="4.5" fill="#38bdf8" stroke="#0f172a" stroke-width="1.5"/>`);
+  // Background Strategy ⑦ Growth Curve (soft translucent fill + dashed line)
+  const navPts = logM.map((lv, i) => `${xAt(i).toFixed(1)},${yNav(lv).toFixed(1)}`);
+  const areaD = `M${xAt(0).toFixed(1)},${(padT + ch).toFixed(1)} L${navPts.join(" L")} L${xAt(n - 1).toFixed(1)},${(padT + ch).toFixed(1)} Z`;
+  parts.push(`<path d="${areaD}" fill="url(#${uid}-navarea)"/>`);
+  parts.push(`<polyline fill="none" stroke="#a78bfa" stroke-opacity="0.72" stroke-width="1.65" stroke-dasharray="5,4" points="${navPts.join(" ")}"/>`);
+
+  // Foreground Entry Score Curve (soft glow + zone-colored gradient line)
+  const scSegs = [];
+  for (let i = 0; i < n; i++) {
+    if (scores[i] !== null) scSegs.push(`${xAt(i).toFixed(1)},${ySc(scores[i]).toFixed(1)}`);
   }
-  parts.push(`<line id="entry-idx-hx" x1="0" y1="${padT}" x2="0" y2="${padT + ch}" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3" visibility="hidden"/>`);
+  if (scSegs.length > 1) {
+    parts.push(`<polyline fill="none" stroke="url(#${uid}-scgrad)" stroke-width="5.2" stroke-opacity="0.16" stroke-linejoin="round" stroke-linecap="round" points="${scSegs.join(" ")}"/>`);
+    parts.push(`<polyline fill="none" stroke="url(#${uid}-scgrad)" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round" points="${scSegs.join(" ")}"/>`);
+  }
+
+  // Live endpoint dot
+  const endSc = (latestScore !== undefined && latestScore !== null) ? Number(latestScore) : scores[n - 1];
+  if (endSc !== null && !isNaN(endSc)) {
+    const endCol = endSc >= 70 ? "#22c55e" : (endSc >= 50 ? "#38bdf8" : (endSc >= 30 ? "#f59e0b" : "#ef4444"));
+    const lx = xAt(n - 1), ly = ySc(endSc);
+    parts.push(`<circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="8" fill="${endCol}" fill-opacity="0.24"/>`);
+    parts.push(`<circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="4.2" fill="${endCol}" stroke="#0f172a" stroke-width="1.6"/>`);
+  }
+
+  // Interactive hover markers
+  parts.push(`<line id="${uid}-hx" x1="0" y1="${padT}" x2="0" y2="${padT + ch}" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3" stroke-opacity="0.7" visibility="hidden"/>`);
+  parts.push(`<circle id="${uid}-dn" cx="0" cy="0" r="3.5" fill="#a78bfa" stroke="#0f172a" stroke-width="1.2" visibility="hidden"/>`);
+  parts.push(`<circle id="${uid}-ds" cx="0" cy="0" r="4.5" fill="#38bdf8" stroke="#0f172a" stroke-width="1.4" visibility="hidden"/>`);
+  parts.push(`<rect x="${padL}" y="${padT}" width="${cw}" height="${ch}" fill="transparent" style="cursor:crosshair;"/>`);
   svgEl.innerHTML = parts.join("");
 
-  const hx = svgEl.querySelector("#entry-idx-hx");
+  const hx = svgEl.querySelector(`#${uid}-hx`);
+  const dn = svgEl.querySelector(`#${uid}-dn`);
+  const ds = svgEl.querySelector(`#${uid}-ds`);
   svgEl.onmousemove = (e) => {
     const rect = svgEl.getBoundingClientRect();
-    const sx = (e.clientX - rect.left) * (W / rect.width);
-    let idx = Math.round(((sx - padL) / cw) * (n - 1));
-    idx = Math.max(0, Math.min(n - 1, idx));
+    const sx = (e.clientX - rect.left) * (W / Math.max(rect.width, 1));
+    const idx = Math.max(0, Math.min(n - 1, Math.round(((sx - padL) / cw) * (n - 1))));
     const px = xAt(idx);
+    const sv = scores[idx];
+    const pyN = yNav(logM[idx]);
     if (hx) { hx.setAttribute("x1", px.toFixed(1)); hx.setAttribute("x2", px.toFixed(1)); hx.setAttribute("visibility", "visible"); }
+    if (dn) { dn.setAttribute("cx", px.toFixed(1)); dn.setAttribute("cy", pyN.toFixed(1)); dn.setAttribute("visibility", "visible"); }
+    if (ds) {
+      if (sv !== null) {
+        const dc = sv >= 70 ? "#22c55e" : (sv >= 50 ? "#38bdf8" : (sv >= 30 ? "#f59e0b" : "#ef4444"));
+        ds.setAttribute("cx", px.toFixed(1)); ds.setAttribute("cy", ySc(sv).toFixed(1)); ds.setAttribute("fill", dc); ds.setAttribute("visibility", "visible");
+      } else {
+        ds.setAttribute("visibility", "hidden");
+      }
+    }
     if (tipEl && wrapEl) {
-      const sv = Number(scores[idx]);
-      const dd = (hm.dd250_pct && hm.dd250_pct[idx] !== undefined) ? `${Number(hm.dd250_pct[idx]).toFixed(2)}%` : "-";
+      const mVal = navMult[idx];
+      const gainPct = (mVal - 1) * 100;
+      const scHtml = sv !== null
+        ? (() => {
+            const c = sv >= 70 ? "#4ade80" : (sv >= 50 ? "#38bdf8" : (sv >= 30 ? "#fbbf24" : "#f87171"));
+            const tg = sv >= 70 ? "黄金窗口" : (sv >= 50 ? "舒适区" : (sv >= 30 ? "中性偏温" : "偏热区"));
+            return `<div>入市评分：<b style="color:${c};">${sv.toFixed(1)} 分</b> <span style="color:${c};font-size:10px;">(${tg})</span></div>`;
+          })()
+        : `<div>入市评分：<span style="color:#94a3b8;">预热中</span></div>`;
+      const ddTxt = dds[idx] !== null ? `${dds[idx].toFixed(2)}%` : "-";
       tipEl.innerHTML = `<div style="font-weight:700;color:#e2e8f0;margin-bottom:3px;">${dates[idx]}</div>` +
-        `<div>推荐入市指数：<b style="color:#38bdf8;">${sv.toFixed(1)} 分</b></div>` +
-        `<div>策略 ⑦ 净值：<b>${Number(navs[idx]).toFixed(2)}x</b></div>` +
-        `<div>250日回撤：<b>${dd}</b></div>`;
+        scHtml +
+        `<div>策略⑦累计：<b style="color:#c4b5fd;">${mVal.toFixed(2)}x (${gainPct >= 0 ? "+" : ""}${gainPct.toFixed(1)}%)</b></div>` +
+        `<div>250日回撤：<b>${ddTxt}</b></div>`;
       tipEl.classList.remove("hidden");
-      const tw = tipEl.offsetWidth || 150;
+      const tw = tipEl.offsetWidth || 175;
       const wRect = wrapEl.getBoundingClientRect();
-      let left = e.clientX - wRect.left + 12;
-      if (left + tw > wRect.width - 8) left = e.clientX - wRect.left - tw - 12;
+      let left = e.clientX - wRect.left + 14;
+      if (left + tw > wRect.width - 8) left = e.clientX - wRect.left - tw - 14;
       tipEl.style.left = Math.max(4, left) + "px";
-      tipEl.style.top = Math.max(4, e.clientY - wRect.top - 12) + "px";
+      tipEl.style.top = Math.max(4, Math.min(wRect.height - 90, e.clientY - wRect.top - 18)) + "px";
     }
   };
   svgEl.onmouseleave = () => {
     if (hx) hx.setAttribute("visibility", "hidden");
+    if (dn) dn.setAttribute("visibility", "hidden");
+    if (ds) ds.setAttribute("visibility", "hidden");
     if (tipEl) tipEl.classList.add("hidden");
   };
 }
@@ -2965,7 +3183,15 @@ function renderEntryIdxSection() {
       `${curScTxt}<br/><b>用法只有一条：</b>无论几分都按策略 ⑦ 直接满仓跟进（现金跟随策略风控），高分（≥70）是加仓/大额建仓的黄金窗口，低分（&lt;30）只用来提示“前半年多扛点波动”。`;
   }
 
-  drawEntryIdxChart(document.getElementById("entry-idx-svg"), document.getElementById("entry-idx-tip"), document.getElementById("entry-idx-wrap"), ref.history_monthly_18y, ei.score);
+  drawEntryIdxChart(
+    document.getElementById("entry-idx-svg"),
+    document.getElementById("entry-idx-tip"),
+    document.getElementById("entry-idx-wrap"),
+    ref.history_monthly_19y || ref.history_monthly_18y,
+    ei.score,
+    structWin,
+    document.getElementById("entry-idx-kpi-strip")
+  );
 
   const rows = sc[entryIdxWin] || sc.full || [];
   const winLbl = entryIdxWin === "early" ? "2009–2017 前半段" : (entryIdxWin === "recent" ? "2018–2026 后半样本外" : "2009–2026 全周期 (5偏移中位数)");

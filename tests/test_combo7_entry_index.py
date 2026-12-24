@@ -49,10 +49,15 @@ class TestCombo7EntryIndex(unittest.TestCase):
             self.assertLess(full_rows[i]["h250"]["win_rate"], full_rows[i + 1]["h250"]["win_rate"])
             self.assertLess(full_rows[i]["h120"]["mean_dd"], full_rows[i + 1]["h120"]["mean_dd"])
 
-        # Public ref omits bulky seed_daily
+        # Public ref omits bulky seed_daily & carries full 19y monthly history
         pub = load_entry_index_public_ref()
         self.assertIsNotNone(pub)
         self.assertNotIn("seed_daily", pub)
+        h19 = base["history_monthly_19y"]
+        self.assertEqual(h19["dates"][0], "2008-01")
+        self.assertEqual(len(h19["dates"]), 228)
+        self.assertIsNone(h19["score"][0])
+        self.assertIsNotNone(h19["score"][-1])
 
     def test_02_parity_live_chain_and_idempotency(self) -> None:
         edf = pd.read_csv(MULTI_EQUITY_PATH)
@@ -94,11 +99,20 @@ class TestCombo7EntryIndex(unittest.TestCase):
         idx_html = (REPO_ROOT / "docs" / "index.html").read_text(encoding="utf-8")
         for needle in (
             'id="entry-idx-live-card"',
+            'id="entry-idx-live-svg"',
             'id="entry-idx-svg"',
+            'id="gviz-tab-entry"',
+            'id="gviz-tab-c7"',
+            'id="gviz-tab-m4"',
+            'id="st-btn-8y"',
+            'id="st-btn-12y"',
+            'id="st-btn-19y"',
             'id="entry-idx-tiers-table"',
             'id="entry-idx-wait-table"',
             'id="entry-idx-guide-summary"',
             "W9_Orth3_Val50_z_cdf_ema3",
+            "stroke-dasharray=\"5,4\"",
+            "history_monthly_19y",
             "长期赔率分",
             "短期防坑分",
             "30 秒看懂指数怎么算、怎么用",
