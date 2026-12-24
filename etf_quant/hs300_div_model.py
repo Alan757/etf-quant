@@ -31,6 +31,7 @@ import pandas as pd
 from etf_quant.ah_data_fetcher import AssetSpec
 from etf_quant.ah_signal_model import DEFAULT_DIV_PARAMS, build_stock_features
 from etf_quant.config import DOCS_DIR, PAPER_DIR, ensure_dirs
+from etf_quant.data_health import record_data_issue
 from etf_quant.hs300_div_fetcher import (
     HS300_POOL_STATE_PATH,
     fetch_hs300_constituents,
@@ -980,8 +981,38 @@ def run_hs300_div_cycle(
                             save_active_pool_specs(pool_specs, last_reset_tag, last_reset_date, source="semi_annual_reset")
                     else:
                         print("Warning: [hs300_div] reset pool <12 valid stocks; keeping previous active pool.")
+                        record_data_issue(
+                            "ERROR",
+                            "hs300_pool_reset",
+                            f"策略⑥ {tag_target} 半年动态20池换血失败",
+                            f"筛选有效股不足({len(new_pool)}只<12)；已安全沿用旧池({last_reset_tag})，下个交易日自动重试",
+                            urgent=True,
+                        )
+                else:
+                    record_data_issue(
+                        "ERROR",
+                        "hs300_pool_reset",
+                        f"策略⑥ {tag_target} 半年动态20池换血失败",
+                        f"候选股数据抓取不足({len(cand_specs)}只<40)；已安全沿用旧池({last_reset_tag})，下个交易日自动重试",
+                        urgent=True,
+                    )
+            else:
+                record_data_issue(
+                    "ERROR",
+                    "hs300_pool_reset",
+                    f"策略⑥ {tag_target} 半年动态20池换血失败",
+                    f"沪深300成分股不足({len(cons)}只<250)；已安全沿用旧池({last_reset_tag})，下个交易日自动重试",
+                    urgent=True,
+                )
         except Exception as exc:
             print(f"Warning: [hs300_div] semi-annual reset failed ({exc}); keeping previous active pool safely.")
+            record_data_issue(
+                "ERROR",
+                "hs300_pool_reset",
+                f"策略⑥ {tag_target} 半年动态20池换血异常",
+                f"异常: {str(exc)[:180]}；已安全沿用旧池({last_reset_tag})，下个交易日自动重试",
+                urgent=True,
+            )
 
     if ds is None:
         ds, live_quotes = load_hs300_active_dataset(

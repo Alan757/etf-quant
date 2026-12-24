@@ -28,6 +28,7 @@ import requests
 
 from etf_quant.config import DATA_CACHE_DIR, ensure_dirs
 from etf_quant.data_fetcher import _fetch_tencent_kline_chunk, _stitch_chunks
+from etf_quant.data_health import is_date_stale, record_data_issue
 
 BJT = timezone(timedelta(hours=8))
 AH_CACHE_DIR = DATA_CACHE_DIR / "ah"
@@ -438,6 +439,15 @@ def fetch_bond_yields(use_cache: bool = True, start_date: str = "2015-01-01") ->
 
     if cached_df is not None:
         print(f"Warning: all bond yield sources failed ({' | '.join(errors)}), using cache.")
+        last_dt = str(cached_df["date"].iloc[-1])[:10]
+        stale = is_date_stale(last_dt, _expected_prev_biz_date(), max_lag_days=7)
+        record_data_issue(
+            "ERROR" if stale else "WARN",
+            "bond_yields",
+            "10年期国债收益率更新失败" + ("（缓存已陈旧）" if stale else ""),
+            f"三大源均失败({' | '.join(errors)[:160]})；已回退缓存({last_dt})",
+            urgent=stale,
+        )
         return cached_df[cached_df["date"] >= start_date].reset_index(drop=True)
     raise RuntimeError(f"All bond yield sources failed: {' | '.join(errors)}")
 
@@ -660,6 +670,14 @@ def fetch_stock_kline(code: str, use_cache: bool = True, start_date: str = "2017
     except Exception as exc:
         if cached_df is not None:
             print(f"Warning: kline refresh failed for {code}, using cache: {exc}")
+            record_data_issue(
+                "WARN",
+                "ah_kline",
+                "策略④ 个股日K线更新失败",
+                f"{code} K线在线刷新失败({str(exc)[:100]})，已回退本地旧缓存",
+                urgent=False,
+                item_key=code,
+            )
             return cached_df[cached_df["date"] >= start_date].reset_index(drop=True)
         raise
 
@@ -822,6 +840,14 @@ def fetch_a_dividends(symbol: str, use_cache: bool = True) -> pd.DataFrame:
 
     if cached_df is not None:
         print(f"Warning: all dividend sources failed for {symbol} ({' | '.join(errors)}), using cache.")
+        record_data_issue(
+            "WARN",
+            "ah_div",
+            "策略④ 个股分红记录更新失败",
+            f"{symbol} 三大源均失败({' | '.join(errors)[:100]})，已回退本地旧缓存",
+            urgent=False,
+            item_key=symbol,
+        )
         return cached_df
     return pd.DataFrame(columns=["report_date", "notice_date", "ex_date", "dps_rmb"])
 
@@ -1026,6 +1052,14 @@ def fetch_a_financials(symbol: str, use_cache: bool = True) -> pd.DataFrame:
 
     if cached_df is not None:
         print(f"Warning: all financial sources failed for {symbol} ({' | '.join(errors)}), using cache.")
+        record_data_issue(
+            "WARN",
+            "ah_fin",
+            "策略④ 个股财报更新失败",
+            f"{symbol} 三大源均失败({' | '.join(errors)[:100]})，已回退本地旧缓存",
+            urgent=False,
+            item_key=symbol,
+        )
         return cached_df
     return pd.DataFrame(columns=cols)
 
@@ -1208,6 +1242,23 @@ def fetch_ah_live_quotes(codes: list[str] | None = None) -> dict[str, dict[str, 
                 quotes.update(sina_q)
         except Exception as exc:
             print(f"Warning: Sina live quotes backup also failed: {exc}")
+    still_missing = [c for c in target if c not in quotes or quotes[c].get("price", 0.0) <= 0]
+    if len(still_missing) >= 2:
+        record_data_issue(
+            "ERROR",
+            "ah_live_quotes",
+            f"策略④ 实时行情缺失({len(still_missing)}只)",
+            f"Tencent+Sina均未返回有效价格: {','.join(still_missing[:8])}",
+            urgent=True,
+        )
+    elif len(still_missing) == 1:
+        record_data_issue(
+            "WARN",
+            "ah_live_quotes",
+            "策略④ 单只实时行情缺失",
+            f"缺失: {still_missing[0]}（回退历史收盘价）",
+            urgent=False,
+        )
     return quotes
 
 

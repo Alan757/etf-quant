@@ -22,6 +22,7 @@ from etf_quant.config import (
     QDII_CODES,
     ensure_dirs,
 )
+from etf_quant.data_health import is_date_stale, record_data_issue
 
 BJT = timezone(timedelta(hours=8))
 
@@ -181,6 +182,16 @@ def fetch_fund_nav_history(symbol: str, use_cache: bool = True) -> pd.DataFrame:
     except Exception as exc:
         if cached_df is not None:
             print(f"Warning: NAV refresh failed for {symbol}, falling back to cached CSV: {exc}")
+            last_dt = str(cached_df["date"].iloc[-1])[:10]
+            stale = is_date_stale(last_dt, expected_dt, max_lag_days=3)
+            record_data_issue(
+                "ERROR" if stale else "WARN",
+                "etf_nav",
+                "ETF 净值更新失败" + ("（缓存已陈旧）" if stale else ""),
+                f"{symbol} 净值刷新失败({str(exc)[:100]})；已回退缓存({last_dt})",
+                urgent=stale,
+                item_key=symbol,
+            )
             return cached_df
         raise
 
@@ -305,6 +316,16 @@ def fetch_etf_history(code: str, use_cache: bool = True, refresh_tail: bool = Fa
     except Exception as exc:
         if cached_df is not None:
             print(f"Warning: refresh failed for {code}, falling back to cached CSV: {exc}")
+            last_dt = str(cached_df["date"].iloc[-1])[:10]
+            stale = is_date_stale(last_dt, expected_dt, max_lag_days=3)
+            record_data_issue(
+                "ERROR" if stale else "WARN",
+                "etf_kline",
+                "ETF 日K线更新失败" + ("（缓存已陈旧）" if stale else ""),
+                f"{code} K线刷新失败({str(exc)[:100]})；已回退缓存({last_dt})",
+                urgent=stale,
+                item_key=code,
+            )
             return cached_df
         raise
 
@@ -670,6 +691,14 @@ def fetch_nasdaq_index_history(
     except Exception as exc:
         if cached_df is not None:
             print(f"Warning: refresh failed for us.IXIC, falling back to cached CSV: {exc}")
+            last_dt = str(cached_df["date"].iloc[-1])[:10]
+            record_data_issue(
+                "WARN",
+                "us_ixic",
+                "纳斯达克综指(IXIC)历史更新失败",
+                f"us.IXIC 刷新失败({str(exc)[:100]})；已回退缓存({last_dt})",
+                urgent=False,
+            )
             return cached_df[cached_df["date"] >= start_date].reset_index(drop=True)
         raise
 

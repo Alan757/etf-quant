@@ -153,6 +153,15 @@ def _build_replay_result_for_test() -> dict:
         "prem_513100": float(d_sub["prem_513100"].iloc[0]),
         "prem_513500": float(d_sub["prem_513500"].iloc[0]),
         "prem_spread": float(d_sub["prem_spread"].iloc[0]),
+        "data_health": state.get("last_data_health")
+        or {
+            "ok": True,
+            "urgent_send": False,
+            "urgent_count": 0,
+            "warn_count": 0,
+            "issues": [],
+            "summary_line": "全部数据源更新正常",
+        },
     }
 
 
@@ -319,6 +328,12 @@ def main() -> None:
             print(
                 f"[HS300-Pro:{hs_res['status']}] date={hs_res.get('signal_date', '')} | "
                 f"triggered={hs_res.get('triggered_count', 0)}"
+            )
+        dh = res.get("data_health")
+        if dh:
+            print(
+                f"[DATA_HEALTH] ok={dh.get('ok')} | urgent={dh.get('urgent_count', 0)} | "
+                f"warn={dh.get('warn_count', 0)} | {dh.get('summary_line', '')}"
             )
 
         if status == "EXECUTED":

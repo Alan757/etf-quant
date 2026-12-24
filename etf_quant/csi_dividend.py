@@ -25,6 +25,7 @@ from etf_quant.config import (
     ensure_dirs,
 )
 from etf_quant.data_fetcher import align_benchmark_nav, fetch_nasdaq_index_history, load_market_panel
+from etf_quant.data_health import is_date_stale, record_data_issue
 from etf_quant.strategies import run_strategy
 
 BJT = timezone(timedelta(hours=8))
@@ -81,6 +82,16 @@ def _fetch_csi_index(code: str, use_cache: bool = True) -> pd.DataFrame:
     if payload is None or not payload.get("data"):
         if cached_df is not None:
             print(f"Warning: CSI index {code} refresh failed, falling back to cached CSV: {last_err}")
+            last_dt = str(cached_df["date"].iloc[-1])[:10]
+            stale = is_date_stale(last_dt, expected_dt, max_lag_days=3)
+            record_data_issue(
+                "ERROR" if stale else "WARN",
+                "csi_index",
+                "中证指数更新失败" + ("（缓存已陈旧）" if stale else ""),
+                f"中证指数 {code} 刷新失败({str(last_err)[:100]})；已回退缓存({last_dt})",
+                urgent=stale,
+                item_key=code,
+            )
             return cached_df
         raise RuntimeError(f"Failed to fetch CSI index {code}") from last_err
 

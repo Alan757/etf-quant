@@ -53,6 +53,7 @@ from etf_quant.ah_data_fetcher import (
 )
 from etf_quant.config import DATA_CACHE_DIR, PAPER_DIR, ensure_dirs
 from etf_quant.data_fetcher import _fetch_tencent_kline_chunk, _stitch_chunks
+from etf_quant.data_health import record_data_issue
 
 BJT = timezone(timedelta(hours=8))
 
@@ -317,6 +318,7 @@ def fetch_hs300_constituents(use_cache: bool = True, max_age_days: int = 30) -> 
 
     live: list[dict[str, Any]] = []
     source_used = ""
+    errors: list[str] = []
 
     # Source 1: EastMoney BK0500 HS300 constituents (paginated, push2 caps pz at 100/page)
     if not live:
@@ -365,7 +367,10 @@ def fetch_hs300_constituents(use_cache: bool = True, max_age_days: int = 30) -> 
             if len(rows) >= 250:
                 live = rows
                 source_used = "em_bk0500"
+            else:
+                errors.append(f"em_bk0500: 仅{len(rows)}只")
         except Exception as exc:
+            errors.append(f"em_bk0500: {str(exc)[:80]}")
             print(f"Warning: [hs300_div] EM BK0500 constituents failed: {exc}")
 
     # Source 2: EastMoney datacenter-web RPT_INDEX_CONSTITUENT (000300)
@@ -395,7 +400,10 @@ def fetch_hs300_constituents(use_cache: bool = True, max_age_days: int = 30) -> 
             if len(rows) >= 250:
                 live = rows
                 source_used = "em_rpt_index_con"
+            else:
+                errors.append(f"em_rpt_index_con: 仅{len(rows)}只")
         except Exception as exc:
+            errors.append(f"em_rpt_index_con: {str(exc)[:80]}")
             print(f"Warning: [hs300_div] EM RPT_INDEX_CONSTITUENT failed: {exc}")
 
     # Source 3: Official CSI 000300cons.xls (ONLY when optional xlrd is installed)
@@ -426,9 +434,14 @@ def fetch_hs300_constituents(use_cache: bool = True, max_age_days: int = 30) -> 
                 if len(rows) >= 250:
                     live = rows
                     source_used = "csi_xls"
+                else:
+                    errors.append(f"csi_xls: 仅{len(rows)}只")
+            else:
+                errors.append("csi_xls: 未找到代码列")
         except ImportError:
-            pass
+            errors.append("csi_xls: xlrd未安装")
         except Exception as exc:
+            errors.append(f"csi_xls: {str(exc)[:80]}")
             print(f"Warning: [hs300_div] CSI 000300cons.xls failed: {exc}")
 
     if len(live) >= 250:
@@ -467,9 +480,24 @@ def fetch_hs300_constituents(use_cache: bool = True, max_age_days: int = 30) -> 
             print(f"Info: [hs300_div] refreshed {len(uniq)} HS300 constituents from {source_used}.")
             return uniq
 
+    err_txt = " | ".join(errors)[:220] if errors else "未知原因"
     if len(cached) >= 250:
         print(f"Warning: [hs300_div] using cached HS300 constituents ({len(cached)} stocks, date={cached_date}).")
+        record_data_issue(
+            "ERROR",
+            "hs300_constituents",
+            "沪深300成分股名单在线更新失败",
+            f"三大在线源均失败({err_txt})；已暂用本地旧缓存({len(cached)}只, 日期={cached_date or '未知'})，请检查接口或网络",
+            urgent=True,
+        )
         return cached
+    record_data_issue(
+        "ERROR",
+        "hs300_constituents",
+        "沪深300成分股名单更新失败且无可用缓存",
+        f"三大在线源均失败({err_txt})且本地无有效缓存",
+        urgent=True,
+    )
     return []
 
 
@@ -585,6 +613,23 @@ def fetch_tencent_batch_quotes(codes: list[str]) -> dict[str, dict[str, Any]]:
     if missing:
         sina_q = _fetch_sina_batch_quotes(missing)
         quotes.update(sina_q)
+    still_missing = [c for c in codes if c not in quotes or quotes[c].get("price", 0.0) <= 0]
+    if len(still_missing) >= 2:
+        record_data_issue(
+            "ERROR",
+            "hs300_live_quotes",
+            f"策略⑥ 实时行情缺失({len(still_missing)}只)",
+            f"Tencent+Sina均未返回有效价格: {','.join(still_missing[:8])}",
+            urgent=True,
+        )
+    elif len(still_missing) == 1:
+        record_data_issue(
+            "WARN",
+            "hs300_live_quotes",
+            "策略⑥ 单只实时行情缺失",
+            f"缺失: {still_missing[0]}（回退历史收盘价）",
+            urgent=False,
+        )
     return quotes
 
 
@@ -658,9 +703,25 @@ def fetch_hs300_kline(code: str, use_cache: bool = True) -> pd.DataFrame:
                 return m
     except Exception as exc:
         print(f"Warning: [hs300_div] kline refresh failed for {code}: {exc}")
+        record_data_issue(
+            "WARN",
+            "hs300_kline",
+            "策略⑥ 个股日K线更新失败",
+            f"{code} K线在线刷新失败({str(exc)[:100]})，已回退本地旧缓存",
+            urgent=False,
+            item_key=code,
+        )
 
     if cached_df is not None:
         return cached_df
+    record_data_issue(
+        "WARN",
+        "hs300_kline",
+        "策略⑥ 个股日K线缺失",
+        f"{code} 在线刷新失败且无本地缓存",
+        urgent=False,
+        item_key=code,
+    )
     return pd.DataFrame(columns=["date", "raw_open", "raw_close", "raw_high", "raw_low", "volume", "open", "close", "high", "low", "turnover"])
 
 
@@ -743,7 +804,23 @@ def fetch_hs300_dividends(symbol: str, use_cache: bool = True, stagger_bucket: i
         return df
 
     if cached_df is not None:
+        record_data_issue(
+            "WARN",
+            "hs300_div",
+            "策略⑥ 个股分红记录更新失败",
+            f"{symbol} 三大源(EM/Sina/Yahoo)均失败，已回退本地旧缓存",
+            urgent=False,
+            item_key=symbol,
+        )
         return cached_df
+    record_data_issue(
+        "WARN",
+        "hs300_div",
+        "策略⑥ 个股分红记录更新失败",
+        f"{symbol} 三大源均失败且无本地缓存",
+        urgent=False,
+        item_key=symbol,
+    )
     return pd.DataFrame(columns=cols)
 
 
@@ -830,7 +907,23 @@ def fetch_hs300_financials(symbol: str, use_cache: bool = True, stagger_bucket: 
         return df
 
     if cached_df is not None:
+        record_data_issue(
+            "WARN",
+            "hs300_fin",
+            "策略⑥ 个股财报更新失败",
+            f"{symbol} 三大源(EM/F10/Sina)均失败，已回退本地旧缓存",
+            urgent=False,
+            item_key=symbol,
+        )
         return cached_df
+    record_data_issue(
+        "WARN",
+        "hs300_fin",
+        "策略⑥ 个股财报更新失败",
+        f"{symbol} 三大源均失败且无本地缓存",
+        urgent=False,
+        item_key=symbol,
+    )
     return pd.DataFrame(columns=cols)
 
 

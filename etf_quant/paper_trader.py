@@ -55,6 +55,7 @@ from etf_quant.data_fetcher import (
     fetch_realtime_quotes,
     validate_live_quotes,
 )
+from etf_quant.data_health import record_data_issue, reset_data_health, summarize_data_health
 
 BJT = timezone(timedelta(hours=8))
 
@@ -751,6 +752,7 @@ def _update_bench_metric(
 def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str, Any]:
     """Execute one idempotent daily 100,000 RMB live paper-trading cycle for the 3 core strategies."""
     ensure_dirs()
+    reset_data_health()
     if reset:
         _reset_multi_ledger()
 
@@ -874,6 +876,13 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
             ah_reason += " | " + "、".join(div_notes)
     except Exception as ah_exc:
         print(f"Warning: AH monthly model failed (isolated): {ah_exc}")
+        record_data_issue(
+            "ERROR",
+            "ah_model",
+            "策略④ 原生高股息模型异常（已隔离）",
+            f"异常: {str(ah_exc)[:200]}；已维持原仓位估值，不影响ETF策略",
+            urgent=True,
+        )
         ah_result = {"status": "ERROR", "error": str(ah_exc), "events": {"triggered": []}}
         ah_allow_trade = False
         ah_reason = f"高股息数据异常已隔离(维持原仓位估值): {str(ah_exc)[:80]}"
@@ -954,6 +963,13 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
             hs_reason += " | " + "、".join(hs_div_notes)
     except Exception as hs_exc:
         print(f"Warning: HS300-Pro model failed (isolated): {hs_exc}")
+        record_data_issue(
+            "ERROR",
+            "hs300_model",
+            "策略⑥ 沪深300高股息Pro模型异常（已隔离）",
+            f"异常: {str(hs_exc)[:200]}；已维持原仓位估值，不影响其他策略",
+            urgent=True,
+        )
         hs300_result = {"status": "ERROR", "error": str(hs_exc), "events": {"triggered": []}}
         hs_allow_trade = False
         hs_reason = f"沪深300高股息Pro数据异常已隔离(维持原仓位估值): {str(hs_exc)[:80]}"
@@ -1230,6 +1246,8 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
     except Exception as exc:
         print(f"Warning: Nasdaq peer quotes fetch failed: {exc}")
 
+    data_health = summarize_data_health()
+    state["last_data_health"] = data_health
     state["last_run_date"] = trade_date
     state["updated_at_bjt"] = time_str
     state["last_quote_source"] = quote_source
@@ -1252,6 +1270,7 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         "prem_spread": prem_spread,
         "ah_result": ah_result,
         "hs300_result": hs300_result,
+        "data_health": data_health,
         "state": state,
     }
 
@@ -1455,6 +1474,7 @@ def build_notification_email(
     pat_expiry: dict[str, Any] | None = None,
     combo_balance: dict[str, Any] | None = None,
     combo_v2_balance: dict[str, Any] | None = None,
+    data_health: dict[str, Any] | None = None,
 ) -> tuple[str, str, str]:
     """Build (subject, text_body, html_body) covering 7 strategies + 60/40 imbalance, 60-day inactivity & PAT expiry alerts."""
     trade_date = result.get("trade_date", "")
@@ -1525,6 +1545,37 @@ def build_notification_email(
     hs_signals = list(hs_live.get("signals") or [])
     hs_top = [s for s in hs_signals if float(s.get("target_weight", 0.0)) >= 0.01]
 
+    dh_raw = data_health if data_health is not None else (result.get("data_health") or {})
+    dh_issues: list[dict[str, Any]] = [dict(x) for x in (dh_raw.get("issues") or [])]
+    seen_comps = {str(x.get("component", "")) for x in dh_issues}
+    if ah_status == "ERROR" and "ah_model" not in seen_comps:
+        dh_issues.insert(
+            0,
+            {
+                "severity": "ERROR",
+                "component": "ah_model",
+                "title": "策略④ 原生高股息模型异常（已隔离）",
+                "detail": str((ah_result or {}).get("error", "未知异常"))[:200],
+                "urgent": True,
+                "count": 1,
+            },
+        )
+    if hs_status == "ERROR" and "hs300_model" not in seen_comps:
+        dh_issues.insert(
+            0,
+            {
+                "severity": "ERROR",
+                "component": "hs300_model",
+                "title": "策略⑥ 沪深300高股息Pro模型异常（已隔离）",
+                "detail": str((hs_res or {}).get("error", "未知异常"))[:200],
+                "urgent": True,
+                "count": 1,
+            },
+        )
+    dh_urgent_issues = [x for x in dh_issues if x.get("urgent")]
+    dh_warn_issues = [x for x in dh_issues if not x.get("urgent")]
+    has_urgent_data_alert = bool(dh_urgent_issues)
+
     moved_sids = [sid for sid, _ in STRATEGY_SPECS if smap.get(sid, {}).get("trades_count", 0) > 0]
     if all_trades and (ah_has_real_action or hs_has_real_action):
         short_names = "/".join(smap[sid]["name"].replace("冠军 ", "") for sid in moved_sids)
@@ -1583,8 +1634,14 @@ def build_notification_email(
         if imb2_warn:
             bits.append(f"⑦双核Pro {imb2_w_m4:.1f}/{imb2_w_hs:.1f}")
         subject = f"[⚖️双核50/50仓位失衡提醒] {trade_date} | {' · '.join(bits)}（建议调回50/50）"
+    elif has_urgent_data_alert:
+        top_titles = " / ".join(str(x.get("title", "数据异常")) for x in dh_urgent_issues[:2])
+        subject = f"[⚠️数据更新异常] {trade_date} | {top_titles}"
     else:
         subject = f"[七策略日报] {trade_date} | 今日无调仓 · 实时收益汇总"
+
+    if has_urgent_data_alert and not subject.startswith("[⚠️数据更新异常]"):
+        subject += f" | ⚠️数据更新异常({len(dh_urgent_issues)}项)"
 
     if inact_warn and not subject.startswith("[⏰GitHub 60天续期提醒]"):
         subject += f" · ⚠️60天续期剩{inact_left}天"
@@ -1605,6 +1662,14 @@ def build_notification_email(
         f"执行提示: {'已过15:00收盘，请于下一交易日 09:30 开盘集合竞价/开盘5分钟内执行，切勿盘中追高' if delayed else '盘中尾盘准时生成，请于 15:00 收盘前按限价单执行'}",
         f"QDII溢价: 513100={prem_nq:.2f}% | 513500={prem_sp:.2f}% (差={prem_diff:+.2f}%)",
     ]
+    if dh_urgent_issues:
+        t_lines.append(f"⚠️ 数据源更新异常预警（共 {len(dh_urgent_issues)} 项紧急异常，请检查网络或接口）:")
+        for di in dh_urgent_issues:
+            t_lines.append(f"  - [{di.get('severity','ERROR')}] {di.get('title','')}: {di.get('detail','')}")
+    elif dh_warn_issues:
+        t_lines.append(f"ℹ️ 数据源一般提示（共 {len(dh_warn_issues)} 项，不影响本次运行）:")
+        for di in dh_warn_issues:
+            t_lines.append(f"  - {di.get('title','')}: {di.get('detail','')}")
     if inact_warn:
         t_lines.append(
             f"⏰ GitHub 60天防停用续期提醒: 上次人工提交 {inact_last}（已过 {inact_days} 天，距自动停用仅剩 {inact_left} 天）。"
@@ -2353,13 +2418,56 @@ def build_notification_email(
         f" ⑤原生双核配比 M4 {imb_w_m4:.1f}% / 高股息④ {imb_w_ah:.1f}%（{hb_combo_status}）；"
         f"⑦双核Pro配比 M4 {imb2_w_m4:.1f}% / HS300-Pro⑥ {imb2_w_hs:.1f}%（{hb_combo2_status}）。"
     )
+    hb_dh_txt = (
+        f" 数据更新：⚠️ 存在 {len(dh_urgent_issues)} 项异常。"
+        if dh_urgent_issues
+        else (
+            f" 数据更新：正常（{len(dh_warn_issues)} 项一般提示）。"
+            if dh_warn_issues
+            else " 数据更新：全部正常。"
+        )
+    )
     hb_note = (
         '<div style="margin-top:10px;font-size:11px;color:#64748b;">'
-        f"💓 周五存活心跳：七策略系统运行正常。{hb_inact_txt}{hb_pat_txt}{hb_combo_txt}"
+        f"💓 周五存活心跳：七策略系统运行正常。{hb_inact_txt}{hb_pat_txt}{hb_combo_txt}{hb_dh_txt}"
         "</div>"
         if is_heartbeat
         else ""
     )
+
+    data_health_banner_html = ""
+    if dh_urgent_issues:
+        li_html = "".join(
+            f'<li style="margin:3px 0;"><b>{html.escape(str(di.get("title", "")))}</b>：{html.escape(str(di.get("detail", "")))}</li>'
+            for di in dh_urgent_issues
+        )
+        warn_extra_html = ""
+        if dh_warn_issues:
+            w_li = "".join(
+                f'<li style="margin:2px 0;">{html.escape(str(di.get("title", "")))}：{html.escape(str(di.get("detail", "")))}</li>'
+                for di in dh_warn_issues
+            )
+            warn_extra_html = f'<div style="margin-top:6px;font-size:11.5px;color:#7f1d1d;">另附一般提示（{len(dh_warn_issues)}项）：<ul style="margin:3px 0 0 18px;padding:0;">{w_li}</ul></div>'
+        data_health_banner_html = (
+            f'<div style="background:#fef2f2;border:1px solid #dc2626;border-left:4px solid #dc2626;'
+            f'border-radius:6px;padding:10px 12px;font-size:12.5px;color:#991b1b;margin-bottom:14px;">'
+            f'<b>⚠️ 数据源更新异常预警（共 {len(dh_urgent_issues)} 项紧急）：</b>'
+            f'<ul style="margin:5px 0 0 18px;padding:0;line-height:1.45;">{li_html}</ul>'
+            f'{warn_extra_html}'
+            f'</div>'
+        )
+    elif dh_warn_issues:
+        w_li = "".join(
+            f'<li style="margin:2px 0;"><b>{html.escape(str(di.get("title", "")))}</b>：{html.escape(str(di.get("detail", "")))}</li>'
+            for di in dh_warn_issues
+        )
+        data_health_banner_html = (
+            f'<div style="background:#fffbeb;border:1px solid #f59e0b;border-left:4px solid #f59e0b;'
+            f'border-radius:6px;padding:8px 12px;font-size:12px;color:#92400e;margin-bottom:14px;">'
+            f'<b>ℹ️ 数据源更新提示（{len(dh_warn_issues)} 项非紧急，已自动回退缓存）：</b>'
+            f'<ul style="margin:4px 0 0 18px;padding:0;line-height:1.4;">{w_li}</ul>'
+            f'</div>'
+        )
 
     html_body = f"""<!DOCTYPE html>
 <html lang="zh-CN">
@@ -2380,6 +2488,7 @@ def build_notification_email(
     <div style="background:{banner_bg};border:1px solid {banner_bd};border-left:4px solid {banner_bd};border-radius:6px;padding:8px 12px;font-size:12.5px;color:{banner_fg};margin-bottom:12px;">
       {banner_txt}
     </div>
+    {data_health_banner_html}
     {combo_imb_banner_html}
     {inact_banner_html}
     {pat_banner_html}
@@ -2522,10 +2631,17 @@ def send_trade_notification(
             float(smap_now.get("hs300_div20", {}).get("equity", INITIAL_PAPER_CAPITAL)),
             light_label="⑥ 沪深300高股息 Top4(Pro)",
         )
+    data_health = result.get("data_health") or {}
+    has_data_alert = (
+        bool(data_health.get("urgent_send"))
+        or bool(ah_result and ah_result.get("status") == "ERROR")
+        or bool(hs300_result and hs300_result.get("status") == "ERROR")
+    )
     should_send = (
         has_trades
         or has_ah_events
         or has_hs_events
+        or has_data_alert
         or (notify_mode == "always")
         or (weekly_hb and is_friday)
         or bool(inactivity.get("urgent_send"))
@@ -2547,6 +2663,7 @@ def send_trade_notification(
         pat_expiry=pat_expiry,
         combo_balance=combo_bal,
         combo_v2_balance=combo_v2_bal,
+        data_health=data_health,
     )
     ok = send_smtp_email(subject, text_body, html_body)
     return {"sent": ok, "subject": subject}
