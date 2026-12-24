@@ -1235,6 +1235,20 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
     if all_trades:
         _append_csv(MULTI_TRADES_PATH, all_trades, list(all_trades[0].keys()))
 
+    # Fault-isolated Strategy ⑦ Entry Recommendation Index (0–100)
+    entry_index: dict[str, Any] | None = None
+    try:
+        from etf_quant.entry_index import update_and_evaluate_entry_index
+
+        entry_index = update_and_evaluate_entry_index(
+            trade_date=trade_date,
+            eq_df=None,
+            hs_live=(hs300_result or {}).get("live"),
+            persist=True,
+        )
+    except Exception as ei_exc:
+        print(f"Warning: Strategy 7 entry index update failed (isolated): {ei_exc}")
+
     # Save daily market snapshot
     snap_rows = []
     for code in all_quote_codes:
@@ -1293,6 +1307,7 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         "prem_spread": prem_spread,
         "ah_result": ah_result,
         "hs300_result": hs300_result,
+        "entry_index": entry_index,
         "data_health": data_health,
         "state": state,
     }
@@ -1568,6 +1583,19 @@ def build_notification_email(
     hs_signals = list(hs_live.get("signals") or [])
     hs_top = [s for s in hs_signals if float(s.get("target_weight", 0.0)) >= 0.01]
 
+    entry_idx = result.get("entry_index")
+    if entry_idx is None:
+        try:
+            from etf_quant.entry_index import update_and_evaluate_entry_index
+
+            entry_idx = update_and_evaluate_entry_index(
+                trade_date=trade_date or None,
+                hs_live=hs_live if hs_live else None,
+                persist=False,
+            )
+        except Exception:
+            entry_idx = None
+
     dh_raw = data_health if data_health is not None else (result.get("data_health") or {})
     dh_issues: list[dict[str, Any]] = [dict(x) for x in (dh_raw.get("issues") or [])]
     seen_comps = {str(x.get("component", "")) for x in dh_issues}
@@ -1718,6 +1746,25 @@ def build_notification_email(
         )
     if dash_url:
         t_lines.append(f"在线看板(含四策略白话详解): {dash_url}")
+    if entry_idx:
+        ei_tier = entry_idx.get("tier") or {}
+        ei_sub = entry_idx.get("sub_scores") or {}
+        t_lines.append(
+            f"\n=== 🧭 策略⑦(双核Pro)推荐入市指数：{entry_idx['score']:.1f}/100 ({ei_tier.get('short_label', '')} · 较5日前 {entry_idx.get('delta_5d', 0.0):+.1f}) ==="
+        )
+        t_lines.append(
+            f"双副分：长期赔率分 {ei_sub.get('val_odds_score', 0.0):.0f} | 短期防坑分 {ei_sub.get('dd_safety_score', 0.0):.0f}"
+        )
+        t_lines.append(f"行动建议：{entry_idx.get('advice', '')}")
+        t_lines.append(f"{entry_idx.get('reason_summary', '')}")
+        if entry_idx.get("history_summary"):
+            t_lines.append(f"{entry_idx.get('history_summary', '')}")
+        for ep in (entry_idx.get("pillars") or []):
+            t_lines.append(
+                f"  - {ep['short_name']} ({ep['weight_pct']:.0f}%): {ep['raw_str']} -> {ep['score']:.1f}分 ({ep.get('plain_note', '')})"
+            )
+        if entry_idx.get("method_oneliner"):
+            t_lines.append(f"{entry_idx.get('method_oneliner', '')}")
     t_lines.append("")
     if moved_sids:
         t_lines.append("=== 一、四大策略今日调仓前后对比 ===")
@@ -1934,6 +1981,76 @@ def build_notification_email(
         '<table style="width:100%;border-collapse:separate;border-spacing:5px 0;margin:0 -5px 14px -5px;">'
         f'<tr>{"".join(row2_cells)}</tr></table>'
     )
+
+    entry_idx_html = ""
+    if entry_idx:
+        ei_tier = entry_idx.get("tier") or {}
+        ei_col = str(ei_tier.get("color", "#0284c7"))
+        ei_bg = str(ei_tier.get("bg_light", "#f0f9ff"))
+        ei_emoji = str(ei_tier.get("emoji", "🧭"))
+        ei_lbl = str(ei_tier.get("label", ei_tier.get("short_label", "")))
+        ei_sub = entry_idx.get("sub_scores") or {}
+        ei_delta = float(entry_idx.get("delta_5d", 0.0))
+        ei_delta_txt = f"{ei_delta:+.1f}"
+        ei_delta_col = "#16a34a" if ei_delta > 0.4 else ("#dc2626" if ei_delta < -0.4 else "#64748b")
+        ei_tf = entry_idx.get("tier_stats_full") or {}
+        ei_h250 = ei_tf.get("h250") or {}
+        ei_h120 = ei_tf.get("h120") or {}
+        ei_pillar_rows = []
+        for ep in (entry_idx.get("pillars") or []):
+            ps = float(ep.get("score", 50.0))
+            pbar_col = "#16a34a" if ps >= 70 else ("#0284c7" if ps >= 50 else ("#d97706" if ps >= 30 else "#dc2626"))
+            ei_pillar_rows.append(
+                f'<tr>'
+                f'<td style="padding:5px 8px;border:1px solid #e2e8f0;font-weight:600;color:#0f172a;white-space:nowrap;">{html.escape(str(ep.get("short_name", "")))}</td>'
+                f'<td style="padding:5px 8px;border:1px solid #e2e8f0;text-align:right;color:#64748b;white-space:nowrap;">{ep.get("weight_pct", 0):.0f}%</td>'
+                f'<td style="padding:5px 8px;border:1px solid #e2e8f0;text-align:right;color:#334155;white-space:nowrap;">{html.escape(str(ep.get("raw_str", "")))}</td>'
+                f'<td style="padding:5px 8px;border:1px solid #e2e8f0;text-align:right;font-weight:700;color:{pbar_col};white-space:nowrap;">{ps:.1f}分</td>'
+                f'<td style="padding:5px 8px;border:1px solid #e2e8f0;font-size:11px;color:#475569;">{html.escape(str(ep.get("plain_note", "")))}</td>'
+                f'</tr>'
+            )
+        ei_hist_strip = ""
+        if ei_h250 and ei_h120:
+            ei_hist_strip = (
+                f'<div style="background:{ei_bg};border:1px solid {ei_col};border-radius:6px;padding:7px 10px;margin:8px 0;font-size:11.5px;color:#0f172a;">'
+                f'<b>当前档位18年满仓实测：</b>'
+                f'1年胜率 <b style="color:{ei_col};">{ei_h250["win_rate"]:.1f}%</b> · '
+                f'1年均收益 <b>{ei_h250["mean_ret"]:+.1f}%</b> · '
+                f'前6月均浮亏 <b>{ei_h120["mean_dd"]:.2f}%</b> · '
+                f'前6月跌超8%概率 <b>{ei_h120["p_dd_le8"]:.1f}%</b>'
+                f'</div>'
+            )
+        entry_idx_html = (
+            f'<div style="border:1px solid #cbd5e1;border-top:3px solid {ei_col};border-radius:8px;padding:11px 13px;margin-bottom:14px;background:#ffffff;">'
+            f'<table style="width:100%;border-collapse:collapse;"><tr>'
+            f'<td style="vertical-align:middle;">'
+            f'<div style="font-size:13.5px;font-weight:700;color:#0f172a;">🧭 策略 ⑦（双核 Pro）推荐入市指数 '
+            f'<span style="display:inline-block;margin-left:6px;padding:2px 8px;border-radius:999px;background:{ei_col};color:#ffffff;font-size:11px;font-weight:700;">{ei_emoji} {html.escape(ei_lbl)}</span></div>'
+            f'<div style="font-size:11px;color:#64748b;margin-top:3px;">数据截至 {html.escape(str(entry_idx.get("as_of_date", "")))} · '
+            f'长期赔率分 <b style="color:#0f172a;">{ei_sub.get("val_odds_score", 0.0):.0f}</b> · '
+            f'短期防坑分 <b style="color:#0f172a;">{ei_sub.get("dd_safety_score", 0.0):.0f}</b> · '
+            f'较5日前 <b style="color:{ei_delta_col};">{ei_delta_txt}</b></div>'
+            f'</td>'
+            f'<td style="text-align:right;vertical-align:middle;white-space:nowrap;">'
+            f'<span style="font-size:26px;font-weight:800;color:{ei_col};line-height:1;">{entry_idx["score"]:.1f}</span>'
+            f'<span style="font-size:11px;color:#64748b;font-weight:600;"> /100</span>'
+            f'</td></tr></table>'
+            f'<div style="background:#f8fafc;border-left:3px solid {ei_col};border-radius:4px;padding:7px 10px;margin-top:8px;font-size:12px;color:#1e293b;line-height:1.55;">'
+            f'<b>满仓行动建议：</b>{html.escape(str(entry_idx.get("advice", "")))}<br/>'
+            f'{html.escape(str(entry_idx.get("reason_summary", "")))}'
+            f'</div>'
+            f'{ei_hist_strip}'
+            f'<table style="width:100%;border-collapse:collapse;font-size:11.5px;margin-top:6px;">'
+            f'<thead><tr style="background:#f1f5f9;color:#475569;">'
+            f'<th style="padding:4px 8px;text-align:left;border:1px solid #e2e8f0;">维度</th>'
+            f'<th style="padding:4px 8px;text-align:right;border:1px solid #e2e8f0;">权重</th>'
+            f'<th style="padding:4px 8px;text-align:right;border:1px solid #e2e8f0;">当前读数</th>'
+            f'<th style="padding:4px 8px;text-align:right;border:1px solid #e2e8f0;">得分</th>'
+            f'<th style="padding:4px 8px;text-align:left;border:1px solid #e2e8f0;">白话状态</th>'
+            f'</tr></thead><tbody>{"".join(ei_pillar_rows)}</tbody></table>'
+            f'<div style="font-size:10.5px;color:#64748b;margin-top:6px;line-height:1.45;">{html.escape(str(entry_idx.get("method_oneliner", "")))}</div>'
+            f'</div>'
+        )
 
     sec1_badge = (
         f'<span style="display:inline-block;margin-left:8px;padding:2px 8px;border-radius:999px;background:#fef2f2;border:1px solid #fca5a5;color:#b91c1c;font-size:11px;font-weight:700;vertical-align:middle;">🔴 今日需操作（共 {len(all_trades)} 笔）</span>'
@@ -2516,6 +2633,7 @@ def build_notification_email(
     {inact_banner_html}
     {pat_banner_html}
     {exec_strip_html}
+    {entry_idx_html}
     {sec1_html}
 
     <div style="font-size:14px;font-weight:700;color:#0f172a;margin:14px 0 8px 0;">二、七大策略 vs 静态持有纳指 / 沪深300 实时收益率对比（同起点 100,000 元）</div>

@@ -139,6 +139,20 @@ def _build_replay_result_for_test() -> dict:
         "dd": float(eq_last.get("combo_m4_hs300_dd", 0.0) or 0.0),
     }
 
+    hs_replay = _load_hs300_replay_for_test()
+    entry_idx_replay = None
+    try:
+        from etf_quant.entry_index import update_and_evaluate_entry_index
+
+        entry_idx_replay = update_and_evaluate_entry_index(
+            trade_date=last_date,
+            eq_df=eq_df,
+            hs_live=(hs_replay or {}).get("live"),
+            persist=False,
+        )
+    except Exception as exc:
+        print(f"Warning: failed to load Strategy 7 entry index replay: {exc}")
+
     return {
         "status": "EXECUTED",
         "trade_date": last_date,
@@ -153,6 +167,7 @@ def _build_replay_result_for_test() -> dict:
         "prem_513100": float(d_sub["prem_513100"].iloc[0]),
         "prem_513500": float(d_sub["prem_513500"].iloc[0]),
         "prem_spread": float(d_sub["prem_spread"].iloc[0]),
+        "entry_index": entry_idx_replay,
         "data_health": state.get("last_data_health")
         or {
             "ok": True,

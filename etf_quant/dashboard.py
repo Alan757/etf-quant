@@ -15,6 +15,7 @@ from etf_quant.hs300_div_model import (
     HS300_VERIFIED_STATS,
     HS300_VERIFIED_YEARS,
 )
+from etf_quant.entry_index import load_entry_index_public_ref, update_and_evaluate_entry_index
 from etf_quant.config import (
     BACKTEST_RESULTS_PATH,
     BEST_STRATEGY_PATH,
@@ -148,6 +149,7 @@ def generate_dashboard() -> str:
         if struct_path.exists()
         else {}
     )
+    entry_index_ref = load_entry_index_public_ref() or {}
     state = (
         json.loads(STATE_PATH.read_text(encoding="utf-8"))
         if STATE_PATH.exists()
@@ -329,6 +331,17 @@ def generate_dashboard() -> str:
         if ww_fam and nc.get("weekly_winner"):
             aw_uw["weekly_" + ww_fam] = _calc_nav_uw_info(nc["weekly_winner"], nc["dates"])
 
+    entry_index_live = None
+    try:
+        entry_index_live = update_and_evaluate_entry_index(
+            trade_date=m_state.get("last_run_date") or None,
+            eq_df=m_eq_df if not m_eq_df.empty else None,
+            hs_live=hs300_state if hs300_state else None,
+            persist=False,
+        )
+    except Exception:
+        entry_index_live = None
+
     payload = {
         "updated_at_bjt": datetime.now(BJT).strftime("%Y-%m-%d %H:%M:%S"),
         "paper": {
@@ -364,6 +377,8 @@ def generate_dashboard() -> str:
             "hold_attribution": HS300_HOLD_ATTRIBUTION,
         },
         "structure_19y": structure_19y,
+        "entry_index": entry_index_live or {},
+        "entry_index_ref": entry_index_ref,
         "universe_meta": {e.code: {"name": e.name, "group": e.group} for e in ETF_UNIVERSE},
     }
 
@@ -581,6 +596,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
   <div id="tab-paper">
     <div class="kpi-grid" id="paper-kpis"></div>
     <div class="signal-box" id="signal-box"></div>
+    <div id="entry-idx-live-card"></div>
 
     <div class="card">
       <div class="card-head">
@@ -751,6 +767,32 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       <div class="cmp-note" style="margin-top:10px;">
         <b>读图说明：</b>以上均为月度日均持仓权重堆叠面积图（鼠标悬停可看任意月份精准占比），每期五类资产合计严格等于 <b>100%</b>。2008–2014 段 ② 含人民币折算 QQQ/SPY/GLD 代理，⑥ 按历史沪深300成分股半年度滚动（纯现金无城投债）。
       </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title">二·附：策略 ⑦（双核 Pro）推荐入市指数 · 18年历史验真与精细加权成绩单</div>
+        <div class="win-tabs">
+          <button type="button" class="win-btn active" id="ei-btn-full" onclick="setEntryIdxWin('full')">全周期 (2009–2026)</button>
+          <button type="button" class="win-btn" id="ei-btn-early" onclick="setEntryIdxWin('early')">前半 (2009–2017)</button>
+          <button type="button" class="win-btn" id="ei-btn-recent" onclick="setEntryIdxWin('recent')">后半样本外 (2018–2026)</button>
+        </div>
+      </div>
+      <div class="signal-box" id="entry-idx-guide-summary" style="border-left-color:#06b6d4;margin-bottom:12px;"></div>
+      <div class="legend" style="margin-bottom:6px;font-size:0.75rem;">
+        <span><i class="legend-dot" style="background:#cbd5e1"></i>策略 ⑦ 净值（左对数轴）</span>
+        <span><i class="legend-dot" style="background:#38bdf8"></i>推荐入市指数 0–100（右轴）</span>
+        <span><i class="legend-dot" style="background:rgba(34,197,94,0.65)"></i>70–100 黄金窗口</span>
+        <span><i class="legend-dot" style="background:rgba(239,68,68,0.65)"></i>0–30 偏热预警区</span>
+      </div>
+      <div class="chart-wrap" id="entry-idx-wrap" style="position:relative;margin-bottom:14px;">
+        <svg id="entry-idx-svg" viewBox="0 0 920 250" style="width:100%;height:auto;display:block;"></svg>
+        <div id="entry-idx-tip" class="tooltip hidden"></div>
+      </div>
+      <div class="table-wrap" id="entry-idx-tiers-table"></div>
+      <div style="font-size:0.84rem;font-weight:700;color:#e2e8f0;margin:14px 0 6px 0;">一把满仓直接进 vs 持币（2.2%现金）等高分再进 · 18年防踏空实测（低于30分时触发）</div>
+      <div class="table-wrap" id="entry-idx-wait-table"></div>
+      <div class="cmp-note" id="entry-idx-method-note" style="margin-top:10px;"></div>
     </div>
 
     <div class="guide-grid" id="guide-cards"></div>
@@ -1003,7 +1045,7 @@ function switchTab(tab, btn) {
   if (tab === "guide") renderGuideSection();
   if (tab === "ah") renderAhSection();
   if (tab === "hs300") renderHs300Section();
-  if (tab === "guide") { renderCoreCmpTable(); renderStructCharts(); }
+  if (tab === "guide") { renderCoreCmpTable(); renderStructCharts(); renderEntryIdxSection(); }
   if (tab === "dividend") renderD4Holdings();
   if (tab === "allweather") renderAllWeatherSection();
 }
@@ -2734,9 +2776,255 @@ function renderAhSection() {
   }
 }
 
+let entryIdxWin = "full";
+function setEntryIdxWin(w) {
+  entryIdxWin = w;
+  ["full", "early", "recent"].forEach(k => {
+    const b = document.getElementById("ei-btn-" + k);
+    if (b) b.classList.toggle("active", k === w);
+  });
+  renderEntryIdxSection();
+}
+
+function renderEntryIdxLiveCard() {
+  const el = document.getElementById("entry-idx-live-card");
+  if (!el) return;
+  const ei = DATA.entry_index || {};
+  if (ei.score === undefined || ei.score === null) { el.innerHTML = ""; return; }
+  const tier = ei.tier || {};
+  const col = tier.color || "#0284c7";
+  const sub = ei.sub_scores || {};
+  const sc = Number(ei.score);
+  const posPct = Math.max(0, Math.min(100, sc));
+  const d5 = Number(ei.delta_5d || 0);
+  const d5Col = d5 > 0.4 ? "#86efac" : (d5 < -0.4 ? "#fca5a5" : "#cbd5e1");
+  const tf = ei.tier_stats_full || {};
+  const h250 = tf.h250 || {};
+  const h120 = tf.h120 || {};
+
+  const pillarHtml = (ei.pillars || []).map(p => {
+    const ps = Number(p.score || 0);
+    const pcol = ps >= 70 ? "#22c55e" : (ps >= 50 ? "#38bdf8" : (ps >= 30 ? "#f59e0b" : "#ef4444"));
+    return `<div style="background:var(--card-2);border:1px solid var(--border);border-radius:8px;padding:8px 10px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;font-size:0.78rem;margin-bottom:4px;">
+        <span style="color:#e2e8f0;font-weight:600;">${p.short_name} <span style="color:var(--muted);font-weight:400;">(${Number(p.weight_pct).toFixed(0)}%)</span></span>
+        <span style="color:${pcol};font-weight:700;">${ps.toFixed(1)}分</span>
+      </div>
+      <div style="height:6px;background:#1e293b;border-radius:999px;overflow:hidden;margin-bottom:5px;">
+        <div style="width:${Math.max(2, Math.min(100, ps))}%;height:100%;background:${pcol};border-radius:999px;"></div>
+      </div>
+      <div style="display:flex;justify-content:space-between;font-size:0.72rem;color:var(--muted);gap:6px;flex-wrap:wrap;">
+        <span>读数 ${p.raw_str}</span>
+        <span style="color:#cbd5e1;">${p.plain_note || ""}</span>
+      </div>
+    </div>`;
+  }).join("");
+
+  const histMini = (h250.win_rate !== undefined && h120.mean_dd !== undefined)
+    ? `<div style="display:flex;gap:14px;flex-wrap:wrap;font-size:0.78rem;margin-top:8px;padding:7px 10px;background:rgba(15,23,42,0.55);border-radius:6px;border:1px solid var(--border);">
+        <span>当前档位18年满仓实测：</span>
+        <span>1年胜率 <b style="color:${col};">${Number(h250.win_rate).toFixed(1)}%</b></span>
+        <span>1年均收益 <b class="pos">${Number(h250.mean_ret) >= 0 ? "+" : ""}${Number(h250.mean_ret).toFixed(1)}%</b></span>
+        <span>前6月均浮亏 <b class="neg">${Number(h120.mean_dd).toFixed(2)}%</b></span>
+        <span>跌超8%概率 <b>${Number(h120.p_dd_le8).toFixed(1)}%</b></span>
+      </div>`
+    : "";
+
+  el.innerHTML = `<div class="card" style="border-top:3px solid ${col};">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap;">
+      <div style="flex:1;min-width:240px;">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          <span style="font-size:0.98rem;font-weight:700;color:#f8fafc;">🧭 策略 ⑦（双核 Pro）推荐入市指数</span>
+          <span class="pill-sm" style="background:${col};">${tier.emoji || ""} ${tier.label || tier.short_label || ""}</span>
+        </div>
+        <div style="font-size:0.76rem;color:var(--muted);margin-top:4px;">
+          数据截至 ${ei.as_of_date || "-"} · 长期赔率分 <b style="color:#e2e8f0;">${Number(sub.val_odds_score || 0).toFixed(0)}</b> · 短期防坑分 <b style="color:#e2e8f0;">${Number(sub.dd_safety_score || 0).toFixed(0)}</b> · 较5日前 <b style="color:${d5Col};">${d5 >= 0 ? "+" : ""}${d5.toFixed(1)}</b>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:12px;">
+        <div style="text-align:right;">
+          <span style="font-size:1.85rem;font-weight:800;color:${col};line-height:1;">${sc.toFixed(1)}</span>
+          <span style="font-size:0.78rem;color:var(--muted);font-weight:600;"> /100</span>
+        </div>
+        <button type="button" class="small-btn" onclick="switchTab('guide')">18年验证 ↗</button>
+      </div>
+    </div>
+    <div style="position:relative;height:10px;border-radius:999px;margin:12px 0 6px 0;background:linear-gradient(90deg,#dc2626 0%,#dc2626 30%,#d97706 30%,#d97706 50%,#0284c7 50%,#0284c7 70%,#16a34a 70%,#16a34a 100%);">
+      <div style="position:absolute;left:${posPct}%;top:-4px;transform:translateX(-50%);width:4px;height:18px;background:#ffffff;border-radius:2px;box-shadow:0 0 6px rgba(0,0,0,0.85);"></div>
+    </div>
+    <div style="display:flex;justify-content:space-between;font-size:0.68rem;color:var(--muted);margin-bottom:10px;">
+      <span>0 偏热</span><span>30 中性偏温</span><span>50 舒适区</span><span>70 黄金窗口</span><span>100</span>
+    </div>
+    <div style="background:rgba(56,189,248,0.08);border-left:3px solid ${col};border-radius:6px;padding:8px 11px;font-size:0.82rem;color:#e2e8f0;line-height:1.6;">
+      <b>满仓建议：</b>${ei.advice || ""}<br/>
+      <span style="color:#cbd5e1;">${ei.reason_summary || ""}</span>
+    </div>
+    ${histMini}
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:8px;margin-top:10px;">${pillarHtml}</div>
+    <div style="font-size:0.73rem;color:var(--muted);margin-top:8px;line-height:1.5;">${ei.method_oneliner || ""}</div>
+  </div>`;
+}
+
+function drawEntryIdxChart(svgEl, tipEl, wrapEl, hm, latestScore) {
+  if (!svgEl || !hm || !hm.dates || !hm.dates.length) return;
+  const dates = hm.dates, scores = hm.score, navs = hm.nav7;
+  const n = dates.length;
+  const W = 920, H = 250, padL = 48, padR = 46, padT = 16, padB = 28;
+  const cw = W - padL - padR, ch = H - padT - padB;
+  const xAt = i => padL + (n <= 1 ? 0 : (i / (n - 1)) * cw);
+  const logNavs = navs.map(v => Math.log(Math.max(Number(v || 1), 1e-6)));
+  const minL = Math.min(...logNavs), maxL = Math.max(...logNavs);
+  const yNav = lv => padT + ch - ((lv - minL) / Math.max(maxL - minL, 1e-6)) * ch;
+  const ySc = sv => padT + ch - (Math.max(0, Math.min(100, sv)) / 100.0) * ch;
+
+  let parts = [];
+  // Shaded zones on score axis
+  parts.push(`<rect x="${padL}" y="${ySc(100).toFixed(1)}" width="${cw}" height="${(ySc(70) - ySc(100)).toFixed(1)}" fill="rgba(34,197,94,0.09)"/>`);
+  parts.push(`<rect x="${padL}" y="${ySc(30).toFixed(1)}" width="${cw}" height="${(ySc(0) - ySc(30)).toFixed(1)}" fill="rgba(239,68,68,0.09)"/>`);
+  [0, 30, 50, 70, 100].forEach(gv => {
+    const yy = ySc(gv);
+    const dash = (gv === 30 || gv === 70) ? 'stroke-dasharray="4,4"' : 'stroke-dasharray="2,3"';
+    const scCol = gv === 70 ? "rgba(34,197,94,0.55)" : (gv === 30 ? "rgba(239,68,68,0.55)" : "#233046");
+    parts.push(`<line x1="${padL}" y1="${yy.toFixed(1)}" x2="${W - padR}" y2="${yy.toFixed(1)}" stroke="${scCol}" ${dash} stroke-width="0.9"/>`);
+    parts.push(`<text x="${W - padR + 5}" y="${(yy + 3.5).toFixed(1)}" fill="#7dd3fc" font-size="10">${gv}</text>`);
+  });
+  // Left nav log ticks
+  [1, 2, 5, 10, 20, 30].forEach(nv => {
+    const lv = Math.log(nv);
+    if (lv >= minL - 0.1 && lv <= maxL + 0.1) {
+      parts.push(`<text x="${padL - 5}" y="${(yNav(lv) + 3.5).toFixed(1)}" fill="#94a3b8" font-size="10" text-anchor="end">${nv}x</text>`);
+    }
+  });
+  // X ticks
+  const step = Math.max(1, Math.round(n / 9));
+  for (let i = 0; i < n; i += step) {
+    parts.push(`<text x="${xAt(i).toFixed(1)}" y="${H - 8}" fill="#94a3b8" font-size="10" text-anchor="middle">${dates[i].slice(0, 7)}</text>`);
+  }
+  parts.push(`<text x="${xAt(n - 1).toFixed(1)}" y="${H - 8}" fill="#94a3b8" font-size="10" text-anchor="middle">${dates[n - 1].slice(0, 7)}</text>`);
+
+  // NAV polyline
+  const navPts = logNavs.map((lv, i) => `${xAt(i).toFixed(1)},${yNav(lv).toFixed(1)}`).join(" ");
+  parts.push(`<polyline fill="none" stroke="#cbd5e1" stroke-width="1.6" points="${navPts}" opacity="0.88"/>`);
+  // Score polyline
+  const scPts = scores.map((sv, i) => `${xAt(i).toFixed(1)},${ySc(sv).toFixed(1)}`).join(" ");
+  parts.push(`<polyline fill="none" stroke="#38bdf8" stroke-width="1.5" points="${scPts}"/>`);
+  // Live marker
+  if (latestScore !== undefined && latestScore !== null) {
+    const lx = xAt(n - 1), ly = ySc(Number(latestScore));
+    parts.push(`<circle cx="${lx.toFixed(1)}" cy="${ly.toFixed(1)}" r="4.5" fill="#38bdf8" stroke="#0f172a" stroke-width="1.5"/>`);
+  }
+  parts.push(`<line id="entry-idx-hx" x1="0" y1="${padT}" x2="0" y2="${padT + ch}" stroke="#e2e8f0" stroke-width="1" stroke-dasharray="3,3" visibility="hidden"/>`);
+  svgEl.innerHTML = parts.join("");
+
+  const hx = svgEl.querySelector("#entry-idx-hx");
+  svgEl.onmousemove = (e) => {
+    const rect = svgEl.getBoundingClientRect();
+    const sx = (e.clientX - rect.left) * (W / rect.width);
+    let idx = Math.round(((sx - padL) / cw) * (n - 1));
+    idx = Math.max(0, Math.min(n - 1, idx));
+    const px = xAt(idx);
+    if (hx) { hx.setAttribute("x1", px.toFixed(1)); hx.setAttribute("x2", px.toFixed(1)); hx.setAttribute("visibility", "visible"); }
+    if (tipEl && wrapEl) {
+      const sv = Number(scores[idx]);
+      const dd = (hm.dd250_pct && hm.dd250_pct[idx] !== undefined) ? `${Number(hm.dd250_pct[idx]).toFixed(2)}%` : "-";
+      tipEl.innerHTML = `<div style="font-weight:700;color:#e2e8f0;margin-bottom:3px;">${dates[idx]}</div>` +
+        `<div>推荐入市指数：<b style="color:#38bdf8;">${sv.toFixed(1)} 分</b></div>` +
+        `<div>策略 ⑦ 净值：<b>${Number(navs[idx]).toFixed(2)}x</b></div>` +
+        `<div>250日回撤：<b>${dd}</b></div>`;
+      tipEl.classList.remove("hidden");
+      const tw = tipEl.offsetWidth || 150;
+      const wRect = wrapEl.getBoundingClientRect();
+      let left = e.clientX - wRect.left + 12;
+      if (left + tw > wRect.width - 8) left = e.clientX - wRect.left - tw - 12;
+      tipEl.style.left = Math.max(4, left) + "px";
+      tipEl.style.top = Math.max(4, e.clientY - wRect.top - 12) + "px";
+    }
+  };
+  svgEl.onmouseleave = () => {
+    if (hx) hx.setAttribute("visibility", "hidden");
+    if (tipEl) tipEl.classList.add("hidden");
+  };
+}
+
+function renderEntryIdxSection() {
+  const ref = DATA.entry_index_ref || {};
+  const ei = DATA.entry_index || {};
+  const sumEl = document.getElementById("entry-idx-guide-summary");
+  const tiersEl = document.getElementById("entry-idx-tiers-table");
+  const waitEl = document.getElementById("entry-idx-wait-table");
+  const noteEl = document.getElementById("entry-idx-method-note");
+  if (!ref.scorecard || !tiersEl) return;
+
+  const sc = ref.scorecard || {};
+  const ic = sc.ic_summary || {};
+  const abl = sc.ablation_vs_ew || {};
+  const curScTxt = (ei.score !== undefined) ? `当前最新读数 <b>${Number(ei.score).toFixed(1)} 分（${(ei.tier || {}).short_label || ""}）</b>。` : "";
+  if (sumEl) {
+    sumEl.innerHTML = `<b>30 秒看懂指数怎么算、怎么用：</b>` +
+      `本指数按 <b>「50% ⑥母池股息利差 + 25% ②年线降温 + 25% ⑥年线降温」</b>（统一 5 年平滑正态 Z 分布 + EMA(3) 防抖）合成 0–100 分；相比简单等权，<b>样本外 2018–2026 综合 IC 从 ${Number(abl.ew_oos_comp || 0).toFixed(3)} 提升到 ${Number(abl.win_oos_comp || 0).toFixed(3)}</b>，档位抖动从 ${abl.ew_crossings_per_yr || 20.7} 次/年压到 <b>${abl.win_crossings_per_yr || 9.6} 次/年</b>。` +
+      `${curScTxt}<br/><b>用法只有一条：</b>无论几分都按策略 ⑦ 直接满仓跟进（现金跟随策略风控），高分（≥70）是加仓/大额建仓的黄金窗口，低分（&lt;30）只用来提示“前半年多扛点波动”。`;
+  }
+
+  drawEntryIdxChart(document.getElementById("entry-idx-svg"), document.getElementById("entry-idx-tip"), document.getElementById("entry-idx-wrap"), ref.history_monthly_18y, ei.score);
+
+  const rows = sc[entryIdxWin] || sc.full || [];
+  const winLbl = entryIdxWin === "early" ? "2009–2017 前半段" : (entryIdxWin === "recent" ? "2018–2026 后半样本外" : "2009–2026 全周期 (5偏移中位数)");
+  const tierColors = { hot: "#ef4444", neutral_low: "#f59e0b", neutral_high: "#38bdf8", gold: "#22c55e" };
+  tiersEl.innerHTML = `<div style="font-size:0.78rem;color:#93c5fd;margin-bottom:6px;font-weight:600;">${winLbl} · 一把满仓进场后的真实分档体验</div>
+    <table style="font-size:0.79rem;">
+      <thead><tr>
+        <th>分数档位</th><th class="num">占比</th>
+        <th class="num">3m 均值 (胜率)</th><th class="num">6m 均值 (胜率)</th>
+        <th class="num">前6月均浮亏</th><th class="num">P10 最差10%</th><th class="num">跌超8%概率</th>
+        <th class="num">1y 均值 (胜率)</th>
+      </tr></thead>
+      <tbody>${rows.map(r => {
+        const c = tierColors[r.id] || "#e2e8f0";
+        const isCur = ei.tier && ei.tier.id === r.id;
+        return `<tr${isCur ? ' style="background:rgba(56,189,248,0.10);"' : ""}>
+          <td style="white-space:nowrap;"><b style="color:${c};">${r.zone}</b>${isCur ? ' <span class="tag-inline tag-mid">当前</span>' : ""}</td>
+          <td class="num">${Number(r.share_pct).toFixed(1)}%</td>
+          <td class="num ${r.h60.mean_ret >= 0 ? "pos" : "neg"}">${r.h60.mean_ret >= 0 ? "+" : ""}${r.h60.mean_ret.toFixed(2)}% (${r.h60.win_rate.toFixed(0)}%)</td>
+          <td class="num ${r.h120.mean_ret >= 0 ? "pos" : "neg"}">${r.h120.mean_ret >= 0 ? "+" : ""}${r.h120.mean_ret.toFixed(2)}% (${r.h120.win_rate.toFixed(0)}%)</td>
+          <td class="num neg"><b>${r.h120.mean_dd.toFixed(2)}%</b></td>
+          <td class="num neg">${r.h120.p10_dd.toFixed(2)}%</td>
+          <td class="num">${r.h120.p_dd_le8.toFixed(1)}%</td>
+          <td class="num ${r.h250.mean_ret >= 0 ? "pos" : "neg"}"><b>${r.h250.mean_ret >= 0 ? "+" : ""}${r.h250.mean_ret.toFixed(2)}% (${r.h250.win_rate.toFixed(1)}%)</b></td>
+        </tr>`;
+      }).join("")}</tbody></table>`;
+
+  const wobj = ref.wait_vs_immediate || {};
+  const wrows = wobj.rows || [];
+  if (waitEl && wrows.length) {
+    waitEl.innerHTML = `<table style="font-size:0.78rem;">
+      <thead><tr>
+        <th>等待规则（&lt;${wobj.low_cutoff || 30}分时）</th><th class="num">样本数</th><th class="num">均等天数</th><th class="num">超时强追(踏空)</th>
+        <th class="num">6m 财富差</th><th class="num">1y 财富差 (胜率)</th><th class="num">2y 财富差 (胜率)</th><th class="num">前6月浮亏改善</th>
+      </tr></thead>
+      <tbody>${wrows.map(w => `<tr>
+        <td><b>等 ≥${Number(w.target_thresh).toFixed(0)} 分（最长${w.max_wait_td}天）</b></td>
+        <td class="num">${w.n_episodes}</td>
+        <td class="num">${w.avg_wait_td}天</td>
+        <td class="num neg">${w.pct_hit_max_wait.toFixed(1)}%</td>
+        <td class="num ${w.h120_mean_diff_pp >= 0 ? "pos" : "neg"}">${w.h120_mean_diff_pp >= 0 ? "+" : ""}${w.h120_mean_diff_pp.toFixed(2)}pp</td>
+        <td class="num ${w.h250_mean_diff_pp >= 0 ? "pos" : "neg"}"><b>${w.h250_mean_diff_pp >= 0 ? "+" : ""}${w.h250_mean_diff_pp.toFixed(2)}pp (${w.h250_wait_win_pct.toFixed(1)}%)</b></td>
+        <td class="num ${w.h500_mean_diff_pp >= 0 ? "pos" : "neg"}">${w.h500_mean_diff_pp >= 0 ? "+" : ""}${w.h500_mean_diff_pp.toFixed(2)}pp (${w.h500_wait_win_pct.toFixed(1)}%)</td>
+        <td class="num pos">+${w.avg_dd120_improve_pp.toFixed(2)}pp</td>
+      </tr>`).join("")}</tbody></table>`;
+  }
+
+  if (noteEl) {
+    const m5 = ic.med5_full || {};
+    const m5r = ic.med5_recent || {};
+    noteEl.innerHTML = `<b>统计透明说明：</b>5 偏移全周期中位 IC：6m=<b>${m5.r120 >= 0 ? "+" : ""}${Number(m5.r120 || 0).toFixed(3)}</b> / 1y=<b>${m5.r250 >= 0 ? "+" : ""}${Number(m5.r250 || 0).toFixed(3)}</b> / 少浮亏=<b>${m5.dd120 >= 0 ? "+" : ""}${Number(m5.dd120 || 0).toFixed(3)}</b>；后半样本外(2018–2026)：6m=<b>+${Number(m5r.r120 || 0).toFixed(3)}</b> / 1y=<b>+${Number(m5r.r250 || 0).toFixed(3)}</b> / 少浮亏=<b>+${Number(m5r.dd120 || 0).toFixed(3)}</b>（全部 5 个调仓偏移前后半均严格为正）。注：等≥70分(最长120天)的 6m 差为轻微正值仅因均等 114.4 天几乎全是现金息，拉长至 1 年/2 年均显著跑输直接满仓（<b>-3.38pp / -3.97pp</b>）。`;
+  }
+}
+
 renderHeaderAndKpis();
+renderEntryIdxLiveCard();
 renderPaperSection();
 renderGuideSection();
+renderEntryIdxSection();
 renderAhSection();
 renderHs300Section();
 renderDividendSection();
