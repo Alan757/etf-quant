@@ -72,7 +72,9 @@ MULTI_DECISIONS_PATH = PAPER_DIR / "multi_decisions.csv"
 MULTI_TRADES_PATH = PAPER_DIR / "multi_trades.csv"
 
 BEST_CSI_DIV_PATH = CONFIG_DIR / "best_csi_dividend.json"
-STOCK_STAMP_DUTY_RATE = 0.0005  # A-share sell-side stamp duty (0.05%); ETFs are exempt
+STOCK_STAMP_DUTY_RATE = 0.0005    # A-share sell-side stamp duty (0.05%); ETFs are exempt
+MAX_STOCK_LOT_COST_RMB = 30000.0  # Hard affordability ceiling: 1 lot > 30k RMB (e.g. 贵州茅台) never rounded up/filled
+FLEX_ONE_LOT_MAX_RATIO = 1.45     # Allow rounding 0 -> 1 lot when lot_cost <= 1.45x target value (stops sell->rebuy churn)
 
 STRATEGY_SPECS: list[tuple[str, str]] = [
     ("m1_daily", "日频冠军 M1"),
@@ -422,6 +424,7 @@ def _rebalance_account(
 
     # Determine desired shares per code (exact 100-share lots)
     all_codes = sorted(set(positions.keys()) | {c for c, w in target_weights.items() if w >= 0.005})
+    tot_tgt_w_all = sum(max(0.0, float(v)) for v in target_weights.values() if float(v) >= 0.005)
     desired_shares: dict[str, int] = {}
     for code in all_codes:
         tw = max(0.0, float(target_weights.get(code, 0.0)))
@@ -432,8 +435,35 @@ def _rebalance_account(
         ref_px = float(q["ask1"]) if q.get("ask1", 0.0) > 0 else float(q["price"])
         cur_sh = int(positions.get(code, {}).get("shares", 0))
         target_val = equity_pre * tw
-        raw_lots = int(target_val // (ref_px * LOT_SIZE))
+        lot_cost = ref_px * LOT_SIZE
+        raw_lots = int(target_val // lot_cost)
+        # Flexible 1-lot rounding for moderately high-priced stocks (e.g. 山西汾酒 1.5w/lot):
+        # avoids skipping near-threshold buys AND stops sell->greedy-rebuy churn.
+        # Hard ceiling blocks ultra-expensive stocks like 贵州茅台 (15.3w/lot > 30k).
+        if (
+            raw_lots == 0
+            and is_stock
+            and greedy_fill
+            and tw >= 0.05
+            and lot_cost <= MAX_STOCK_LOT_COST_RMB
+            and lot_cost <= target_val * FLEX_ONE_LOT_MAX_RATIO
+            and equity_pre > 0
+            and (lot_cost / equity_pre) <= min(tw + 0.08, 0.35)
+        ):
+            raw_lots = 1
         tgt_sh = raw_lots * LOT_SIZE
+        # Anti-churn: keep 1 existing extra greedy-filled lot when still near full equity
+        # (prevents selling 1 lot only for greedy_fill to immediately buy it back with extra fees/tax).
+        if (
+            is_stock
+            and greedy_fill
+            and tgt_sh > 0
+            and cur_sh == tgt_sh + LOT_SIZE
+            and tot_tgt_w_all >= 0.90
+            and equity_pre > 0
+            and (cur_sh * ref_px / equity_pre) <= min(tw + 0.05, 0.40)
+        ):
+            tgt_sh = cur_sh
         # Micro-rebalance damper when staying in the same ETF
         if cur_sh > 0 and tgt_sh > 0 and abs(tgt_sh - cur_sh) * ref_px < 500.0:
             tgt_sh = cur_sh
@@ -593,6 +623,8 @@ def _rebalance_account(
                     continue
                 exec_px = float(q["ask1"]) if float(q.get("ask1", 0.0)) > 0 else float(q["price"])
                 lot_cost = round(exec_px * LOT_SIZE, 2)
+                if is_stock and lot_cost > MAX_STOCK_LOT_COST_RMB:
+                    continue
                 comm_1 = _calc_commission(lot_cost)
                 if cash < lot_cost + comm_1:
                     continue
@@ -600,7 +632,8 @@ def _rebalance_account(
                     continue
                 cur_sh = int(positions.get(code, {}).get("shares", 0))
                 cur_w = (cur_sh * float(q["price"])) / equity_pre if equity_pre > 0 else 0.0
-                if cur_w >= min(tw + 0.08, 0.45):
+                new_w = ((cur_sh + LOT_SIZE) * float(q["price"])) / equity_pre if equity_pre > 0 else 1.0
+                if new_w > min(tw + 0.08, 0.40):
                     continue
                 deficit = tw - cur_w
                 if best is None or deficit > best[0]:

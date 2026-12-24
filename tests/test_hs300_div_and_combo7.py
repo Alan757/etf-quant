@@ -185,6 +185,10 @@ class TestHS300DivAndCombo7(unittest.TestCase):
         self.assertIn("被套天数", idx_html)
         self.assertIn("回撤修复", idx_html)
         self.assertIn("combo_m4_hs300", idx_html)
+        self.assertIn('id="tab-hs300"', idx_html)
+        self.assertIn('data-tab="hs300"', idx_html)
+        self.assertNotIn('id="div-panel-hs300"', idx_html)
+        self.assertIn('id="hs300-years-table"', idx_html)
         self.assertTrue(HS300_DASHBOARD_PATH.exists())
         hs_html = HS300_DASHBOARD_PATH.read_text(encoding="utf-8")
         self.assertIn("被套天数", hs_html)
@@ -225,6 +229,88 @@ class TestHS300DivAndCombo7(unittest.TestCase):
         total_bytes = sum(p.stat().st_size for p in HS300_DIV_CACHE_DIR.rglob("*") if p.is_file())
         # Keep repo lean (< 25 MB for all 20 stocks x 19y klines + fin/div + json meta)
         self.assertLess(total_bytes, 25 * 1024 * 1024, f"Cache too large: {total_bytes/1e6:.2f} MB")
+
+    def test_09_high_price_cap_blocks_moutai_and_flex_one_lot_no_churn(self) -> None:
+        from etf_quant.paper_trader import FLEX_ONE_LOT_MAX_RATIO, MAX_STOCK_LOT_COST_RMB
+
+        self.assertEqual(DEFAULT_HS300_DIV_PARAMS["max_share_price"], 300.0)
+        self.assertEqual(MAX_STOCK_LOT_COST_RMB, 30000.0)
+        self.assertEqual(FLEX_ONE_LOT_MAX_RATIO, 1.45)
+
+        # 1) Pool filter strictly blocks 1,530 RMB stock (茅台 class) while allowing 200 RMB stock (宁德时代/汾酒 class)
+        def _mk_df(px: float, dy: float = 5.0) -> pd.DataFrame:
+            return pd.DataFrame([{
+                "date": "2027-01-04",
+                "raw_close": px,
+                "listed_days": 500,
+                "eff_fund_ok": True,
+                "avg_turn60": 5e8,
+                "dy_pct": dy,
+                "ttm_dps": px * dy / 100.0,
+                "ttm_dps_1y": px * dy / 100.0,
+                "roe_3y_avg": 25.0,
+                "vol250": 0.20,
+            }])
+
+        specs = [
+            AssetSpec("sh600519", "600519", "贵州茅台", "HS300_DIV", "饮料"),
+            AssetSpec("sh600809", "600809", "山西汾酒", "HS300_DIV", "饮料"),
+            AssetSpec("sz300750", "300750", "宁德时代", "HS300_DIV", "电源设备"),
+        ]
+        frames = {
+            "sh600519": _mk_df(1530.0, 5.0),
+            "sh600809": _mk_df(152.0, 4.3),
+            "sz300750": _mk_df(208.0, 4.0),
+        }
+        chosen = select_hs300_top20_pool(frames, specs, [], as_of_date="2027-01-04", params={"pool_min_valid_abort": 1})
+        chosen_codes = {s.code for s in chosen}
+        self.assertNotIn("sh600519", chosen_codes)
+        self.assertIn("sh600809", chosen_codes)
+        self.assertIn("sz300750", chosen_codes)
+
+        # 2) Flexible 1-lot rounding buys 100 shares of 汾酒 (149元, 1手=14,900 vs tw=12.6%=12,600, ratio=1.18<=1.45)
+        quotes = {
+            "sz000651": {"price": 39.5, "bid1": 39.5, "ask1": 39.5, "up_limit": 0.0, "down_limit": 0.0},
+            "sh601838": {"price": 20.8, "bid1": 20.8, "ask1": 20.8, "up_limit": 0.0, "down_limit": 0.0},
+            "sz000333": {"price": 93.3, "bid1": 93.3, "ask1": 93.3, "up_limit": 0.0, "down_limit": 0.0},
+            "sh600809": {"price": 149.0, "bid1": 149.0, "ask1": 149.0, "up_limit": 0.0, "down_limit": 0.0},
+        }
+        tgt = {"sz000651": 0.353, "sh601838": 0.272, "sz000333": 0.249, "sh600809": 0.126}
+        acct = _init_account(100000.0)
+        trs1, _, _, _, _ = _rebalance_account(
+            acct, tgt, quotes, sid="hs300_div20", sname="HS300-Pro",
+            trade_date="2026-12-18", time_bjt="2026-12-18 15:00:00", reason="init",
+            is_stock=True, allow_trade=True, greedy_fill=True,
+        )
+        self.assertEqual(acct["positions"]["sh600809"]["shares"], 100)
+        self.assertTrue(len(trs1) == 4)
+
+        # 3) Anti-churn check: re-running rebalance on identical prices & weights must produce ZERO trades
+        trs2, _, _, _, _ = _rebalance_account(
+            acct, tgt, quotes, sid="hs300_div20", sname="HS300-Pro",
+            trade_date="2026-12-21", time_bjt="2026-12-21 15:00:00", reason="recheck",
+            is_stock=True, allow_trade=True, greedy_fill=True,
+        )
+        self.assertEqual(trs2, [], f"Expected zero churn trades, got: {trs2}")
+
+        # 4) Ultra-expensive stock (茅台 1,530元, 1手=153,000 > 30,000) is NEVER bought even at high target weight
+        acct_m = _init_account(100000.0)
+        quotes_m = {"sh600519": {"price": 1530.0, "bid1": 1530.0, "ask1": 1530.0, "up_limit": 0.0, "down_limit": 0.0}}
+        _rebalance_account(
+            acct_m, {"sh600519": 0.35}, quotes_m, sid="hs300_div20", sname="HS300-Pro",
+            trade_date="2026-12-24", time_bjt="2026-12-24 15:00:00", reason="moutai_guard",
+            is_stock=True, allow_trade=True, greedy_fill=True,
+        )
+        self.assertNotIn("sh600519", acct_m["positions"])
+
+        # 5) Defensive 50% P1 brake (tw=6.3%, target=6,300 vs 1手=14,900, ratio=2.36>1.45) does NOT force-buy 1 lot
+        acct_b = _init_account(100000.0)
+        _rebalance_account(
+            acct_b, {"sh600809": 0.063}, quotes, sid="hs300_div20", sname="HS300-Pro",
+            trade_date="2026-12-24", time_bjt="2026-12-24 15:00:00", reason="brake_guard",
+            is_stock=True, allow_trade=True, greedy_fill=True,
+        )
+        self.assertNotIn("sh600809", acct_b["positions"])
 
 
 if __name__ == "__main__":

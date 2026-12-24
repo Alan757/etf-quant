@@ -58,6 +58,7 @@ DEFAULT_HS300_DIV_PARAMS: dict[str, Any] = {
     "pool_min_turn60": 5e7,
     "pool_min_listed_days": 250,
     "pool_min_valid_abort": 12,  # Fail-safe: keep previous pool if <12 stocks qualify
+    "max_share_price": 300.0,    # Hard retail affordability cap (1 lot <= 30,000 RMB; blocks 茅台)
     "top_k": 4,
     "buffer_k": 12,              # G5a holding rank buffer
     "max_per_sector": 2,
@@ -90,6 +91,12 @@ HS300_VERIFIED_STATS: dict[str, Any] = {
         "solo": {"cagr": "+19.32%", "mdd": "-20.66%", "p2t": 353, "t2r": 150, "p2r": 503, "uw": 503, "vol": "15.46%", "sharpe": "1.18", "calmar": "0.94", "to": "4.2x"},
         "combo7": {"cagr": "+18.51%", "mdd": "-12.33%", "p2t": 60, "t2r": 201, "p2r": 261, "uw": 363, "vol": "12.73%", "sharpe": "1.37", "calmar": "1.45", "rebs": 3},
     },
+}
+
+# Exact 5-offset median annual returns (%) from scratch/hs300_div_ground_truth.json
+HS300_VERIFIED_YEARS: dict[str, dict[str, float]] = {
+    "solo": {"2019": 54.86, "2020": 1.00, "2021": 18.02, "2022": 22.22, "2023": 29.68, "2024": 52.62, "2025": 16.51, "2026": 14.62},
+    "combo7": {"2019": 47.53, "2020": 17.57, "2021": 15.09, "2022": 9.89, "2023": 21.63, "2024": 45.00, "2025": 35.79, "2026": 14.22},
 }
 
 
@@ -257,6 +264,7 @@ def select_hs300_top20_pool(
     min_turn = float(p["pool_min_turn60"])
     min_days = int(p["pool_min_listed_days"])
     min_valid_abort = int(p["pool_min_valid_abort"])
+    max_px = float(p.get("max_share_price", 300.0))
 
     elig_specs: list[AssetSpec] = []
     roe3_vals, dy_vals, nvol_vals = [], [], []
@@ -268,6 +276,9 @@ def select_hs300_top20_pool(
         if sub.empty:
             continue
         r = sub.iloc[-1]
+        raw_px = float(r.get("raw_close", 0.0) or 0.0)
+        if max_px > 0 and raw_px > max_px:
+            continue
         if int(r.get("listed_days", 0)) < min_days:
             continue
         if not bool(r.get("eff_fund_ok", False)):
@@ -565,6 +576,8 @@ def evaluate_hs300_live_signals(
             c = x["spec"].code
             if c in selected or x["overheated"]:
                 continue
+            if float(p.get("max_share_price", 300.0)) > 0 and float(x["price"]) > float(p.get("max_share_price", 300.0)):
+                continue
             if np.isfinite(x["ret90"]) and x["ret90"] >= ret90_cap:
                 continue
             sn = x["spec"].sector
@@ -626,6 +639,7 @@ def evaluate_hs300_live_signals(
         rw = float(cur_raw.get(c, 0.0))
         tw = round(rw * eq_scale, 4)
         no_chase = bool(np.isfinite(x["ret90"]) and x["ret90"] >= ret90_cap and c not in cur_raw)
+        too_exp = bool(float(p.get("max_share_price", 300.0)) > 0 and float(x["price"]) > float(p.get("max_share_price", 300.0)))
         if not x["fund_ok"]:
             tier, tier_cn, color = "TRAP", "🚫排雷剔除", "#991b1b"
         elif c in cur_raw and dvol_brk_on:
@@ -636,6 +650,8 @@ def evaluate_hs300_live_signals(
             tier, tier_cn, color = "TRIM_HOLD", "✂️超涨减半持有", "#ea580c"
         elif c in cur_raw:
             tier, tier_cn, color = "TOP4_HOLD", "🟢Top4核心持有", "#0891b2"
+        elif too_exp:
+            tier, tier_cn, color = "TOO_EXPENSIVE", "💰1手超3万跳过", "#64748b"
         elif x["overheated"]:
             tier, tier_cn, color = "OVERHEATED", "⚠️过热不追高", "#ea580c"
         elif no_chase:
@@ -688,6 +704,7 @@ def evaluate_hs300_live_signals(
             "overheated": bool(x["overheated"]),
             "is_trimmed": bool(c in cur_trimmed),
             "no_chase_blocked": no_chase,
+            "too_expensive": too_exp,
             "pb": round(x["pb"], 2) if x["pb"] is not None else None,
             "roe_ann": round(x["roe_ann"], 1) if np.isfinite(x["roe_ann"]) else None,
             "roe_to_pb_ann": round(x["roe_to_pb_ann"], 1) if np.isfinite(x["roe_to_pb_ann"]) else None,

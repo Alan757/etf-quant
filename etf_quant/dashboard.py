@@ -9,7 +9,7 @@ from typing import Any
 import pandas as pd
 
 from etf_quant.ah_signal_model import AH_STATE_PATH, AH_VALIDATION_JSON_PATH
-from etf_quant.hs300_div_model import HS300_STATE_PATH, HS300_VERIFIED_STATS
+from etf_quant.hs300_div_model import HS300_STATE_PATH, HS300_VERIFIED_STATS, HS300_VERIFIED_YEARS
 from etf_quant.config import (
     BACKTEST_RESULTS_PATH,
     BEST_STRATEGY_PATH,
@@ -349,6 +349,7 @@ def generate_dashboard() -> str:
         "hs300_monthly": {
             "state": hs300_state,
             "verified_stats": HS300_VERIFIED_STATS,
+            "verified_years": HS300_VERIFIED_YEARS,
         },
         "universe_meta": {e.code: {"name": e.name, "group": e.group} for e in ETF_UNIVERSE},
     }
@@ -557,7 +558,8 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
   <div class="tabs">
     <button class="tab-btn active" data-tab="paper" onclick="switchTab('paper', this)">📈 七策略实盘总览</button>
     <button class="tab-btn" data-tab="guide" onclick="switchTab('guide', this)">📖 白话详解与三周期对比</button>
-    <button class="tab-btn" data-tab="ah" onclick="switchTab('ah', this)">🌏 高股息双模型 (④/⑥)</button>
+    <button class="tab-btn" data-tab="ah" onclick="switchTab('ah', this)">🌏 策略④ 原生高股息(静态20)</button>
+    <button class="tab-btn" data-tab="hs300" onclick="switchTab('hs300', this)">🚀 策略⑥ 沪深300高股息(Pro)</button>
     <button class="tab-btn" data-tab="allweather" onclick="switchTab('allweather', this)">🌐 全天候 M1/M4</button>
     <button class="tab-btn" data-tab="dividend" onclick="switchTab('dividend', this)">💎 红利 S15</button>
   </div>
@@ -740,57 +742,34 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     </div>
   </div>
 
-  <!-- TAB 3: DUAL HIGH-DIVIDEND MODELS (⑥ HS300-PRO & ④ STATIC 20) -->
+  <!-- TAB 3: STRATEGY 4 — STATIC 20 HIGH-DIVIDEND TOP4 + DUAL SHIELD -->
   <div id="tab-ah" class="hidden">
-    <div class="div-switch">
-      <button type="button" class="div-sw-btn active" id="div-sw-hs300" onclick="switchDivModel('hs300')">🚀 ⑥ 沪深300动态20 (Pro · P1+22/16%熔断)</button>
-      <button type="button" class="div-sw-btn" id="div-sw-ah" onclick="switchDivModel('ah')">🌏 ④ 原生静态20 (广度+24/18%熔断)</button>
+    <div class="kpi-grid" id="ah-kpis"></div>
+    <div class="signal-box" id="ah-summary-box" style="border-left-color:#f59e0b;">加载中...</div>
+
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title">一、A股高股息 20 龙头完整排位表（Top4 / Buf7 / Cap2 + 双护盾（MA120 广度半仓 + 20股池急杀熔断） · 月度20交易日）</div>
+        <a href="ah_signals.html" class="small-btn" style="text-decoration:none;">打开独立简版页面 ↗</a>
+      </div>
+      <div class="table-wrap" id="ah-signals-table"></div>
     </div>
 
-    <div id="div-panel-hs300">
-      <div class="kpi-grid" id="hs300-kpis"></div>
-      <div class="signal-box" id="hs300-summary-box" style="border-left-color:#06b6d4;">加载中...</div>
-      <div class="card">
-        <div class="card-head">
-          <div class="card-title">一、沪深300高股息 Top20 动态池完整排位（Top4 / Buf12 / Cap2 / 90日≥20%不追高 / 纯现金双盾）</div>
-          <a href="hs300_div_signals.html" class="small-btn" style="text-decoration:none;">打开独立简版页面 ↗</a>
-        </div>
-        <div class="table-wrap" id="hs300-signals-table"></div>
-      </div>
-      <div class="card">
-        <div class="card-head"><div class="card-title">二、三周期严格税后验证（5 偏移中位数 · 严格 FIFO 红利税 + 15bps · 纯现金无债）</div></div>
-        <div class="table-wrap" id="hs300-perf-table"></div>
-      </div>
+    <div class="card">
+      <div class="card-head"><div class="card-title">二、严格因果回测（2019–2026，5组起始日偏移平均 · 真实含息与保守 hfq 双口径透明度）</div></div>
+      <div class="table-wrap" id="ah-perf-table"></div>
+      <div id="ah-years-wrap" style="margin-top:14px;"></div>
+      <div id="ah-offset-box" style="margin-top:10px;padding:8px 12px;background:var(--card-2);border-radius:6px;font-size:0.8rem;color:#cbd5e1;"></div>
     </div>
 
-    <div id="div-panel-ah" class="hidden">
-      <div class="kpi-grid" id="ah-kpis"></div>
-      <div class="signal-box" id="ah-summary-box" style="border-left-color:#f59e0b;">加载中...</div>
-
+    <div class="two-col">
       <div class="card">
-        <div class="card-head">
-          <div class="card-title">一、A股高股息 20 龙头完整排位表（Top4 / Buf7 / Cap2 + 双护盾（MA120 广度半仓 + 20股池急杀熔断） · 月度20交易日）</div>
-          <a href="ah_signals.html" class="small-btn" style="text-decoration:none;">打开独立简版页面 ↗</a>
-        </div>
-        <div class="table-wrap" id="ah-signals-table"></div>
+        <div class="card-head"><div class="card-title">三、消融 + ±20% 参数扰动 + 双倍成本(30bps)压力测试</div></div>
+        <div class="table-wrap" id="ah-stress-table"></div>
       </div>
-
       <div class="card">
-        <div class="card-head"><div class="card-title">二、严格因果回测（2019–2026，5组起始日偏移平均 · 真实含息与保守 hfq 双口径透明度）</div></div>
-        <div class="table-wrap" id="ah-perf-table"></div>
-        <div id="ah-years-wrap" style="margin-top:14px;"></div>
-        <div id="ah-offset-box" style="margin-top:10px;padding:8px 12px;background:var(--card-2);border-radius:6px;font-size:0.8rem;color:#cbd5e1;"></div>
-      </div>
-
-      <div class="two-col">
-        <div class="card">
-          <div class="card-head"><div class="card-title">三、消融 + ±20% 参数扰动 + 双倍成本(30bps)压力测试</div></div>
-          <div class="table-wrap" id="ah-stress-table"></div>
-        </div>
-        <div class="card">
-          <div class="card-head"><div class="card-title">四、留一行业（Leave-One-Sector-Out）泛化审计</div></div>
-          <div class="table-wrap" id="ah-jk-table"></div>
-        </div>
+        <div class="card-head"><div class="card-title">四、留一行业（Leave-One-Sector-Out）泛化审计</div></div>
+        <div class="table-wrap" id="ah-jk-table"></div>
       </div>
     </div>
 
@@ -800,6 +779,58 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
         • 按前期实测与需求，本模型已聚焦<b>纯 A 股 7 大行业 20 只高股息龙头</b>（电力公用 / 银行 / 煤炭 / 油气 / 通信 / 交运收租 / 消费家电），剔除了中小盘纺服/中药里容易出现一次性特殊分红“高息陷阱”的标的。<br/>
         • <b>客观风险边界</b>：本策略为<b>高仓位 A 股权益策略</b>，极端熊市仍可能出现 -15%~-17% 左右回撤；历史 20 龙头池天然带有一定龙头幸存者红利，实盘预期建议参考“相对中证红利全收益指数 (H00922) 稳步创造 <b>+4%~+6% 年化超额</b>”，而非直接外推绝对回测年化。
       </div>
+    </div>
+  </div>
+
+  <!-- TAB 4: DEDICATED STRATEGY 6 — HS300 DYNAMIC 20 HIGH-DIVIDEND TOP4 (PRO) -->
+  <div id="tab-hs300" class="hidden">
+    <div class="kpi-grid" id="hs300-kpis"></div>
+    <div class="signal-box" id="hs300-summary-box" style="border-left-color:#06b6d4;">加载中...</div>
+
+    <div class="guide-card g-hs300" style="margin-bottom:16px;">
+      <div class="guide-title">
+        <span>🚀 用大白话看懂策略⑥（为什么它是策略④的全面升级版？）</span>
+        <span class="guide-tag">纯现金无债 · 1/5月动态换血 · 1手≤3万过滤茅台</span>
+      </div>
+      <div class="guide-plain">
+        策略④一直用同一批“静态 20 只老龙头”，未来若有行业衰退会拖后腿；<b>策略⑥把母池换成实时沪深300（000300），每年 1 月和 5 月首个交易日自动“优胜劣汰”重选 20 只高息优等生</b>，再配上“平时满仓、慢熊半仓、急杀清仓”的纯现金双盾（不买任何城投债/债券 ETF）。
+      </div>
+      <div class="two-col" style="margin-top:12px;">
+        <div class="guide-pc-box pro">
+          <div style="font-weight:700;color:#67e8f9;margin-bottom:5px;">⚙️ 核心规则与实盘细节</div>
+          <ul class="guide-list">
+            <li><b>1/5月动态换血（Top20）</b>：连续2年分红、股息率≥3%、派息率≤100%（银行豁免）、年化ROE健康、日均成交≥5000万、<b>单价≤300元（1手≤3万，自动排除贵州茅台等超高价股）</b>；按 1/3三年平均ROE + 1/3股息 + 1/3低波动选前20（缓冲前26、单行业≤4只）。</li>
+            <li><b>月度轮换（20交易日）</b>：三柱等权（<b>修复年化ROE/PB口径</b>），持 <b>Top4</b>、老持仓留 <b>Top12</b> 降换手、单行业≤2只、<b>90日涨≥20%不追高新买</b>、1/vol60加权（单票上限35%）。</li>
+            <li><b>灵活整数手（不差一点就弃买）</b>：目标金额差一点够 1 手时（<code>1手 ≤ 1.45×目标金额</code> 且 <code>1手 ≤ 3万元</code>），自动灵活凑满 1 手（防卖了又买白交税费）；茅台等超高价股（1手&gt;3万）硬拦截。</li>
+          </ul>
+        </div>
+        <div class="guide-pc-box con">
+          <div style="font-weight:700;color:#fcd34d;margin-bottom:5px;">🛡️ 纯现金双盾 &amp; 与策略④的核心区别</div>
+          <ul class="guide-list">
+            <li><b>P1 慢熊回撤刹车</b>：链式20股池指数较近250日高点回撤 <b>≤-12% → 50%权益（50%纯现金）</b>，收复至 <b>≥-6%</b> 恢复满仓。</li>
+            <li><b>F2 急杀熔断</b>：20股池自身20日年化下行波动 <b>&gt;22% → 0%纯现金</b>，回落至 <b>&lt;16%</b> 恢复（较④的24%/18%略紧，把19年双核被套天数大幅缩短）。</li>
+            <li><b>诚实边界</b>：虽已过滤1手&gt;3万超高价股，但池内仍可能有宁德时代（~2万/手）/山西汾酒（~1.5万/手），建议 <b>5万–10万</b> 跟单更平滑；纯现金空仓遇 V 型急弹会有轻微踏空。</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title">一、沪深300高股息 Top20 动态池完整排位（Top4 / Buf12 / Cap2 / 90日≥20%不追高 / 纯现金双盾）</div>
+        <a href="hs300_div_signals.html" class="small-btn" style="text-decoration:none;">打开独立简版页面 ↗</a>
+      </div>
+      <div class="table-wrap" id="hs300-signals-table"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><div class="card-title">二、三周期严格税后验证（5 偏移中位数 · 严格 FIFO 红利税 + 15bps · 含修复天数 &amp; 被套天数）</div></div>
+      <div class="table-wrap" id="hs300-perf-table"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><div class="card-title">三、2019–2026 分年度收益对比（5 偏移中位数 · 税后含息）</div></div>
+      <div class="table-wrap" id="hs300-years-table"></div>
     </div>
   </div>
 
@@ -917,34 +948,17 @@ function fmtUw(uw) {
   }
   return `未解套(最长${mx}天+)`;
 }
-let activeDivModel = "hs300";
-function switchDivModel(m) {
-  activeDivModel = m;
-  const bHs = document.getElementById("div-sw-hs300");
-  const bAh = document.getElementById("div-sw-ah");
-  const pHs = document.getElementById("div-panel-hs300");
-  const pAh = document.getElementById("div-panel-ah");
-  if (bHs) bHs.classList.toggle("active", m === "hs300");
-  if (bAh) bAh.classList.toggle("active", m === "ah");
-  if (pHs) pHs.classList.toggle("hidden", m !== "hs300");
-  if (pAh) pAh.classList.toggle("hidden", m !== "ah");
-}
-function fmtOpFreq(m) {
-  if (!m || m.op_count === undefined) return "-";
-  if (Number(m.op_count) <= 0) return "不操作";
-  return Number(m.avg_days_per_op || 0).toFixed(1) + "天";
-}
-
 function switchTab(tab, btn) {
   document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
   const targetBtn = btn || document.querySelector(`.tab-btn[data-tab="${tab}"]`);
   if (targetBtn) targetBtn.classList.add("active");
-  ["paper", "guide", "ah", "dividend", "allweather"].forEach(t => {
+  ["paper", "guide", "ah", "hs300", "dividend", "allweather"].forEach(t => {
     const el = document.getElementById("tab-" + t);
     if (el) el.classList.toggle("hidden", tab !== t);
   });
   if (tab === "guide") renderGuideSection();
   if (tab === "ah") renderAhSection();
+  if (tab === "hs300") renderHs300Section();
   if (tab === "dividend") renderD4Holdings();
   if (tab === "allweather") renderAllWeatherSection();
 }
@@ -1123,7 +1137,8 @@ function renderHeaderAndKpis() {
       `</div>` +
       `<div class="bench-links">` +
       `<a href="javascript:void(0)" onclick="switchTab('guide')" class="bench-link" style="color:#60a5fa;">📖 白话详解 →</a>` +
-      `<a href="javascript:void(0)" onclick="switchTab('ah')" class="bench-link" style="color:#fbbf24;">🌏 高股息排位 →</a>` +
+      `<a href="javascript:void(0)" onclick="switchTab('ah')" class="bench-link" style="color:#fbbf24;">🌏 策略④排位 →</a>` +
+      `<a href="javascript:void(0)" onclick="switchTab('hs300')" class="bench-link" style="color:#67e8f9;">🚀 策略⑥专属Tab →</a>` +
       `</div></div>`;
   } else {
     document.getElementById("signal-box").innerHTML = `等待首个交易日 14:45 BJT 实盘数据记录。`;
@@ -2261,6 +2276,12 @@ function renderGuideSection() {
   renderCoreCmpTable();
 }
 
+function fmtOpFreq(m) {
+  if (!m || m.op_count === undefined) return "-";
+  if (Number(m.op_count) <= 0) return "不操作";
+  return Number(m.avg_days_per_op || 0).toFixed(1) + "天";
+}
+
 function renderHs300Section() {
   const hm = DATA.hs300_monthly || {};
   const hs = hm.state || {};
@@ -2348,10 +2369,28 @@ function renderHs300Section() {
         </tr>`;
       }).join("")}</tbody></table>`;
   }
+
+  const vy = hm.verified_years || {};
+  const ySolo = vy.solo || {};
+  const yCombo = vy.combo7 || {};
+  const csiYrs = (((DATA.ah_monthly || {}).validation || {}).csi_dividend_bench || {}).years || {};
+  const yKeys = Object.keys(ySolo).sort();
+  const yEl = document.getElementById("hs300-years-table");
+  if (yEl && yKeys.length) {
+    yEl.innerHTML = `<table style="font-size:0.79rem;">
+      <thead><tr><th>策略 / 基准</th>${yKeys.map(y => `<th class="num">${y}</th>`).join("")}</tr></thead>
+      <tbody>
+        <tr><td><b>⑥ 沪深300高股息 Top4(Pro)</b></td>${yKeys.map(y => `<td class="num ${clsColor(ySolo[y])}"><b>${ySolo[y]>=0?"+":""}${Number(ySolo[y]).toFixed(1)}%</b></td>`).join("")}</tr>
+        <tr><td><b>🚀⑦ 双核 Pro 50/50 (60/40)</b></td>${yKeys.map(y => `<td class="num ${clsColor(yCombo[y])}"><b>${yCombo[y]>=0?"+":""}${Number(yCombo[y]).toFixed(1)}%</b></td>`).join("")}</tr>
+        <tr><td>中证红利全收益 (H00922)</td>${yKeys.map(y => {
+          const v = csiYrs[y];
+          return v !== undefined ? `<td class="num ${clsColor(v)}">${(v*100)>=0?"+":""}${(v*100).toFixed(1)}%</td>` : `<td class="num">-</td>`;
+        }).join("")}</tr>
+      </tbody></table>`;
+  }
 }
 
 function renderAhSection() {
-  renderHs300Section();
   const ah = (DATA.ah_monthly && DATA.ah_monthly.state) ? DATA.ah_monthly.state : {};
   const val = (DATA.ah_monthly && DATA.ah_monthly.validation) ? DATA.ah_monthly.validation : {};
   const sigs = ah.signals || [];
@@ -2489,11 +2528,12 @@ renderHeaderAndKpis();
 renderPaperSection();
 renderGuideSection();
 renderAhSection();
+renderHs300Section();
 renderDividendSection();
 renderAllWeatherSection();
 (function() {
   const h = (location.hash || "").replace("#", "");
-  if (["paper", "guide", "ah", "dividend", "allweather"].includes(h)) {
+  if (["paper", "guide", "ah", "hs300", "dividend", "allweather"].includes(h)) {
     switchTab(h);
   }
 })();
