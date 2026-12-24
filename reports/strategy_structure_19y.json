@@ -3194,5 +3194,616 @@
         "stock_only_div_pct": 19.9
       }
     }
+  },
+  "combo7_return_contrib": {
+    "method": "Carino 对数精确归因（扣② 5bps + ⑥ 15bps与FIFO红利税 + 60/40再平衡15bps，5偏移中位代表序列）",
+    "horizons": {
+      "8y": {
+        "label": "近 8 年 (2019–2026)",
+        "offset": 12,
+        "cagr_pct": 25.25,
+        "total_ret_pct": 461.7,
+        "total_mult": 5.62,
+        "rebs": 0,
+        "buckets": [
+          {
+            "key": "hs300_div",
+            "label": "⑥ 沪深300高股息个股",
+            "color": "#06b6d4",
+            "avg_w_pct": 48.1,
+            "cagr_contrib": 13.22,
+            "share_pct": 52.3,
+            "mult_factor": 2.47
+          },
+          {
+            "key": "us",
+            "label": "美股 ETF (来自②)",
+            "color": "#3b82f6",
+            "avg_w_pct": 21.8,
+            "cagr_contrib": 7.52,
+            "share_pct": 29.8,
+            "mult_factor": 1.67
+          },
+          {
+            "key": "gold",
+            "label": "黄金 ETF (来自②)",
+            "color": "#eab308",
+            "avg_w_pct": 6.5,
+            "cagr_contrib": 1.64,
+            "share_pct": 6.5,
+            "mult_factor": 1.12
+          },
+          {
+            "key": "a_etf",
+            "label": "A股/中概 ETF (来自②)",
+            "color": "#ef4444",
+            "avg_w_pct": 15.4,
+            "cagr_contrib": 2.86,
+            "share_pct": 11.3,
+            "mult_factor": 1.22
+          },
+          {
+            "key": "cash_def",
+            "label": "纯现金&短融防守",
+            "color": "#64748b",
+            "avg_w_pct": 8.2,
+            "cagr_contrib": 0.01,
+            "share_pct": 0.1,
+            "mult_factor": 1.0
+          },
+          {
+            "key": "combo_rebal",
+            "label": "60/40 再平衡摩擦",
+            "color": "#475569",
+            "avg_w_pct": 0.0,
+            "cagr_contrib": 0.0,
+            "share_pct": 0.0,
+            "mult_factor": 1.0
+          }
+        ],
+        "details": [
+          {
+            "key": "hs300_price",
+            "label": "⑥ 沪深300高股息·价差(净费)",
+            "color": "#06b6d4",
+            "avg_w_pct": 48.1,
+            "cagr_contrib": 9.93,
+            "share_pct": 39.3,
+            "mult_factor": 1.97
+          },
+          {
+            "key": "hs300_div_net",
+            "label": "⑥ 沪深300高股息·税后红利",
+            "color": "#14b8a6",
+            "avg_w_pct": 0.0,
+            "cagr_contrib": 3.3,
+            "share_pct": 13.1,
+            "mult_factor": 1.25,
+            "weight_note": "共用⑥股票仓位"
+          },
+          {
+            "key": "sh513100",
+            "label": "纳指100 ETF (513100)",
+            "color": "#3b82f6",
+            "avg_w_pct": 14.6,
+            "cagr_contrib": 6.59,
+            "share_pct": 26.1,
+            "mult_factor": 1.57
+          },
+          {
+            "key": "sh513500",
+            "label": "标普500 ETF (513500)",
+            "color": "#60a5fa",
+            "avg_w_pct": 7.2,
+            "cagr_contrib": 0.92,
+            "share_pct": 3.7,
+            "mult_factor": 1.07
+          },
+          {
+            "key": "sh518880",
+            "label": "黄金 ETF (518880)",
+            "color": "#eab308",
+            "avg_w_pct": 6.5,
+            "cagr_contrib": 1.64,
+            "share_pct": 6.5,
+            "mult_factor": 1.12
+          },
+          {
+            "key": "sz159915",
+            "label": "创业板 ETF (159915)",
+            "color": "#f43f5e",
+            "avg_w_pct": 2.9,
+            "cagr_contrib": 1.82,
+            "share_pct": 7.2,
+            "mult_factor": 1.13
+          },
+          {
+            "key": "sh513050",
+            "label": "中概互联 ETF (513050)",
+            "color": "#fb7185",
+            "avg_w_pct": 3.4,
+            "cagr_contrib": 0.68,
+            "share_pct": 2.7,
+            "mult_factor": 1.05
+          },
+          {
+            "key": "sh512880",
+            "label": "证券 ETF (512880)",
+            "color": "#ef4444",
+            "avg_w_pct": 2.4,
+            "cagr_contrib": 0.54,
+            "share_pct": 2.1,
+            "mult_factor": 1.04
+          },
+          {
+            "key": "sh510500",
+            "label": "中证500 ETF (510500)",
+            "color": "#f97316",
+            "avg_w_pct": 1.0,
+            "cagr_contrib": 0.05,
+            "share_pct": 0.2,
+            "mult_factor": 1.0
+          },
+          {
+            "key": "sh510300",
+            "label": "沪深300 ETF (510300)",
+            "color": "#fb923c",
+            "avg_w_pct": 1.0,
+            "cagr_contrib": 0.03,
+            "share_pct": 0.1,
+            "mult_factor": 1.0
+          },
+          {
+            "key": "sh510880",
+            "label": "红利 ETF (510880)",
+            "color": "#d97706",
+            "avg_w_pct": 2.8,
+            "cagr_contrib": -0.41,
+            "share_pct": -1.6,
+            "mult_factor": 0.97
+          },
+          {
+            "key": "sh512100",
+            "label": "中证1000 ETF (512100)",
+            "color": "#f59e0b",
+            "avg_w_pct": 2.0,
+            "cagr_contrib": 0.15,
+            "share_pct": 0.6,
+            "mult_factor": 1.01
+          },
+          {
+            "key": "m4_cash_def",
+            "label": "② 短融/货币防守 (511360等)",
+            "color": "#64748b",
+            "avg_w_pct": 5.7,
+            "cagr_contrib": -0.05,
+            "share_pct": -0.2,
+            "mult_factor": 1.0
+          },
+          {
+            "key": "cash6",
+            "label": "⑥ 纯现金防守 (2.2%息)",
+            "color": "#94a3b8",
+            "avg_w_pct": 2.5,
+            "cagr_contrib": 0.06,
+            "share_pct": 0.2,
+            "mult_factor": 1.0
+          },
+          {
+            "key": "combo_rebal",
+            "label": "60/40 再平衡摩擦",
+            "color": "#475569",
+            "avg_w_pct": 0.0,
+            "cagr_contrib": 0.0,
+            "share_pct": 0.0,
+            "mult_factor": 1.0
+          }
+        ]
+      },
+      "12.5y": {
+        "label": "12.5 年 (2014–2026)",
+        "offset": 12,
+        "cagr_pct": 25.22,
+        "total_ret_pct": 1392.1,
+        "total_mult": 14.92,
+        "rebs": 3,
+        "buckets": [
+          {
+            "key": "hs300_div",
+            "label": "⑥ 沪深300高股息个股",
+            "color": "#06b6d4",
+            "avg_w_pct": 44.2,
+            "cagr_contrib": 14.07,
+            "share_pct": 55.9,
+            "mult_factor": 4.53
+          },
+          {
+            "key": "us",
+            "label": "美股 ETF (来自②)",
+            "color": "#3b82f6",
+            "avg_w_pct": 22.2,
+            "cagr_contrib": 5.93,
+            "share_pct": 23.5,
+            "mult_factor": 1.89
+          },
+          {
+            "key": "gold",
+            "label": "黄金 ETF (来自②)",
+            "color": "#eab308",
+            "avg_w_pct": 6.1,
+            "cagr_contrib": 1.45,
+            "share_pct": 5.7,
+            "mult_factor": 1.17
+          },
+          {
+            "key": "a_etf",
+            "label": "A股/中概 ETF (来自②)",
+            "color": "#ef4444",
+            "avg_w_pct": 14.3,
+            "cagr_contrib": 3.59,
+            "share_pct": 14.2,
+            "mult_factor": 1.47
+          },
+          {
+            "key": "cash_def",
+            "label": "纯现金&短融防守",
+            "color": "#64748b",
+            "avg_w_pct": 13.2,
+            "cagr_contrib": 0.18,
+            "share_pct": 0.7,
+            "mult_factor": 1.02
+          },
+          {
+            "key": "combo_rebal",
+            "label": "60/40 再平衡摩擦",
+            "color": "#475569",
+            "avg_w_pct": 0.0,
+            "cagr_contrib": -0.0,
+            "share_pct": -0.0,
+            "mult_factor": 1.0
+          }
+        ],
+        "details": [
+          {
+            "key": "hs300_price",
+            "label": "⑥ 沪深300高股息·价差(净费)",
+            "color": "#06b6d4",
+            "avg_w_pct": 44.2,
+            "cagr_contrib": 11.45,
+            "share_pct": 45.4,
+            "mult_factor": 3.42
+          },
+          {
+            "key": "hs300_div_net",
+            "label": "⑥ 沪深300高股息·税后红利",
+            "color": "#14b8a6",
+            "avg_w_pct": 0.0,
+            "cagr_contrib": 2.62,
+            "share_pct": 10.4,
+            "mult_factor": 1.32,
+            "weight_note": "共用⑥股票仓位"
+          },
+          {
+            "key": "sh513100",
+            "label": "纳指100 ETF (513100)",
+            "color": "#3b82f6",
+            "avg_w_pct": 15.8,
+            "cagr_contrib": 5.09,
+            "share_pct": 20.2,
+            "mult_factor": 1.73
+          },
+          {
+            "key": "sh513500",
+            "label": "标普500 ETF (513500)",
+            "color": "#60a5fa",
+            "avg_w_pct": 6.4,
+            "cagr_contrib": 0.83,
+            "share_pct": 3.3,
+            "mult_factor": 1.09
+          },
+          {
+            "key": "sh518880",
+            "label": "黄金 ETF (518880)",
+            "color": "#eab308",
+            "avg_w_pct": 6.1,
+            "cagr_contrib": 1.45,
+            "share_pct": 5.7,
+            "mult_factor": 1.17
+          },
+          {
+            "key": "sz159915",
+            "label": "创业板 ETF (159915)",
+            "color": "#f43f5e",
+            "avg_w_pct": 2.8,
+            "cagr_contrib": 2.11,
+            "share_pct": 8.4,
+            "mult_factor": 1.25
+          },
+          {
+            "key": "sh513050",
+            "label": "中概互联 ETF (513050)",
+            "color": "#fb7185",
+            "avg_w_pct": 2.6,
+            "cagr_contrib": 0.73,
+            "share_pct": 2.9,
+            "mult_factor": 1.08
+          },
+          {
+            "key": "sh512880",
+            "label": "证券 ETF (512880)",
+            "color": "#ef4444",
+            "avg_w_pct": 1.8,
+            "cagr_contrib": 0.14,
+            "share_pct": 0.5,
+            "mult_factor": 1.01
+          },
+          {
+            "key": "sh510500",
+            "label": "中证500 ETF (510500)",
+            "color": "#f97316",
+            "avg_w_pct": 1.5,
+            "cagr_contrib": 0.45,
+            "share_pct": 1.8,
+            "mult_factor": 1.05
+          },
+          {
+            "key": "sh510300",
+            "label": "沪深300 ETF (510300)",
+            "color": "#fb923c",
+            "avg_w_pct": 1.4,
+            "cagr_contrib": 0.2,
+            "share_pct": 0.8,
+            "mult_factor": 1.02
+          },
+          {
+            "key": "sh510880",
+            "label": "红利 ETF (510880)",
+            "color": "#d97706",
+            "avg_w_pct": 2.7,
+            "cagr_contrib": 0.05,
+            "share_pct": 0.2,
+            "mult_factor": 1.0
+          },
+          {
+            "key": "sh512100",
+            "label": "中证1000 ETF (512100)",
+            "color": "#f59e0b",
+            "avg_w_pct": 1.5,
+            "cagr_contrib": -0.08,
+            "share_pct": -0.3,
+            "mult_factor": 0.99
+          },
+          {
+            "key": "m4_cash_def",
+            "label": "② 短融/货币防守 (511360等)",
+            "color": "#64748b",
+            "avg_w_pct": 4.8,
+            "cagr_contrib": -0.03,
+            "share_pct": -0.1,
+            "mult_factor": 1.0
+          },
+          {
+            "key": "cash6",
+            "label": "⑥ 纯现金防守 (2.2%息)",
+            "color": "#94a3b8",
+            "avg_w_pct": 8.4,
+            "cagr_contrib": 0.21,
+            "share_pct": 0.8,
+            "mult_factor": 1.02
+          },
+          {
+            "key": "combo_rebal",
+            "label": "60/40 再平衡摩擦",
+            "color": "#475569",
+            "avg_w_pct": 0.0,
+            "cagr_contrib": -0.0,
+            "share_pct": -0.0,
+            "mult_factor": 1.0
+          }
+        ]
+      },
+      "19y": {
+        "label": "19 年 (2008–2026)",
+        "offset": 12,
+        "cagr_pct": 19.1,
+        "total_ret_pct": 2298.8,
+        "total_mult": 23.99,
+        "rebs": 5,
+        "buckets": [
+          {
+            "key": "hs300_div",
+            "label": "⑥ 沪深300高股息个股",
+            "color": "#06b6d4",
+            "avg_w_pct": 35.4,
+            "cagr_contrib": 10.39,
+            "share_pct": 54.4,
+            "mult_factor": 5.63
+          },
+          {
+            "key": "us",
+            "label": "美股 ETF (来自②)",
+            "color": "#3b82f6",
+            "avg_w_pct": 22.4,
+            "cagr_contrib": 4.78,
+            "share_pct": 25.0,
+            "mult_factor": 2.21
+          },
+          {
+            "key": "gold",
+            "label": "黄金 ETF (来自②)",
+            "color": "#eab308",
+            "avg_w_pct": 6.6,
+            "cagr_contrib": 0.77,
+            "share_pct": 4.0,
+            "mult_factor": 1.14
+          },
+          {
+            "key": "a_etf",
+            "label": "A股/中概 ETF (来自②)",
+            "color": "#ef4444",
+            "avg_w_pct": 12.9,
+            "cagr_contrib": 2.8,
+            "share_pct": 14.7,
+            "mult_factor": 1.59
+          },
+          {
+            "key": "cash_def",
+            "label": "纯现金&短融防守",
+            "color": "#64748b",
+            "avg_w_pct": 22.7,
+            "cagr_contrib": 0.36,
+            "share_pct": 1.9,
+            "mult_factor": 1.06
+          },
+          {
+            "key": "combo_rebal",
+            "label": "60/40 再平衡摩擦",
+            "color": "#475569",
+            "avg_w_pct": 0.0,
+            "cagr_contrib": -0.0,
+            "share_pct": -0.0,
+            "mult_factor": 1.0
+          }
+        ],
+        "details": [
+          {
+            "key": "hs300_price",
+            "label": "⑥ 沪深300高股息·价差(净费)",
+            "color": "#06b6d4",
+            "avg_w_pct": 35.4,
+            "cagr_contrib": 8.46,
+            "share_pct": 44.4,
+            "mult_factor": 4.09
+          },
+          {
+            "key": "hs300_div_net",
+            "label": "⑥ 沪深300高股息·税后红利",
+            "color": "#14b8a6",
+            "avg_w_pct": 0.0,
+            "cagr_contrib": 1.92,
+            "share_pct": 10.1,
+            "mult_factor": 1.38,
+            "weight_note": "共用⑥股票仓位"
+          },
+          {
+            "key": "sh513100",
+            "label": "纳指100 ETF (513100)",
+            "color": "#3b82f6",
+            "avg_w_pct": 16.5,
+            "cagr_contrib": 4.07,
+            "share_pct": 21.3,
+            "mult_factor": 1.97
+          },
+          {
+            "key": "sh513500",
+            "label": "标普500 ETF (513500)",
+            "color": "#60a5fa",
+            "avg_w_pct": 5.9,
+            "cagr_contrib": 0.71,
+            "share_pct": 3.7,
+            "mult_factor": 1.13
+          },
+          {
+            "key": "sh518880",
+            "label": "黄金 ETF (518880)",
+            "color": "#eab308",
+            "avg_w_pct": 6.6,
+            "cagr_contrib": 0.77,
+            "share_pct": 4.0,
+            "mult_factor": 1.14
+          },
+          {
+            "key": "sz159915",
+            "label": "创业板 ETF (159915)",
+            "color": "#f43f5e",
+            "avg_w_pct": 2.9,
+            "cagr_contrib": 1.73,
+            "share_pct": 9.0,
+            "mult_factor": 1.33
+          },
+          {
+            "key": "sh513050",
+            "label": "中概互联 ETF (513050)",
+            "color": "#fb7185",
+            "avg_w_pct": 1.8,
+            "cagr_contrib": 0.46,
+            "share_pct": 2.4,
+            "mult_factor": 1.08
+          },
+          {
+            "key": "sh512880",
+            "label": "证券 ETF (512880)",
+            "color": "#ef4444",
+            "avg_w_pct": 1.2,
+            "cagr_contrib": 0.09,
+            "share_pct": 0.5,
+            "mult_factor": 1.02
+          },
+          {
+            "key": "sh510500",
+            "label": "中证500 ETF (510500)",
+            "color": "#f97316",
+            "avg_w_pct": 2.2,
+            "cagr_contrib": 0.53,
+            "share_pct": 2.8,
+            "mult_factor": 1.09
+          },
+          {
+            "key": "sh510300",
+            "label": "沪深300 ETF (510300)",
+            "color": "#fb923c",
+            "avg_w_pct": 1.5,
+            "cagr_contrib": 0.14,
+            "share_pct": 0.7,
+            "mult_factor": 1.02
+          },
+          {
+            "key": "sh510880",
+            "label": "红利 ETF (510880)",
+            "color": "#d97706",
+            "avg_w_pct": 2.3,
+            "cagr_contrib": -0.09,
+            "share_pct": -0.5,
+            "mult_factor": 0.99
+          },
+          {
+            "key": "sh512100",
+            "label": "中证1000 ETF (512100)",
+            "color": "#f59e0b",
+            "avg_w_pct": 1.0,
+            "cagr_contrib": -0.05,
+            "share_pct": -0.3,
+            "mult_factor": 0.99
+          },
+          {
+            "key": "m4_cash_def",
+            "label": "② 短融/货币防守 (511360等)",
+            "color": "#64748b",
+            "avg_w_pct": 6.6,
+            "cagr_contrib": -0.02,
+            "share_pct": -0.1,
+            "mult_factor": 1.0
+          },
+          {
+            "key": "cash6",
+            "label": "⑥ 纯现金防守 (2.2%息)",
+            "color": "#94a3b8",
+            "avg_w_pct": 16.1,
+            "cagr_contrib": 0.38,
+            "share_pct": 2.0,
+            "mult_factor": 1.07
+          },
+          {
+            "key": "combo_rebal",
+            "label": "60/40 再平衡摩擦",
+            "color": "#475569",
+            "avg_w_pct": 0.0,
+            "cagr_contrib": -0.0,
+            "share_pct": -0.0,
+            "mult_factor": 1.0
+          }
+        ]
+      }
+    }
   }
 }

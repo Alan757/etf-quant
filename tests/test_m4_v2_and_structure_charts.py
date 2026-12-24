@@ -114,10 +114,48 @@ class TestM4V2AndStructureCharts(unittest.TestCase):
             self.assertAlmostEqual(a["stock_only_price_pct"] + a["stock_only_div_pct"], 100.0, delta=0.2)
             self.assertGreater(ha[hk]["holding"]["avg_hold_td"], 50.0)
 
+        # Check Strategy 7 Carino return contribution attribution (8y / 12.5y / 19y)
+        rc = data.get("combo7_return_contrib")
+        self.assertIsNotNone(rc, "Missing combo7_return_contrib in strategy_structure_19y.json")
+        hz = rc["horizons"]
+        for hk in ("8y", "12.5y", "19y"):
+            self.assertIn(hk, hz)
+            h = hz[hk]
+            ref_cagr = float(data["metrics"]["combo7"][hk]["cagr"])
+            self.assertAlmostEqual(float(h["cagr_pct"]), ref_cagr, delta=0.15, msg=f"{hk} cagr mismatch")
+            for mode in ("buckets", "details"):
+                items = h[mode]
+                self.assertGreater(len(items), 4)
+                sum_sh = sum(float(x["share_pct"]) for x in items)
+                sum_cc = sum(float(x["cagr_contrib"]) for x in items)
+                sum_w = sum(float(x["avg_w_pct"]) for x in items)
+                self.assertAlmostEqual(sum_sh, 100.0, delta=0.3, msg=f"{hk}/{mode} share sum={sum_sh}")
+                self.assertAlmostEqual(sum_cc, float(h["cagr_pct"]), delta=0.05, msg=f"{hk}/{mode} cagr sum={sum_cc}")
+                self.assertAlmostEqual(sum_w, 100.0, delta=0.4, msg=f"{hk}/{mode} weight sum={sum_w}")
+            # Confirm negative contributions are preserved unclipped in details
+            neg_items = [x for x in h["details"] if float(x["cagr_contrib"]) < 0]
+            self.assertGreaterEqual(len(neg_items), 1, f"Expected negative contributor preserved in {hk}/details")
+
     def test_04_dashboard_and_standalone_dom_and_js_syntax(self) -> None:
         idx_html = (ROOT / "docs" / "index.html").read_text(encoding="utf-8")
         hs_html = (ROOT / "docs" / "hs300_div_signals.html").read_text(encoding="utf-8")
-        for tok in ("struct-m4-svg", "struct-c7-svg", "hs300-attrib-wrap", "drawStackedAreaSvg", "renderStructCharts", "周频锁仓"):
+        for tok in (
+            "struct-m4-svg",
+            "struct-c7-svg",
+            "hs300-attrib-wrap",
+            "drawStackedAreaSvg",
+            "renderStructCharts",
+            "周频锁仓",
+            "gviz-tab-c7contrib",
+            "gviz-panel-c7contrib",
+            "c7-contrib-svg",
+            "c7-contrib-table",
+            "struct-c7-contrib-table",
+            "c7c-mode-buckets",
+            "c7c-mode-details",
+            "drawCombo7ContribChart",
+            "renderCombo7Contrib",
+        ):
             self.assertIn(tok, idx_html, f"Missing {tok} in docs/index.html")
         self.assertNotIn("原版不动", idx_html)
         self.assertNotIn("原版不动", (ROOT / "README.md").read_text(encoding="utf-8"))

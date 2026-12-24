@@ -767,6 +767,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
         <div class="win-tabs" id="gviz-mode-tabs">
           <button type="button" class="win-btn active" id="gviz-tab-entry" onclick="setGuideViz('entry')">🧭 ⑦ 入市评分曲线</button>
           <button type="button" class="win-btn" id="gviz-tab-c7" onclick="setGuideViz('c7')">🚀 ⑦ 持股结构演变</button>
+          <button type="button" class="win-btn" id="gviz-tab-c7contrib" onclick="setGuideViz('c7contrib')">💰 ⑦ 资产收益贡献</button>
           <button type="button" class="win-btn" id="gviz-tab-m4" onclick="setGuideViz('m4')">🌐 ② M4 持股结构演变</button>
         </div>
         <div class="win-tabs">
@@ -803,6 +804,36 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
         <div class="cmp-note" style="margin-top:8px;">
           <b>读图说明：</b>月度日均持仓权重堆叠面积图（悬停查看任意月份占比），合计严格 <b>100%</b>。2008–2014 段 ② 含人民币折算 QQQ/SPY/GLD 代理，⑥ 按历史沪深300成分股半年度滚动（纯现金无城投债）。
         </div>
+        <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border);">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+            <div style="font-size:0.82rem;font-weight:700;color:#e2e8f0;">💰 各资产对策略 ⑦ 总收益贡献（8 年 / 12.5 年 / 19 年 · 精确可加 · 负贡献显式展示）</div>
+            <button type="button" class="small-btn" onclick="setGuideViz('c7contrib')">查看零轴柱状图与ETF明细 ↗</button>
+          </div>
+          <div class="table-wrap" id="struct-c7-contrib-table"></div>
+          <div class="cmp-note" id="struct-c7-contrib-note" style="margin-top:6px;"></div>
+        </div>
+      </div>
+
+      <div id="gviz-panel-c7contrib" class="hidden">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+          <div style="font-size:0.82rem;font-weight:700;color:#d8b4fe;">🚀⑦ 双核 Pro 50/50 — 各资产对总收益精确贡献（含负贡献与摩擦项）</div>
+          <div class="win-tabs">
+            <button type="button" class="win-btn active" id="c7c-mode-buckets" onclick="setC7ContribMode('buckets')">五大类资产（对应结构图）</button>
+            <button type="button" class="win-btn" id="c7c-mode-details" onclick="setC7ContribMode('details')">穿透全部细项（含具体ETF/负贡献）</button>
+          </div>
+        </div>
+        <div id="c7-contrib-kpi" style="display:flex;gap:12px;flex-wrap:wrap;font-size:0.76rem;color:#cbd5e1;margin-bottom:8px;padding:6px 10px;background:var(--card-2);border:1px solid var(--border);border-radius:8px;"></div>
+        <div class="legend" style="margin-bottom:6px;font-size:0.74rem;">
+          <span><i class="legend-dot" style="background:#06b6d4"></i>右侧：正贡献（各资产主题色）</span>
+          <span><i class="legend-dot" style="background:#22c55e"></i>0% 竖线左侧：负贡献（A股绿跌口径，如实展示不截断）</span>
+          <span><span style="display:inline-block;width:12px;height:0;border-top:2px solid #cbd5e1;margin-right:5px;vertical-align:middle;"></span>悬停任意行查看均仓、复利倍数与收益效率</span>
+        </div>
+        <div class="chart-wrap" id="c7-contrib-wrap" style="position:relative;">
+          <svg id="c7-contrib-svg" viewBox="0 0 920 260" style="width:100%;height:auto;display:block;"></svg>
+          <div id="c7-contrib-tip" class="tooltip hidden"></div>
+        </div>
+        <div class="table-wrap" id="c7-contrib-table" style="margin-top:12px;"></div>
+        <div class="cmp-note" id="c7-contrib-note" style="margin-top:8px;"></div>
       </div>
 
       <div id="gviz-panel-m4" class="hidden">
@@ -2141,9 +2172,18 @@ const CORE_CMP_DATA = {
 
 let structWin = "19y";
 let guideViz = "entry";
+let c7ContribMode = "buckets";
+function setC7ContribMode(m) {
+  c7ContribMode = m;
+  ["buckets", "details"].forEach(k => {
+    const b = document.getElementById("c7c-mode-" + k);
+    if (b) b.classList.toggle("active", k === m);
+  });
+  renderCombo7Contrib();
+}
 function setGuideViz(v) {
   guideViz = v;
-  ["entry", "c7", "m4"].forEach(k => {
+  ["entry", "c7", "c7contrib", "m4"].forEach(k => {
     const b = document.getElementById("gviz-tab-" + k);
     const p = document.getElementById("gviz-panel-" + k);
     if (b) b.classList.toggle("active", k === v);
@@ -2161,6 +2201,8 @@ function setGuideViz(v) {
       structWin,
       document.getElementById("entry-idx-kpi-strip")
     );
+  } else if (v === "c7contrib") {
+    renderCombo7Contrib();
   } else {
     renderStructCharts();
   }
@@ -2301,6 +2343,219 @@ function renderStructCharts() {
     }
     drawStackedAreaSvg(document.getElementById("struct-c7-svg"), document.getElementById("struct-c7-tip"), document.getElementById("struct-c7-wrap"), dates, layers, avg);
   }
+  renderCombo7Contrib();
+}
+
+function drawCombo7ContribChart(svgEl, tipEl, wrapEl, hData, items) {
+  if (!svgEl || !items || !items.length) return;
+  const W = 920;
+  const rowH = items.length <= 7 ? 32 : 25;
+  const padL = 212, padR = 128, padT = 18, padB = 28;
+  const pW = W - padL - padR;
+  const pH = items.length * rowH;
+  const H = padT + pH + padB;
+  svgEl.setAttribute("viewBox", `0 0 ${W} ${H}`);
+
+  const vals = items.map(x => Number(x.cagr_contrib || 0));
+  const rawMin = Math.min(0, ...vals);
+  const rawMax = Math.max(0.5, ...vals);
+  const span = Math.max(rawMax - rawMin, 1.0);
+  // Guarantee clear breathing room left of 0% whenever any negative contribution exists
+  const minV = rawMin < 0 ? Math.min(rawMin * 1.35, rawMin - span * 0.08, -0.5) : 0;
+  const maxV = rawMax * 1.12;
+  const xAt = v => padL + ((v - minV) / Math.max(maxV - minV, 1e-9)) * pW;
+  const x0 = xAt(0);
+
+  let parts = [];
+  // Build clean x ticks including 0%
+  const stepCand = [0.25, 0.5, 1, 2, 2.5, 3, 5];
+  const tickStep = stepCand.find(s => (maxV - minV) / s <= 8) || 5;
+  const tStart = Math.ceil(minV / tickStep) * tickStep;
+  const ticks = new Set([0]);
+  for (let tv = tStart; tv <= maxV + 1e-9; tv += tickStep) ticks.add(Math.round(tv * 100) / 100);
+  Array.from(ticks).sort((a, b) => a - b).forEach(tv => {
+    const xx = xAt(tv);
+    const isZero = Math.abs(tv) < 1e-9;
+    parts.push(`<line x1="${xx.toFixed(1)}" y1="${padT}" x2="${xx.toFixed(1)}" y2="${padT + pH}" stroke="${isZero ? '#cbd5e1' : '#334155'}" stroke-width="${isZero ? '1.4' : '0.7'}" ${isZero ? '' : 'stroke-dasharray="3,3"'}/>`);
+    const tLbl = isZero ? "0%" : `${tv > 0 ? '+' : ''}${tv % 1 === 0 ? tv.toFixed(0) : tv.toFixed(1)}%`;
+    parts.push(`<text x="${xx.toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="${isZero ? '#e2e8f0' : '#94a3b8'}" font-size="10" font-weight="${isZero ? '700' : '400'}">${tLbl}</text>`);
+  });
+
+  // Render rows
+  items.forEach((it, idx) => {
+    const rawV = Number(it.cagr_contrib || 0);
+    const v = Math.abs(rawV) < 0.0005 ? 0 : rawV;
+    const rawSh = Number(it.share_pct || 0);
+    const sh = Math.abs(rawSh) < 0.05 ? 0 : rawSh;
+    const yc = padT + idx * rowH + rowH / 2;
+    const barH = Math.max(12, rowH - 10);
+    const yb = yc - barH / 2;
+    const xv = xAt(v);
+    const isNeg = v < 0;
+    const barColor = isNeg ? "#22c55e" : (it.color || "#3b82f6");
+    const bx = Math.min(x0, xv);
+    const bw = Math.max(isNeg || Math.abs(v) > 0.0005 ? 3 : 0, Math.abs(xv - x0));
+
+    parts.push(`<rect class="c7c-hover-row" data-idx="${idx}" x="0" y="${(padT + idx * rowH).toFixed(1)}" width="${W}" height="${rowH}" fill="transparent" style="cursor:pointer;"/>`);
+    parts.push(`<circle cx="${padL - 12}" cy="${yc.toFixed(1)}" r="3.6" fill="${isNeg ? '#22c55e' : (it.color || '#64748b')}"/>`);
+    parts.push(`<text x="${padL - 20}" y="${(yc + 3.8).toFixed(1)}" text-anchor="end" fill="${isNeg ? '#86efac' : '#e2e8f0'}" font-size="${items.length <= 7 ? '11.5' : '10.6'}">${it.label}</text>`);
+    if (bw > 0) {
+      parts.push(`<rect x="${bx.toFixed(1)}" y="${yb.toFixed(1)}" width="${bw.toFixed(1)}" height="${barH.toFixed(1)}" rx="3" fill="${barColor}" fill-opacity="${isNeg ? '0.92' : '0.88'}" pointer-events="none"/>`);
+    }
+    const valStr = `${v >= 0 ? '+' : ''}${v.toFixed(2)}% (${sh >= 0 ? '+' : ''}${sh.toFixed(1)}%)`;
+    if (isNeg) {
+      const tx = Math.max(padL + 4, bx - 5);
+      const anchor = (bx - padL > 96) ? "end" : "start";
+      const labelX = anchor === "end" ? bx - 5 : x0 + 6;
+      parts.push(`<text x="${labelX.toFixed(1)}" y="${(yc + 3.5).toFixed(1)}" text-anchor="${anchor}" fill="#4ade80" font-size="10.2" font-weight="600" pointer-events="none">${valStr}</text>`);
+    } else {
+      parts.push(`<text x="${(bx + bw + 6).toFixed(1)}" y="${(yc + 3.5).toFixed(1)}" text-anchor="start" fill="${Math.abs(v) < 0.005 ? '#94a3b8' : '#f1f5f9'}" font-size="10.2" font-weight="600" pointer-events="none">${valStr}</text>`);
+    }
+  });
+
+  svgEl.innerHTML = parts.join("");
+
+  svgEl.querySelectorAll(".c7c-hover-row").forEach(el => {
+    const idx = Number(el.getAttribute("data-idx"));
+    const it = items[idx];
+    el.onmouseenter = () => { el.setAttribute("fill", "rgba(148,163,184,0.12)"); };
+    el.onmouseleave = () => {
+      el.setAttribute("fill", "transparent");
+      if (tipEl) tipEl.classList.add("hidden");
+    };
+    el.onmousemove = (ev) => {
+      if (!tipEl || !wrapEl) return;
+      const rawV = Number(it.cagr_contrib || 0);
+      const v = Math.abs(rawV) < 0.0005 ? 0 : rawV;
+      const w = Number(it.avg_w_pct || 0);
+      const rawSh = Number(it.share_pct || 0);
+      const sh = Math.abs(rawSh) < 0.05 ? 0 : rawSh;
+      const mf = Number(it.mult_factor || 1);
+      const eff = w >= 0.5 ? `${((v / w) * 100 >= 0 ? '+' : '') + ((v / w) * 100).toFixed(1)}% /年均满仓` : (it.weight_note || "摩擦/无独立占用资金");
+      const vCls = v < 0 ? "color:#4ade80" : (v > 0 ? "color:#f87171" : "color:#cbd5e1");
+      tipEl.innerHTML =
+        `<div style="font-weight:700;color:#f8fafc;margin-bottom:4px;">${it.label}</div>` +
+        `<div style="display:flex;justify-content:space-between;gap:14px;font-size:11px;"><span style="color:#94a3b8;">平均仓位占比</span><b>${it.weight_note && w < 0.01 ? it.weight_note : w.toFixed(1) + '%'}</b></div>` +
+        `<div style="display:flex;justify-content:space-between;gap:14px;font-size:11px;"><span style="color:#94a3b8;">年化收益贡献</span><b style="${vCls}">${v >= 0 ? '+' : ''}${v.toFixed(2)}%</b></div>` +
+        `<div style="display:flex;justify-content:space-between;gap:14px;font-size:11px;"><span style="color:#94a3b8;">占总收益比重</span><b style="${vCls}">${sh >= 0 ? '+' : ''}${sh.toFixed(1)}%</b></div>` +
+        `<div style="display:flex;justify-content:space-between;gap:14px;font-size:11px;"><span style="color:#94a3b8;">复利贡献倍数</span><b>×${mf.toFixed(2)}</b></div>` +
+        `<div style="display:flex;justify-content:space-between;gap:14px;font-size:11px;"><span style="color:#94a3b8;">资金使用效率</span><b>${eff}</b></div>`;
+      tipEl.classList.remove("hidden");
+      const wr = wrapEl.getBoundingClientRect();
+      let left = ev.clientX - wr.left + 14;
+      if (left + 230 > wr.width) left = Math.max(6, ev.clientX - wr.left - 235);
+      let top = ev.clientY - wr.top - 12;
+      if (top + 115 > wr.height) top = Math.max(6, wr.height - 120);
+      tipEl.style.left = left + "px";
+      tipEl.style.top = top + "px";
+    };
+  });
+}
+
+function buildCombo7ContribTableHtml(rc, mode, activeWinKey) {
+  const hz = (rc && rc.horizons) ? rc.horizons : {};
+  const keys = ["8y", "12.5y", "19y"].filter(k => hz[k]);
+  if (!keys.length) return `<div class="empty-msg">暂无收益贡献数据</div>`;
+  const winMap = { "8y": "8y", "12y": "12.5y", "19y": "19y" };
+  const hiKey = winMap[activeWinKey] || "19y";
+  const listKey = mode === "details" ? "details" : "buckets";
+
+  // Collect ordered row union across all 3 horizons
+  const rowOrder = [];
+  const rowMeta = {};
+  keys.forEach(k => {
+    (hz[k][listKey] || []).forEach(it => {
+      if (!rowMeta[it.key]) {
+        rowOrder.push(it.key);
+        rowMeta[it.key] = { label: it.label, color: it.color, weight_note: it.weight_note || "" };
+      }
+    });
+  });
+
+  const fmtCell = (it, isHi) => {
+    const bgStyle = isHi ? "background:rgba(168,85,247,0.07);" : "";
+    if (!it) return `<td class="num" style="color:var(--muted);${bgStyle}">—</td>`;
+    const rawV = Number(it.cagr_contrib || 0);
+    const v = Math.abs(rawV) < 0.0005 ? 0 : rawV;
+    const rawSh = Number(it.share_pct || 0);
+    const sh = Math.abs(rawSh) < 0.05 ? 0 : rawSh;
+    const w = Number(it.avg_w_pct || 0);
+    const cls = v < 0 ? "neg" : (v > 0 ? "pos" : "");
+    const wTxt = (it.weight_note && w < 0.01) ? `共用⑥` : `${w.toFixed(1)}%`;
+    return `<td class="num" style="line-height:1.35;${bgStyle}">` +
+      `<span class="${cls}"><b>${v >= 0 ? '+' : ''}${v.toFixed(2)}%</b></span> ` +
+      `<span class="${cls}" style="font-size:0.73rem;">(${sh >= 0 ? '+' : ''}${sh.toFixed(1)}%)</span>` +
+      `<div style="font-size:0.7rem;color:#94a3b8;">均仓 ${wTxt} · ×${Number(it.mult_factor || 1).toFixed(2)}</div>` +
+      `</td>`;
+  };
+
+  const thCols = keys.map(k => {
+    const hi = k === hiKey ? 'style="background:rgba(168,85,247,0.16);color:#e9d5ff;"' : "";
+    return `<th class="num" ${hi}>${hz[k].label || k}<div style="font-size:0.68rem;font-weight:400;color:#94a3b8;">年化贡献 (占比)</div></th>`;
+  }).join("");
+
+  const bodyRows = rowOrder.map(rk => {
+    const rm = rowMeta[rk];
+    const itemsByK = keys.map(k => (hz[k][listKey] || []).find(x => x.key === rk));
+    const hasNeg = itemsByK.some(it => it && Number(it.cagr_contrib || 0) < -0.0005);
+    const dotCol = hasNeg && rk !== "combo_rebal" && itemsByK.every(it => !it || Number(it.cagr_contrib || 0) <= 0.0005) ? "#22c55e" : rm.color;
+    const tds = keys.map((k, idx) => fmtCell(itemsByK[idx], k === hiKey)).join("");
+    return `<tr><td><i class="legend-dot" style="background:${dotCol};vertical-align:middle;"></i>${rm.label}${hasNeg ? ' <span style="font-size:0.68rem;color:#4ade80;border:1px solid rgba(34,197,94,0.35);border-radius:4px;padding:0 4px;margin-left:3px;">含负</span>' : ''}</td>${tds}</tr>`;
+  }).join("");
+
+  const totTds = keys.map(k => {
+    const h = hz[k];
+    const hi = k === hiKey ? 'style="background:rgba(168,85,247,0.14);"' : "";
+    return `<td class="num" ${hi}><span class="pos"><b>${Number(h.cagr_pct).toFixed(2)}%</b></span> <span style="font-size:0.73rem;color:#e2e8f0;">(100.0%)</span><div style="font-size:0.7rem;color:#cbd5e1;">累计 ×${Number(h.total_mult).toFixed(2)} · 再平衡 ${h.rebs} 次</div></td>`;
+  }).join("");
+
+  return `<table style="font-size:0.78rem;">` +
+    `<thead><tr><th>${mode === "details" ? "细项资产（含ETF与红利/摩擦拆分）" : "资产类别（对应上方持股结构）"}</th>${thCols}</tr></thead>` +
+    `<tbody>${bodyRows}<tr style="border-top:2px solid #475569;background:rgba(15,23,42,0.55);"><td><b>🚀 策略 ⑦ 合计（精确对账）</b></td>${totTds}</tr></tbody>` +
+    `</table>`;
+}
+
+function renderCombo7Contrib() {
+  const rc = (DATA.structure_19y || {}).combo7_return_contrib;
+  if (!rc || !rc.horizons) return;
+  const winMap = { "8y": "8y", "12y": "12.5y", "19y": "19y" };
+  const hk = winMap[structWin] || "19y";
+  const hData = rc.horizons[hk] || rc.horizons["19y"];
+  const items = c7ContribMode === "details" ? (hData.details || []) : (hData.buckets || []);
+
+  // Compact 5-bucket table directly under Strategy 7 holding structure chart
+  const subTbl = document.getElementById("struct-c7-contrib-table");
+  if (subTbl) subTbl.innerHTML = buildCombo7ContribTableHtml(rc, "buckets", structWin);
+  const subNote = document.getElementById("struct-c7-contrib-note");
+  const fullNote = document.getElementById("c7-contrib-note");
+  const noteTxt = `<b>归因说明：</b>${rc.method || "Carino 对数精确归因"}。各行「年化贡献」严格相加 = 策略 ⑦ 总年化，「占比」严格相加 = <b>100.0%</b>，各「复利倍数 ×」相乘 ≈ 策略累计净值倍数；负贡献按 <b>A股红涨绿跌</b> 口径如实标绿展示（不截断、不隐藏）。「② 短融/货币」在 2019–2026 小幅负贡献主要来自换手交易费（5bps），「⑥ 红利与价差」共用同一股票仓位（总仓位合计严格 100.0%）。`;
+  if (subNote) subNote.innerHTML = noteTxt;
+  if (fullNote) fullNote.innerHTML = noteTxt;
+
+  // Parallel tab KPI strip + diverging zero-axis SVG + synced table
+  const kpiEl = document.getElementById("c7-contrib-kpi");
+  if (kpiEl) {
+    const posCnt = items.filter(x => Number(x.cagr_contrib || 0) > 0.0005).length;
+    const negItems = items.filter(x => Number(x.cagr_contrib || 0) < -0.0005);
+    const negSum = negItems.reduce((a, x) => a + Number(x.cagr_contrib || 0), 0);
+    const topPos = items.slice().sort((a, b) => Number(b.cagr_contrib) - Number(a.cagr_contrib))[0];
+    kpiEl.innerHTML =
+      `<span><b>当前窗口：</b>${hData.label}</span>` +
+      `<span><b>总年化：</b><b class="pos">${Number(hData.cagr_pct) >= 0 ? '+' : ''}${Number(hData.cagr_pct).toFixed(2)}%</b>（×${Number(hData.total_mult).toFixed(2)}）</span>` +
+      `<span><b>头号引擎：</b>${topPos ? `${topPos.label} <b class="pos">+${Number(topPos.cagr_contrib).toFixed(2)}%</b>` : '—'}</span>` +
+      `<span><b>正/负项：</b>${posCnt} 正 / <b class="${negItems.length ? 'neg' : ''}">${negItems.length} 负</b>${negItems.length ? `（合计 <b class="neg">${negSum.toFixed(2)}%</b>）` : ''}</span>` +
+      `<span><b>60/40再平衡：</b>${hData.rebs} 次</span>`;
+  }
+
+  drawCombo7ContribChart(
+    document.getElementById("c7-contrib-svg"),
+    document.getElementById("c7-contrib-tip"),
+    document.getElementById("c7-contrib-wrap"),
+    hData,
+    items
+  );
+  const fullTbl = document.getElementById("c7-contrib-table");
+  if (fullTbl) fullTbl.innerHTML = buildCombo7ContribTableHtml(rc, c7ContribMode, structWin);
 }
 
 function setCoreCmpWin(w) {
