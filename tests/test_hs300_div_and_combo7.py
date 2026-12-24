@@ -322,6 +322,87 @@ class TestHS300DivAndCombo7(unittest.TestCase):
         )
         self.assertNotIn("sh600809", acct_b["positions"])
 
+    def test_10_star_chinext_optional_filter_and_mainboard_fallback(self) -> None:
+        from etf_quant.hs300_div_model import (
+            _select_top4_raw_weights,
+            board_label,
+            is_star_or_chinext,
+        )
+        from etf_quant.paper_trader import build_notification_email
+        from scripts.run_daily_paper import _build_replay_result_for_test, _load_ah_replay_for_test, _load_hs300_replay_for_test
+
+        self.assertEqual(board_label("sz300628"), "创业板")
+        self.assertEqual(board_label("sh688981"), "科创板")
+        self.assertEqual(board_label("sh600036"), "主板")
+        self.assertTrue(is_star_or_chinext("sz300628"))
+        self.assertTrue(is_star_or_chinext("sh688001"))
+        self.assertFalse(is_star_or_chinext("sz000651"))
+        self.assertFalse(DEFAULT_HS300_DIV_PARAMS["exclude_star_chinext"])
+
+        def _mk(code: str, name: str, sector: str, px: float = 40.0, vol60: float = 0.20) -> dict:
+            return {
+                "spec": AssetSpec(code, code[2:], name, "HS300_DIV", sector),
+                "price": px,
+                "vol60": vol60,
+                "overheated": False,
+                "ret90": 0.05,
+                "fund_ok": True,
+            }
+
+        elig = [
+            _mk("sz300628", "亿联网络", "通信"),
+            _mk("sh601838", "成都银行", "银行"),
+            _mk("sz000651", "格力电器", "消费家电"),
+            _mk("sz000333", "美的集团", "消费家电"),
+            _mk("sh600900", "长江电力", "电力公用"),
+            _mk("sh688001", "科创示例", "电子"),
+        ]
+        by_code = {x["spec"].code: x for x in elig}
+        rank_pos = {x["spec"].code: i + 1 for i, x in enumerate(elig)}
+
+        # Default (exclude_sc=False): ChiNext stock enters Top4
+        rw_def, _, _ = _select_top4_raw_weights(elig, by_code, rank_pos, [], DEFAULT_HS300_DIV_PARAMS, exclude_sc=False)
+        self.assertIn("sz300628", rw_def)
+        self.assertAlmostEqual(sum(rw_def.values()), 1.0, places=6)
+
+        # Method-A opt-in (exclude_sc=True): skips 300/688 and promotes 长江电力 (600900)
+        rw_main, _, _ = _select_top4_raw_weights(elig, by_code, rank_pos, ["sz300628"], DEFAULT_HS300_DIV_PARAMS, exclude_sc=True)
+        self.assertNotIn("sz300628", rw_main)
+        self.assertNotIn("sh688001", rw_main)
+        self.assertIn("sh600900", rw_main)
+        self.assertEqual(len(rw_main), 4)
+        self.assertAlmostEqual(sum(rw_main.values()), 1.0, places=6)
+
+        # Email rendering: hidden when False, visible amber card + GitHub link when True
+        replay = _build_replay_result_for_test()
+        ah = _load_ah_replay_for_test()
+        hs_clean = _load_hs300_replay_for_test()
+        hs_clean["live"]["exclude_star_chinext"] = False
+        hs_clean["live"]["mainboard_fallback"] = {"has_star_chinext_in_top4": False, "blocked_stocks": [], "alt_top4": []}
+        _, txt0, html0 = build_notification_email(replay, ah_result=ah, hs300_result=hs_clean)
+        self.assertNotIn("无双创板权限 · 纯主板替代 Top4 方案", html0)
+        self.assertNotIn("无双创板权限 · 纯主板替代 Top4 方案", txt0)
+
+        hs_sc = _load_hs300_replay_for_test()
+        hs_sc["live"]["exclude_star_chinext"] = False
+        hs_sc["live"]["mainboard_fallback"] = {
+            "has_star_chinext_in_top4": True,
+            "blocked_stocks": [{"code": "sz300628", "symbol": "300628", "name": "亿联网络", "board": "创业板", "target_weight": 0.25}],
+            "alt_top4": [{"rank": 5, "code": "sh600900", "symbol": "600900", "name": "长江电力", "sector": "电力公用", "board": "主板", "price": 28.5, "dy_pct": 3.8, "ret90_pct": 2.0, "target_weight": 0.25}],
+        }
+        _, txt1, html1 = build_notification_email(replay, ah_result=ah, hs300_result=hs_sc)
+        self.assertIn("无双创板权限 · 纯主板替代 Top4 方案", html1)
+        self.assertIn("HS300_EXCLUDE_STAR_CHINEXT", html1)
+        self.assertIn("长江电力", html1)
+        self.assertIn("settings/variables/actions", html1)
+        self.assertIn("无双创板权限 · 纯主板替代 Top4 方案", txt1)
+
+        # Workflow check
+        wf = (REPO_ROOT / ".github" / "workflows" / "daily_paper.yml").read_text(encoding="utf-8")
+        self.assertIn("exclude_star_chinext:", wf)
+        self.assertIn("HS300_EXCLUDE_STAR_CHINEXT:", wf)
+        self.assertIn("vars.HS300_EXCLUDE_STAR_CHINEXT", wf)
+
 
 if __name__ == "__main__":
     unittest.main()

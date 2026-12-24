@@ -66,4 +66,10 @@ python scripts/run_daily_paper.py --test-email --preview-html scratch/email_prev
 
 # 3. 运行策略 ⑥/⑦ 全量审计测试
 python -m pytest tests/test_hs300_div_and_combo7.py -v
+
+# 4. 可选：策略 ⑥「无双创板纯主板」开关（默认关闭，保持与现有规则完全一致）
+# - 永久切换：GitHub 仓库 Settings → Secrets and variables → Actions → Variables
+#   新增 HS300_EXCLUDE_STAR_CHINEXT = true（仅在 Top4 下单层跳过 300/301/688/689，不改 20 股池打分）
+# - 临时单次：Actions → Run workflow 勾选 exclude_star_chinext
+# - 本地调试：python scripts/run_daily_paper.py --exclude-star-chinext
 ```

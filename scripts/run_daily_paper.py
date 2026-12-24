@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 import traceback
@@ -203,6 +204,8 @@ def _load_ah_replay_for_test() -> dict | None:
                 "pool_dvol20_pct": float(st.get("pool_dvol20_pct", 0.0)),
                 "dvol_breaker_active": bool(st.get("dvol_breaker_active", False)),
                 "target_equity_exposure": float(st.get("target_equity_exposure", 1.0)),
+                "exclude_star_chinext": bool(st.get("exclude_star_chinext", False)),
+                "mainboard_fallback": st.get("mainboard_fallback") or {"has_star_chinext_in_top4": False, "blocked_stocks": [], "alt_top4": []},
                 "macro": st.get("macro") or {},
                 "signals": sigs,
             },
@@ -242,6 +245,8 @@ def _load_hs300_replay_for_test() -> dict | None:
                 "pool_dvol20_pct": float(st.get("pool_dvol20_pct", 0.0)),
                 "dvol_breaker_active": bool(st.get("dvol_breaker_active", False)),
                 "target_equity_exposure": float(st.get("target_equity_exposure", 1.0)),
+                "exclude_star_chinext": bool(st.get("exclude_star_chinext", False)),
+                "mainboard_fallback": st.get("mainboard_fallback") or {"has_star_chinext_in_top4": False, "blocked_stocks": [], "alt_top4": []},
                 "macro": st.get("macro") or {},
                 "signals": sigs,
             },
@@ -265,7 +270,11 @@ def main() -> None:
     parser.add_argument("--test-email", action="store_true", help="Build test email from latest ledger without modifying records.")
     parser.add_argument("--simulate-delayed", action="store_true", help="With --test-email, preview the post-15:00 delayed banner.")
     parser.add_argument("--preview-html", type=str, default="", help="Optional path to save rendered email HTML preview.")
+    parser.add_argument("--exclude-star-chinext", action="store_true", help="Strategy 6 mainboard-only mode (skip ChiNext/STAR 300/301/688/689 at Top4 layer).")
     args = parser.parse_args()
+
+    if args.exclude_star_chinext:
+        os.environ["HS300_EXCLUDE_STAR_CHINEXT"] = "true"
 
     if args.test_email:
         replay = _build_replay_result_for_test()

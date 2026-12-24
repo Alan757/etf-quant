@@ -909,6 +909,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
   <div id="tab-hs300" class="hidden">
     <div class="kpi-grid" id="hs300-kpis"></div>
     <div class="signal-box" id="hs300-summary-box" style="border-left-color:#06b6d4;">加载中...</div>
+    <div id="hs300-board-fallback"></div>
 
     <div class="guide-card g-hs300" style="margin-bottom:16px;">
       <div class="guide-title">
@@ -925,6 +926,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
             <li><b>1/5月动态换血（Top20）</b>：连续2年分红、股息率≥3%、派息率≤100%（银行豁免）、年化ROE健康、日均成交≥5000万、<b>单价≤300元（1手≤3万，自动排除贵州茅台等超高价股）</b>；按 1/3三年平均ROE + 1/3股息 + 1/3低波动选前20（缓冲前26、单行业≤4只）。</li>
             <li><b>月度轮换（20交易日）</b>：三柱等权（<b>修复年化ROE/PB口径</b>），持 <b>Top4</b>、老持仓留 <b>Top12</b> 降换手、单行业≤2只、<b>90日涨≥20%不追高新买</b>、1/vol60加权（单票上限35%）。</li>
             <li><b>灵活整数手（不差一点就弃买）</b>：目标金额差一点够 1 手时（<code>1手 ≤ 1.45×目标金额</code> 且 <code>1手 ≤ 3万元</code>），自动灵活凑满 1 手（防卖了又买白交税费）；茅台等超高价股（1手&gt;3万）硬拦截。</li>
+            <li><b>可选纯主板模式（GitHub 手动开关）</b>：默认不屏蔽双创板（19 年实测 Top4 从未买过 1 天）；若未来偶然选入且无权限，邮件与看板会自动给出纯主板替代 Top4，也可在 GitHub Variables 设置 <code>HS300_EXCLUDE_STAR_CHINEXT=true</code> 切换仅主板下单（不影响 20 股池打分标尺）。</li>
           </ul>
         </div>
         <div class="guide-pc-box con">
@@ -2600,10 +2602,27 @@ function renderHs300Section() {
     [`月度调仓倒计时 (20交易日)`, `距下次 ${hs.days_to_next_rebal ?? "-"} 天`, `上次 ${hs.last_rebal_date || "-"} · 下次换血 ${hs.next_reset_hint || "2027-01"}`],
   ].map(([l, v, s]) => `<div class="card" style="margin-bottom:0"><div class="kpi-label" style="white-space:nowrap;">${l}</div><div class="kpi-val" style="font-size:1.15rem">${v}</div><div class="kpi-sub" style="white-space:nowrap;">${s}</div></div>`).join("");
 
+  const boardPill = hs.exclude_star_chinext ? ` &nbsp;|&nbsp; <span class="pill-sm" style="background:#475569;">🔒 仅主板下单模式</span>` : "";
   document.getElementById("hs300-summary-box").innerHTML =
     `<b>模型名称：</b>${hs.model_name || "HS300-Pro · Top4/Buf12/Cap2 + P1回撤刹车 + 22/16%急杀熔断 (20交易日)"} &nbsp;|&nbsp; ` +
-    `<b>信号日期：</b>${hs.last_signal_date || "-"} &nbsp;|&nbsp; <b>更新时间：</b>${hs.updated_at_bjt || "-"} BJT<br/>` +
+    `<b>信号日期：</b>${hs.last_signal_date || "-"} &nbsp;|&nbsp; <b>更新时间：</b>${hs.updated_at_bjt || "-"} BJT${boardPill}<br/>` +
     `<span style="color:var(--muted)">每年 1/5 月首日从实时沪深300滚动选出 Top20；月度 20 交易日轮换 Top4（缓冲 Top12、单行业≤2、90日≥20%不追高、年化 ROE/PB 修复）；双纯现金盾（无城投债）。</span>`;
+
+  const fbEl = document.getElementById("hs300-board-fallback");
+  const fb = hs.mainboard_fallback || {};
+  if (fbEl) {
+    if (fb.has_star_chinext_in_top4 && (fb.alt_top4 || []).length) {
+      const blk = (fb.blocked_stocks || []).map(b => `${b.name}(${b.symbol}·${b.board})`).join("、");
+      fbEl.innerHTML = `<div class="card" style="border-left:4px solid #f59e0b;background:rgba(245,158,11,0.08);margin-bottom:14px;">
+        <div style="font-weight:700;color:#fcd34d;margin-bottom:6px;">⚠️ 无双创板权限 · 纯主板替代 Top4 方案</div>
+        <div style="font-size:0.8rem;color:#e2e8f0;margin-bottom:8px;">本期 Top4 含双创板股票：<b>${blk}</b>。若无权限，可按下方顺延方案跟单（20股池打分标尺不变）；如需永久切换，在 GitHub Variables 设置 <code>HS300_EXCLUDE_STAR_CHINEXT=true</code>。</div>
+        <div class="table-wrap"><table style="font-size:0.78rem;"><thead><tr><th>排名</th><th>替代标的 / 行业</th><th class="num">权重</th><th class="num">10万/1万</th><th class="num">现价</th><th class="num">股息率</th></tr></thead>
+        <tbody>${fb.alt_top4.map(a => `<tr><td><b>#${a.rank}</b></td><td><b>${a.name}</b>(${a.symbol}) · ${a.sector}</td><td class="num"><b>${(Number(a.target_weight)*100).toFixed(1)}%</b></td><td class="num">${(Number(a.target_weight)*100000).toFixed(0)} / ${(Number(a.target_weight)*10000).toFixed(0)}</td><td class="num">${Number(a.price).toFixed(2)}</td><td class="num">${Number(a.dy_pct).toFixed(2)}%</td></tr>`).join("")}</tbody></table></div>
+      </div>`;
+    } else {
+      fbEl.innerHTML = "";
+    }
+  }
 
   if (!sigs.length) {
     document.getElementById("hs300-signals-table").innerHTML = `<div class="empty-msg">尚未生成沪深300高股息Pro信号。</div>`;

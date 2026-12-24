@@ -17,6 +17,11 @@ on:
         description: "Send unified 7-strategy SMTP test email without modifying ledgers"
         required: false
         default: "false"
+      exclude_star_chinext:
+        description: "策略⑥仅买主板(跳过创业板/科创板；默认false沿用仓库变量)"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -57,6 +62,7 @@ jobs:
           WEEKLY_HEARTBEAT: ${{ secrets.WEEKLY_HEARTBEAT }}
           DASHBOARD_URL: ${{ secrets.DASHBOARD_URL }}
           CRON_PAT_EXPIRE_DATE: ${{ vars.CRON_PAT_EXPIRE_DATE }}
+          HS300_EXCLUDE_STAR_CHINEXT: ${{ github.event.inputs.exclude_star_chinext == 'true' && 'true' || vars.HS300_EXCLUDE_STAR_CHINEXT || 'false' }}
         run: |
           if [ "${{ github.event.inputs.test_email }}" = "true" ]; then
             python scripts/run_daily_paper.py --test-email

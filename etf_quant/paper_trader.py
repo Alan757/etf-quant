@@ -1876,15 +1876,24 @@ def build_notification_email(
         t_lines.append(f"- ⚠️ 今日沪深300高股息Pro异常，已隔离不影响其他策略: {(hs_res or {}).get('error', '')}")
     elif hs_live:
         hs_avg_dy = float(np.mean([s["dy_pct"] for s in hs_top])) if hs_top else 0.0
+        hs_board_txt = " | 🔒仅主板下单模式" if hs_live.get("exclude_star_chinext") else ""
         t_lines.append(
             f"信号日: {hs_live.get('signal_date','')} | 动态池期次: {hs_live.get('pool_reset_tag','2026-05')} | "
             f"250日回撤: {float(hs_live.get('dd_250_pct',0.0)):+.2f}% ({'🛡️P1半仓' if hs_live.get('dd_brake_active') else '🟢满仓'}) | "
             f"池20日下行波动: {float(hs_live.get('pool_dvol20_pct',0.0)):.2f}% ({'🚨熔断0%' if hs_live.get('dvol_breaker_active') else '🟢正常'}) | "
-            f"Top4均息: {hs_avg_dy:.2f}% | 距下次调仓: {hs_live.get('days_to_next_rebal',0)} 天"
+            f"Top4均息: {hs_avg_dy:.2f}% | 距下次调仓: {hs_live.get('days_to_next_rebal',0)} 天{hs_board_txt}"
         )
         for s in hs_top:
             w = float(s["target_weight"])
             t_lines.append(f"    #{s['rank']} {s['name']}({s['symbol']}) [{s['sector']}] {w*100:.1f}% | 股息 {s['dy_pct']:.2f}% | 90日 {s.get('ret90_pct',0.0):+.1f}%")
+        hs_fb = hs_live.get("mainboard_fallback") or {}
+        if hs_fb.get("has_star_chinext_in_top4"):
+            blk = "、".join(f"{b['name']}({b['symbol']}·{b['board']})" for b in (hs_fb.get("blocked_stocks") or []))
+            t_lines.append(f"  ⚠️ 无双创板权限 · 纯主板替代 Top4 方案（当期含双创: {blk}）：")
+            for a in (hs_fb.get("alt_top4") or []):
+                aw = float(a["target_weight"])
+                t_lines.append(f"    替代 #{a['rank']} {a['name']}({a['symbol']}) [{a['sector']}] {aw*100:.1f}% (10万 {aw*100000:,.0f} / 1万 {aw*10000:,.0f}) | 现价 {a['price']:.2f} | 股息 {a['dy_pct']:.2f}%")
+            t_lines.append("  永久切换仅主板模式: https://github.com/Alan757/etf-quant/settings/variables/actions 新增 HS300_EXCLUDE_STAR_CHINEXT = true")
     text_body = "\n".join(t_lines)
 
     # HTML version (clean inline CSS for QQ / 163 / Gmail / Apple Mail)
@@ -2401,8 +2410,47 @@ def build_notification_email(
                 f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:center;">{s["p_value_pct"]}/{s["p_qual_pct"]}/{s["p_trend_pct"]}</td>'
                 f'</tr>'
             )
+        hs_board_pill = (
+            ' · <span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#475569;color:#fff;font-size:11px;font-weight:700;">🔒仅主板下单模式</span>'
+            if hs_live.get("exclude_star_chinext")
+            else ""
+        )
+        hs_fb = hs_live.get("mainboard_fallback") or {}
+        hs_fb_html = ""
+        if hs_fb.get("has_star_chinext_in_top4"):
+            blk_s = "、".join(
+                f"{html.escape(str(b['name']))}({html.escape(str(b['symbol']))}·{html.escape(str(b['board']))})"
+                for b in (hs_fb.get("blocked_stocks") or [])
+            )
+            fb_rows = "".join(
+                f'<tr>'
+                f'<td style="padding:4px 7px;border:1px solid #fde68a;text-align:center;font-weight:700;">#{a["rank"]}</td>'
+                f'<td style="padding:4px 7px;border:1px solid #fde68a;font-weight:700;white-space:nowrap;">{html.escape(str(a["name"]))}({html.escape(str(a["symbol"]))}) <span style="font-weight:400;color:#78350f;">{html.escape(str(a["sector"]))}</span></td>'
+                f'<td style="padding:4px 7px;border:1px solid #fde68a;text-align:right;font-weight:700;">{float(a["target_weight"])*100:.1f}%</td>'
+                f'<td style="padding:4px 7px;border:1px solid #fde68a;text-align:right;">{float(a["target_weight"])*100000:,.0f} / {float(a["target_weight"])*10000:,.0f}</td>'
+                f'<td style="padding:4px 7px;border:1px solid #fde68a;text-align:right;">{a["price"]:.2f}</td>'
+                f'<td style="padding:4px 7px;border:1px solid #fde68a;text-align:right;">{a["dy_pct"]:.2f}%</td>'
+                f'</tr>'
+                for a in (hs_fb.get("alt_top4") or [])
+            )
+            hs_fb_html = (
+                f'<div style="margin-top:8px;padding:9px 11px;background:#fffbeb;border:1px solid #f59e0b;border-left:4px solid #d97706;border-radius:6px;font-size:11.5px;color:#78350f;">'
+                f'<div style="font-weight:700;margin-bottom:4px;">⚠️ 无双创板权限 · 纯主板替代 Top4 方案</div>'
+                f'<div style="margin-bottom:6px;">本期 Top4 选入了双创板股票：<b>{blk_s}</b>。若账户无创业板/科创板权限，可按下方顺延方案跟单（20股池打分标尺不变）；如需永久切换，前往 '
+                f'<a href="https://github.com/Alan757/etf-quant/settings/variables/actions" style="color:#1d4ed8;font-weight:700;text-decoration:underline;">GitHub Variables</a> 新增 <code>HS300_EXCLUDE_STAR_CHINEXT = true</code>（或在 Run workflow 勾选临时仅主板）。</div>'
+                f'<table style="width:100%;border-collapse:collapse;font-size:11.5px;background:#ffffff;">'
+                f'<thead><tr style="background:#fef3c7;color:#92400e;">'
+                f'<th style="padding:4px 7px;text-align:center;border:1px solid #fde68a;">排名</th>'
+                f'<th style="padding:4px 7px;text-align:left;border:1px solid #fde68a;">纯主板替代标的</th>'
+                f'<th style="padding:4px 7px;text-align:right;border:1px solid #fde68a;">权重</th>'
+                f'<th style="padding:4px 7px;text-align:right;border:1px solid #fde68a;">10万/1万参考</th>'
+                f'<th style="padding:4px 7px;text-align:right;border:1px solid #fde68a;">现价</th>'
+                f'<th style="padding:4px 7px;text-align:right;border:1px solid #fde68a;">股息率</th>'
+                f'</tr></thead><tbody>{fb_rows}</tbody></table>'
+                f'</div>'
+            )
         hs_section_html = f"""
-        <div style="font-size:14px;font-weight:700;color:#0f172a;margin:16px 0 8px 0;">四、第六策略：沪深300高股息 Top4(Pro · 动态20池 + P1回撤刹车 + 22/16%急杀熔断)</div>
+        <div style="font-size:14px;font-weight:700;color:#0f172a;margin:16px 0 8px 0;">四、第六策略：沪深300高股息 Top4(Pro · 动态20池 + P1回撤刹车 + 22/16%急杀熔断){hs_board_pill}</div>
         <table style="width:100%;border-collapse:separate;border-spacing:5px 0;margin:0 -5px 8px -5px;">
           <tr>
             <td style="width:22%;padding:6px 8px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:6px;">
@@ -2441,7 +2489,8 @@ def build_notification_email(
             </thead>
             <tbody>{''.join(hs_rows)}</tbody>
           </table>
-        </div>"""
+        </div>
+        {hs_fb_html}"""
 
     link_style = "color:#1d4ed8;text-decoration:underline;font-weight:600;"
     inact_banner_html = ""

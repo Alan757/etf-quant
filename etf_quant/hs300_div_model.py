@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import html
 import json
+import os
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -73,7 +74,105 @@ DEFAULT_HS300_DIV_PARAMS: dict[str, Any] = {
     "dvol_window": 20,
     "dvol_trigger": 0.22,        # F2 crash breaker trigger (>22% -> 0%)
     "dvol_release": 0.16,        # F2 crash breaker release (<16%)
+    "exclude_star_chinext": False,  # Default unchanged; set True (or env HS300_EXCLUDE_STAR_CHINEXT=true) to skip 300/301/688/689 at Top4 order layer
 }
+
+
+def board_label(code: str) -> str:
+    """Return A-share board name ('科创板' / '创业板' / '主板') from stock code or symbol."""
+    sym = str(code).strip().lower()
+    for pfx in ("sh", "sz", "bj"):
+        if sym.startswith(pfx):
+            sym = sym[len(pfx) :]
+    if sym.startswith(("688", "689")):
+        return "科创板"
+    if sym.startswith(("300", "301")):
+        return "创业板"
+    return "主板"
+
+
+def is_star_or_chinext(code: str) -> bool:
+    """Return True if stock belongs to ChiNext (300/301) or STAR Market (688/689)."""
+    return board_label(code) != "主板"
+
+
+def resolve_exclude_star_chinext(override: bool | None = None) -> bool:
+    """Resolve optional mainboard-only flag (default False; opt-in via arg or HS300_EXCLUDE_STAR_CHINEXT env)."""
+    if override is not None:
+        return bool(override)
+    return os.environ.get("HS300_EXCLUDE_STAR_CHINEXT", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def _select_top4_raw_weights(
+    elig: list[dict[str, Any]],
+    by_code: dict[str, dict[str, Any]],
+    rank_pos: dict[str, int],
+    prev_held: list[str],
+    p: dict[str, Any],
+    *,
+    exclude_sc: bool = False,
+) -> tuple[dict[str, float], set[str], list[str]]:
+    """Select Top4 raw weights with Method-A board filtering (never alters 20-stock pool or scores)."""
+    top_k = int(p["top_k"])
+    buf_k = int(p["buffer_k"])
+    max_per_sec = int(p["max_per_sector"])
+    max_w = float(p["max_single_weight"])
+    ret90_cap = float(p["ret90_no_chase"])
+    max_px = float(p.get("max_share_price", 300.0))
+
+    selected: list[str] = []
+    sec_cnt: dict[str, int] = {}
+    for c in prev_held:
+        if exclude_sc and is_star_or_chinext(c):
+            continue
+        if c in rank_pos and rank_pos[c] <= buf_k:
+            sn = by_code[c]["spec"].sector
+            if sec_cnt.get(sn, 0) < max_per_sec:
+                selected.append(c)
+                sec_cnt[sn] = sec_cnt.get(sn, 0) + 1
+        if len(selected) >= top_k:
+            break
+    for x in elig:
+        if len(selected) >= top_k:
+            break
+        c = x["spec"].code
+        if c in selected or x["overheated"]:
+            continue
+        if exclude_sc and is_star_or_chinext(c):
+            continue
+        if max_px > 0 and float(x["price"]) > max_px:
+            continue
+        if np.isfinite(x["ret90"]) and x["ret90"] >= ret90_cap:
+            continue
+        sn = x["spec"].sector
+        if sec_cnt.get(sn, 0) < max_per_sec:
+            selected.append(c)
+            sec_cnt[sn] = sec_cnt.get(sn, 0) + 1
+
+    raw_w: dict[str, float] = {}
+    trimmed: set[str] = set()
+    trims: list[str] = []
+    if selected:
+        iv = np.array([1.0 / by_code[c]["vol60"] for c in selected], dtype=float)
+        alloc = np.minimum(iv / iv.sum(), max_w)
+        alloc = alloc / alloc.sum()
+        freed = 0.0
+        non_hot_q = []
+        for q, c in enumerate(selected):
+            if by_code[c]["overheated"]:
+                freed += alloc[q] * 0.5
+                alloc[q] *= 0.5
+                trimmed.add(c)
+                trims.append(c)
+            else:
+                non_hot_q.append(q)
+        if freed > 0 and non_hot_q:
+            sub = alloc[non_hot_q]
+            alloc[non_hot_q] = np.minimum(sub + freed * (sub / sub.sum()), max_w)
+            alloc = alloc / alloc.sum()
+        for q, c in enumerate(selected):
+            raw_w[c] = float(alloc[q])
+    return raw_w, trimmed, trims
 
 # Verified 5-offset median stats (F2_Dvol22_16 & Combo 7 vs upgraded ② M4_V2, strict FIFO tax + 15bps, pure cash)
 HS300_VERIFIED_STATS: dict[str, Any] = {
@@ -577,54 +676,16 @@ def evaluate_hs300_live_signals(
     cur_trimmed: set[str] = set()
     trap_exits: list[str] = []
     hot_trims: list[str] = []
+    exclude_sc = bool(p.get("exclude_star_chinext", False))
+    sc_forced_switch = bool(exclude_sc and any(is_star_or_chinext(c) for c in prev_held))
 
-    if is_rebal:
-        new_last_rebal = sig_date
-        selected: list[str] = []
-        sec_cnt: dict[str, int] = {}
-        for c in prev_held:
-            if c in rank_pos and rank_pos[c] <= buf_k:
-                sn = by_code[c]["spec"].sector
-                if sec_cnt.get(sn, 0) < max_per_sec:
-                    selected.append(c)
-                    sec_cnt[sn] = sec_cnt.get(sn, 0) + 1
-            if len(selected) >= top_k:
-                break
-        for x in elig:
-            if len(selected) >= top_k:
-                break
-            c = x["spec"].code
-            if c in selected or x["overheated"]:
-                continue
-            if float(p.get("max_share_price", 300.0)) > 0 and float(x["price"]) > float(p.get("max_share_price", 300.0)):
-                continue
-            if np.isfinite(x["ret90"]) and x["ret90"] >= ret90_cap:
-                continue
-            sn = x["spec"].sector
-            if sec_cnt.get(sn, 0) < max_per_sec:
-                selected.append(c)
-                sec_cnt[sn] = sec_cnt.get(sn, 0) + 1
-        if selected:
-            iv = np.array([1.0 / by_code[c]["vol60"] for c in selected], dtype=float)
-            alloc = np.minimum(iv / iv.sum(), max_w)
-            alloc = alloc / alloc.sum()
-            freed = 0.0
-            non_hot_q = []
-            for q, c in enumerate(selected):
-                if by_code[c]["overheated"]:
-                    freed += alloc[q] * 0.5
-                    alloc[q] *= 0.5
-                    cur_trimmed.add(c)
-                    hot_trims.append(c)
-                else:
-                    non_hot_q.append(q)
-            if freed > 0 and non_hot_q:
-                sub = alloc[non_hot_q]
-                alloc[non_hot_q] = np.minimum(sub + freed * (sub / sub.sum()), max_w)
-                alloc = alloc / alloc.sum()
-            for q, c in enumerate(selected):
-                cur_raw[c] = float(alloc[q])
-        days_since_rebal = 0
+    if is_rebal or sc_forced_switch:
+        new_last_rebal = sig_date if is_rebal else last_rebal_date
+        cur_raw, cur_trimmed, hot_trims = _select_top4_raw_weights(
+            elig, by_code, rank_pos, prev_held, p, exclude_sc=exclude_sc
+        )
+        if is_rebal:
+            days_since_rebal = 0
     else:
         new_last_rebal = last_rebal_date
         cur_raw = {c: float(w) for c, w in prev_raw_map.items() if float(w) > 1e-6}
@@ -670,6 +731,8 @@ def evaluate_hs300_live_signals(
             tier, tier_cn, color = "TRIM_HOLD", "✂️超涨减半持有", "#ea580c"
         elif c in cur_raw:
             tier, tier_cn, color = "TOP4_HOLD", "🟢Top4核心持有", "#0891b2"
+        elif exclude_sc and is_star_or_chinext(c):
+            tier, tier_cn, color = "NO_BOARD_ACCESS", "🔒双创板跳过(仅主板)", "#64748b"
         elif too_exp:
             tier, tier_cn, color = "TOO_EXPENSIVE", "💰1手超3万跳过", "#64748b"
         elif x["overheated"]:
@@ -702,6 +765,7 @@ def evaluate_hs300_live_signals(
             "name": sp.name,
             "pool": "HS300_DIV",
             "sector": sp.sector,
+            "board": board_label(c),
             "is_bank": bool(sp.is_bank),
             "date": x["date"],
             "price": round(x["price"], 2),
@@ -792,6 +856,13 @@ def evaluate_hs300_live_signals(
                 if abs(cw - pw) >= 0.03:
                     ev_t = "🟢月度换入" if pw < 0.01 else ("⚪月度换出" if cw < 0.01 else "🔄月度调权")
                     triggered.append({**s, "event_type": ev_t, "prev_weight": pw})
+        elif sc_forced_switch:
+            for s in signals:
+                pw = float(prev_target_map.get(s["code"], 0.0))
+                cw = float(s["target_weight"])
+                if abs(cw - pw) >= 0.03:
+                    ev_t = "🔒双创板切纯主板" if is_star_or_chinext(s["code"]) else ("🟢主板顺延补位" if pw < 0.01 else "🔄权重调整")
+                    triggered.append({**s, "event_type": ev_t, "prev_weight": pw})
         else:
             for c in trap_exits:
                 s = next((z for z in signals if z["code"] == c), None)
@@ -802,6 +873,40 @@ def evaluate_hs300_live_signals(
                     s = next((z for z in signals if z["code"] == c), None)
                     if s:
                         triggered.append({**s, "event_type": "✂️超涨减半", "prev_weight": float(prev_target_map.get(c, 0.0))})
+
+    # Method-A automatic mainboard-only fallback plan when default mode selects ChiNext/STAR into Top4
+    blocked_sc = [s for s in signals if float(s["target_weight"]) >= 0.01 and is_star_or_chinext(s["code"])]
+    if (not exclude_sc) and blocked_sc:
+        prev_main = [c for c in prev_held if not is_star_or_chinext(c)]
+        alt_raw, _, _ = _select_top4_raw_weights(elig, by_code, rank_pos, prev_main, p, exclude_sc=True)
+        alt_top4 = []
+        sig_by_code = {s["code"]: s for s in signals}
+        for c, rw in sorted(alt_raw.items(), key=lambda kv: -kv[1]):
+            sb = sig_by_code.get(c)
+            if not sb:
+                continue
+            alt_top4.append({
+                "rank": sb["rank"],
+                "code": c,
+                "symbol": sb["symbol"],
+                "name": sb["name"],
+                "sector": sb["sector"],
+                "board": sb["board"],
+                "price": sb["price"],
+                "dy_pct": sb["dy_pct"],
+                "ret90_pct": sb["ret90_pct"],
+                "target_weight": round(float(rw) * eq_scale, 4),
+            })
+        mainboard_fallback: dict[str, Any] = {
+            "has_star_chinext_in_top4": True,
+            "blocked_stocks": [
+                {"code": s["code"], "symbol": s["symbol"], "name": s["name"], "board": s["board"], "target_weight": s["target_weight"]}
+                for s in blocked_sc
+            ],
+            "alt_top4": alt_top4,
+        }
+    else:
+        mainboard_fallback = {"has_star_chinext_in_top4": False, "blocked_stocks": [], "alt_top4": []}
 
     return {
         "model_id": MODEL_ID,
@@ -816,6 +921,8 @@ def evaluate_hs300_live_signals(
         "days_to_next_rebal": days_to_next,
         "rebal_days": rebal_days,
         "is_rebal_day": bool(is_rebal),
+        "exclude_star_chinext": bool(exclude_sc),
+        "mainboard_fallback": mainboard_fallback,
         "dd_250_pct": round(dd_250 * 100.0, 2),
         "dd_brake_active": bool(dd_brake_on),
         "pool_dvol20_pct": round(pool_dvol20 * 100.0, 2),
@@ -850,6 +957,23 @@ def render_hs300_html_page(live_payload: dict[str, Any]) -> Path:
     dv_on = bool(live_payload.get("dvol_breaker_active", False))
     dd_badge = "🛡️半仓刹车(50%)" if dd_on else "🟢正常满仓"
     dv_badge = "🚨熔断清仓(0%)" if dv_on else "🟢波动正常"
+    board_badge = " · 🔒仅主板下单模式" if live_payload.get("exclude_star_chinext") else ""
+    mb_fb = live_payload.get("mainboard_fallback") or {}
+    fb_html = ""
+    if mb_fb.get("has_star_chinext_in_top4"):
+        blk_names = "、".join(f"{html.escape(b['name'])}({html.escape(b['symbol'])}·{html.escape(b['board'])})" for b in (mb_fb.get("blocked_stocks") or []))
+        alt_rows = "".join(
+            f"<tr><td class='center'>#{a['rank']}</td><td><b>{html.escape(a['name'])}</b> ({html.escape(a['symbol'])}) · {html.escape(a['sector'])}</td>"
+            f"<td class='num'><b>{float(a['target_weight'])*100:.1f}%</b></td><td class='num'>{a['price']:.2f}</td><td class='num'>{a['dy_pct']:.2f}%</td></tr>"
+            for a in (mb_fb.get("alt_top4") or [])
+        )
+        fb_html = (
+            f"<section class='card' style='border-left:4px solid #d97706;background:#fffbeb;'>"
+            f"<h2 style='border-left-color:#d97706;'>⚠️ 无双创板权限 · 纯主板替代 Top4 方案</h2>"
+            f"<div class='small' style='margin-bottom:8px;'>本期 Top4 含双创板：<b>{blk_names}</b>。若无权限，可按下方纯主板顺延方案跟单（20股池打分标尺不变）；或在 GitHub Variables 设置 <code>HS300_EXCLUDE_STAR_CHINEXT=true</code> 切换仅主板模式。</div>"
+            f"<div class='table-wrap'><table><thead><tr><th class='center'>排名</th><th>替代标的</th><th class='num'>权重</th><th class='num'>现价</th><th class='num'>股息率</th></tr></thead><tbody>{alt_rows}</tbody></table></div>"
+            f"</section>"
+        )
 
     rows_html = []
     for s in sigs:
@@ -941,7 +1065,7 @@ def render_hs300_html_page(live_payload: dict[str, Any]) -> Path:
   <div class="top">
     <div>
       <h1>策略⑥ 沪深300动态20 高股息 Top4 (Pro · 纯现金双盾)</h1>
-      <div class="sub">信号日: {html.escape(live_payload['signal_date'])} · 动态池期次: {html.escape(live_payload['pool_reset_tag'])} (下次换血: {html.escape(live_payload['next_reset_hint'])}) · 更新: {html.escape(live_payload['generated_at_bjt'])} BJT</div>
+      <div class="sub">信号日: {html.escape(live_payload['signal_date'])} · 动态池期次: {html.escape(live_payload['pool_reset_tag'])} (下次换血: {html.escape(live_payload['next_reset_hint'])}) · 更新: {html.escape(live_payload['generated_at_bjt'])} BJT{board_badge}</div>
     </div>
     <a class="btn" href="index.html">← 返回 七策略总览看板</a>
   </div>
@@ -952,6 +1076,7 @@ def render_hs300_html_page(live_payload: dict[str, Any]) -> Path:
     <div class="kpi"><div class="kpi-lbl">F2 20日下行波动熔断 (22%/16%)</div><div class="kpi-val">{dv_pct:.2f}% <span class="muted">· {dv_badge}</span></div></div>
     <div class="kpi"><div class="kpi-lbl">月度调仓倒计时 (上次 {html.escape(live_payload['last_rebal_date'])})</div><div class="kpi-val">距下次 {live_payload['days_to_next_rebal']} 天</div></div>
   </div>
+  {fb_html}
   <section class="card">
     <h2>一、当期沪深300高股息 Top20 动态池完整排位（Top4 / Buf12 / Cap2 / 90日≥20%不追高）</h2>
     <div class="table-wrap"><table>
@@ -987,6 +1112,7 @@ def run_hs300_div_cycle(
     use_cache: bool = True,
     dry_run: bool = False,
     as_of_date: str | None = None,
+    exclude_star_chinext: bool | None = None,
 ) -> dict[str, Any]:
     """Top-level daily runner for Strategy 6 (fault-isolated inside paper_trader.py)."""
     ensure_dirs()
@@ -1071,6 +1197,7 @@ def run_hs300_div_cycle(
             refresh_quotes=(as_of_date is None),
         )
 
+    eff_exclude_sc = resolve_exclude_star_chinext(exclude_star_chinext)
     live = evaluate_hs300_live_signals(
         ds,
         pool_specs,
@@ -1079,6 +1206,7 @@ def run_hs300_div_cycle(
         as_of_date=as_of_date,
         pool_reset_tag=last_reset_tag or "2026-05",
         pool_reset_today=pool_reset_today,
+        params={"exclude_star_chinext": eff_exclude_sc},
     )
 
     if not dry_run:
@@ -1099,6 +1227,8 @@ def run_hs300_div_cycle(
             "pool_dvol20_pct": live["pool_dvol20_pct"],
             "dvol_breaker_active": live["dvol_breaker_active"],
             "target_equity_exposure": live["target_equity_exposure"],
+            "exclude_star_chinext": live["exclude_star_chinext"],
+            "mainboard_fallback": live["mainboard_fallback"],
             "macro": live["macro"],
             "raw_weights": live["raw_weights"],
             "trimmed_codes": live["trimmed_codes"],
