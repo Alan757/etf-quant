@@ -1,56 +1,56 @@
 {
   "initial_capital": 100000.0,
   "start_date": "2026-12-18",
-  "last_run_date": "2026-12-23",
+  "last_run_date": "2026-12-24",
   "bench_state": {
     "bench_513100": {
       "base_px": 2.145,
-      "prev_val": 102284.38,
-      "peak_val": 103310.02
+      "prev_val": 104382.28,
+      "peak_val": 104382.28
     },
     "bench_513500": {
       "base_px": 2.52,
-      "prev_val": 101825.4,
-      "peak_val": 102063.49
+      "prev_val": 102976.19,
+      "peak_val": 102976.19
     },
     "bench_510300": {
       "base_px": 4.078,
-      "prev_val": 98406.08,
+      "prev_val": 98111.82,
       "peak_val": 100000.0
     },
     "bench_515180": {
       "base_px": 1.382,
-      "prev_val": 100506.51,
+      "prev_val": 99927.64,
       "peak_val": 100506.51
     },
     "bench_ixic": {
       "base_px": 24888.18,
-      "prev_val": 99428.64,
-      "peak_val": 100518.72
+      "prev_val": 100565.65,
+      "peak_val": 100565.65
     }
   },
   "accounts": {
     "m1_daily": {
       "initial_capital": 100000.0,
-      "cash": 238.4,
+      "cash": 757.3,
       "positions": {
         "sh513500": {
           "code": "sh513500",
           "name": "标普500ETF",
-          "shares": 23400,
+          "shares": 23200,
           "avg_cost": 2.5533,
-          "last_price": 2.566
+          "last_price": 2.595
         },
         "sh510880": {
           "code": "sh510880",
           "name": "红利ETF",
           "shares": 11500,
           "avg_cost": 3.4843,
-          "last_price": 3.483
+          "last_price": 3.458
         }
       },
-      "peak_equity": 100541.27,
-      "prev_equity": 100337.3,
+      "peak_equity": 100728.3,
+      "prev_equity": 100728.3,
       "last_regime": "HEAVY",
       "last_target_weights": {
         "sh510880": 0.4,
@@ -67,11 +67,11 @@
           "name": "标普500ETF",
           "shares": 38600,
           "avg_cost": 2.5213,
-          "last_price": 2.566
+          "last_price": 2.595
         }
       },
-      "peak_equity": 101958.87,
-      "prev_equity": 101727.27,
+      "peak_equity": 102846.67,
+      "prev_equity": 102846.67,
       "last_regime": "HEAVY",
       "last_target_weights": {
         "sh513500": 0.9734
@@ -80,23 +80,23 @@
     },
     "s15_dividend": {
       "initial_capital": 100000.0,
-      "cash": 25221.32,
+      "cash": 49920.85,
       "positions": {
         "sh515180": {
           "code": "sh515180",
           "name": "中证红利ETF",
-          "shares": 54000,
+          "shares": 36100,
           "avg_cost": 1.3848,
-          "last_price": 1.389
+          "last_price": 1.381
         }
       },
       "peak_equity": 100227.32,
-      "prev_equity": 100227.32,
+      "prev_equity": 99774.95,
       "last_regime": "BASE",
       "last_target_weights": {
-        "sh515180": 0.75
+        "sh515180": 0.5
       },
-      "last_reason": "S15目标=75% 515180 | PE-TTM=9.02 | 拥挤分位=58% (基准日:2026-12-22, 实盘:2026-12-23)"
+      "last_reason": "S15目标=50% 515180 | PE-TTM=9.13 | 拥挤分位=86% (基准日:2026-12-23, 实盘:2026-12-24)"
     },
     "ah_div20": {
       "initial_capital": 100000.0,
@@ -107,32 +107,32 @@
           "name": "招商银行",
           "shares": 700,
           "avg_cost": 42.7843,
-          "last_price": 43.92
+          "last_price": 43.68
         },
         "sh600887": {
           "code": "sh600887",
           "name": "伊利股份",
           "shares": 800,
           "avg_cost": 33.9034,
-          "last_price": 33.75
+          "last_price": 33.69
         },
         "sh600919": {
           "code": "sh600919",
           "name": "江苏银行",
           "shares": 1800,
           "avg_cost": 13.4013,
-          "last_price": 13.48
+          "last_price": 13.36
         },
         "sz000333": {
           "code": "sz000333",
           "name": "美的集团",
           "shares": 200,
           "avg_cost": 93.3093,
-          "last_price": 94.81
+          "last_price": 94.56
         }
       },
       "peak_equity": 101114.02,
-      "prev_equity": 101114.02,
+      "prev_equity": 100632.02,
       "last_regime": "HOLD",
       "last_target_weights": {
         "sh600919": 0.2249,
@@ -140,7 +140,7 @@
         "sz000333": 0.2204,
         "sh600036": 0.2945
       },
-      "last_reason": "V5+鳄鱼两精华[20d] Top4均息=4.32% | 广度=90%(满仓) | 池下行波动=6.57%(波动正常) | 中债10Y=1.52% | 距下次月度调仓6天",
+      "last_reason": "V5+鳄鱼两精华[20d] Top4均息=4.34% | 广度=90%(满仓) | 池下行波动=6.84%(波动正常) | 中债10Y=1.52% | 距下次月度调仓5天",
       "credited_dividends": []
     },
     "hs300_div20": {
@@ -152,7 +152,7 @@
           "name": "格力电器",
           "shares": 900,
           "avg_cost": 39.574,
-          "last_price": 39.5,
+          "last_price": 39.14,
           "lots": [
             {
               "buy_date": "2026-12-18",
@@ -166,7 +166,7 @@
           "name": "成都银行",
           "shares": 1400,
           "avg_cost": 20.7921,
-          "last_price": 21.26,
+          "last_price": 21.15,
           "lots": [
             {
               "buy_date": "2026-12-18",
@@ -180,7 +180,7 @@
           "name": "美的集团",
           "shares": 200,
           "avg_cost": 93.3093,
-          "last_price": 94.68,
+          "last_price": 94.56,
           "lots": [
             {
               "buy_date": "2026-12-18",
@@ -194,7 +194,7 @@
           "name": "山西汾酒",
           "shares": 100,
           "avg_cost": 149.0149,
-          "last_price": 152.04,
+          "last_price": 150.96,
           "lots": [
             {
               "buy_date": "2026-12-18",
@@ -205,7 +205,7 @@
         }
       },
       "peak_equity": 101165.16,
-      "prev_equity": 101165.16,
+      "prev_equity": 100555.16,
       "last_regime": "HOLD",
       "last_target_weights": {
         "sh601838": 0.2721,
@@ -213,24 +213,32 @@
         "sz000333": 0.2491,
         "sz000651": 0.3528
       },
-      "last_reason": "HS300-Pro[2026-05] Top4均息=5.77% | 250d回撤=-0.57% | 20d下行波动=5.74%(满仓) | 距下次调仓16天",
+      "last_reason": "HS300-Pro[2026-05] Top4均息=5.81% | 250d回撤=-0.87% | 20d下行波动=5.84%(满仓) | 距下次调仓15天",
       "credited_dividends": []
     }
   },
-  "updated_at_bjt": "2026-12-23 14:44:34",
+  "updated_at_bjt": "2026-12-24 14:44:30",
   "last_quote_source": "tencent",
   "combo_state": {
-    "prev_val": 101420.65,
-    "peak_val": 101420.65,
+    "prev_val": 101739.35,
+    "peak_val": 101739.35,
     "imbalance_active": false,
-    "leg_m4": 50863.64,
-    "leg_ah": 50557.01
+    "leg_m4": 51423.34,
+    "leg_ah": 50316.0
   },
   "combo_v2_state": {
-    "prev_val": 101446.16,
-    "peak_val": 101446.16,
+    "prev_val": 101700.85,
+    "peak_val": 101700.85,
     "imbalance_active": false,
-    "leg_m4": 50863.58,
-    "leg_hs300": 50582.58
+    "leg_m4": 51423.28,
+    "leg_hs300": 50277.57
+  },
+  "last_data_health": {
+    "ok": true,
+    "urgent_send": false,
+    "urgent_count": 0,
+    "warn_count": 0,
+    "issues": [],
+    "summary_line": "全部数据源更新正常"
   }
 }
