@@ -33,7 +33,7 @@ import numpy as np
 import pandas as pd
 
 from etf_quant.ah_data_fetcher import AH_CACHE_DIR, ASSET_MAP
-from etf_quant.all_weather import BEST_ALL_WEATHER_PATH, generate_all_weather_strategy
+from etf_quant.all_weather import BEST_ALL_WEATHER_PATH, _build_weekly_mask, generate_all_weather_strategy
 from etf_quant.config import (
     COMMISSION_RATE,
     CONFIG_DIR,
@@ -76,6 +76,8 @@ BEST_CSI_DIV_PATH = CONFIG_DIR / "best_csi_dividend.json"
 STOCK_STAMP_DUTY_RATE = 0.0005    # A-share sell-side stamp duty (0.05%); ETFs are exempt
 MAX_STOCK_LOT_COST_RMB = 30000.0  # Hard affordability ceiling: 1 lot > 30k RMB (e.g. 贵州茅台) never rounded up/filled
 FLEX_ONE_LOT_MAX_RATIO = 1.45     # Allow rounding 0 -> 1 lot when lot_cost <= 1.45x target value (stops sell->rebuy churn)
+M4_MICRO_REBAL_MIN_RMB = 2000.0   # Strategy 2 (M4) micro-rebalance floor (RMB) on same-ETF holds
+M4_MICRO_REBAL_MIN_RATIO = 0.02   # Strategy 2 (M4) micro-rebalance band (2.0% of account equity)
 
 STRATEGY_SPECS: list[tuple[str, str]] = [
     ("m1_daily", "日频冠军 M1"),
@@ -398,6 +400,8 @@ def _rebalance_account(
     allow_trade: bool = True,
     greedy_fill: bool = False,
     default_buy_date: str = "2026-12-18",
+    micro_rebal_min_rmb: float = 500.0,
+    micro_rebal_ratio: float = 0.0,
 ) -> tuple[list[dict[str, Any]], float, float, dict[str, Any], list[str]]:
     """Execute realistic order-book rebalance (SELL at bid1 first, then BUY at ask1, 100-share lots)."""
     positions: dict[str, dict[str, Any]] = acct["positions"]
@@ -465,8 +469,9 @@ def _rebalance_account(
             and (cur_sh * ref_px / equity_pre) <= min(tw + 0.05, 0.40)
         ):
             tgt_sh = cur_sh
-        # Micro-rebalance damper when staying in the same ETF
-        if cur_sh > 0 and tgt_sh > 0 and abs(tgt_sh - cur_sh) * ref_px < 500.0:
+        # Micro-rebalance damper when staying in the same ETF/stock
+        eff_micro_band = max(float(micro_rebal_min_rmb), equity_pre * float(micro_rebal_ratio))
+        if cur_sh > 0 and tgt_sh > 0 and abs(tgt_sh - cur_sh) * ref_px < eff_micro_band:
             tgt_sh = cur_sh
         desired_shares[code] = tgt_sh
 
@@ -800,6 +805,16 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
     w_m1 = _row_to_w(res_m1.weights.iloc[-1])
     w_m4 = _row_to_w(res_m4.weights.iloc[-1])
 
+    # Strategy 2 (M4 weekly): strict weekly-gate lock (trade only on init, Friday/5th-day, or target weight change)
+    m4_acct = state["accounts"].setdefault("m4_weekly", _init_account(INITIAL_PAPER_CAPITAL))
+    m4_prev_w = m4_acct.get("last_target_weights") or {}
+    m4_is_weekly_day = bool(_build_weekly_mask(panel["close"].index)[-1])
+    m4_target_changed = any(
+        abs(float(w_m4.get(k, 0.0)) - float(m4_prev_w.get(k, 0.0))) > 1e-4
+        for k in (set(w_m4) | set(m4_prev_w))
+    )
+    m4_allow_trade = (not m4_acct.get("positions")) or m4_is_weekly_day or m4_target_changed
+
     s15_wt, s15_reg, s15_pe, s15_crowd, s15_note = _compute_live_s15_signal(trade_date, quotes, csi_cfg)
     w_s15 = {CSI_DIV_ETF_CODE: round(s15_wt, 4)} if s15_wt >= 0.005 else {}
 
@@ -998,7 +1013,13 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         prev_eq = float(acct.get("prev_equity", INITIAL_PAPER_CAPITAL))
 
         is_stk = sid in ("ah_div20", "hs300_div20")
-        allow_tr = ah_allow_trade if sid == "ah_div20" else (hs_allow_trade if sid == "hs300_div20" else True)
+        allow_tr = (
+            m4_allow_trade
+            if sid == "m4_weekly"
+            else (ah_allow_trade if sid == "ah_div20" else (hs_allow_trade if sid == "hs300_div20" else True))
+        )
+        micro_rmb = M4_MICRO_REBAL_MIN_RMB if sid == "m4_weekly" else 500.0
+        micro_ratio = M4_MICRO_REBAL_MIN_RATIO if sid == "m4_weekly" else 0.0
         trades, eq_now, mv_now, before_snap, skipped_limits = _rebalance_account(
             acct,
             t_w,
@@ -1012,6 +1033,8 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
             allow_trade=allow_tr,
             greedy_fill=is_stk,
             default_buy_date=(state.get("start_date") or "2026-12-18"),
+            micro_rebal_min_rmb=micro_rmb,
+            micro_rebal_ratio=micro_ratio,
         )
         all_trades.extend(trades)
 
@@ -2369,7 +2392,7 @@ def build_notification_email(
             f'<b>② 周频冠军 M4 {imb_w_m4:.1f}% / ④ 高股息 Top4(双护盾) {imb_w_ah:.1f}%</b>。'
             f'建议将超配的 <b>{html.escape(c_bal["heavy_side"])}</b> 约 <b>{c_bal["transfer_pct"]:.1f}%</b> 总资金划转至 '
             f'<b>{html.escape(c_bal["light_side"])}</b>（或用新增资金优先补仓 <b>{html.escape(c_bal["light_side"])}</b>），恢复 50/50 平衡。'
-            f'<span style="font-size:11.5px;display:block;margin-top:3px;">回测依据（已扣严格FIFO红利税）：12.5 年（2014–2026）仅触发 2 次，年化 +23.26%、最大回撤由 -15.56% 压至 -13.73%，修复期由 125 天缩至 69 天；触发后模拟盘自动按 50/50 复位，避免重复刷屏。</span>'
+            f'<span style="font-size:11.5px;display:block;margin-top:3px;">回测依据（已扣严格FIFO红利税 · 含②周频锁仓2%防碎单）：12.5 年（2014–2026）⑤仅触发 2 次（+23.26% / -13.09% / 修复83天），⑦触发 3 次（+25.22% / -12.74% / 修复201天）；触发后模拟盘自动按 50/50 复位，避免重复刷屏。</span>'
             f'</div>'
         )
 

@@ -9,7 +9,12 @@ from typing import Any
 import pandas as pd
 
 from etf_quant.ah_signal_model import AH_STATE_PATH, AH_VALIDATION_JSON_PATH
-from etf_quant.hs300_div_model import HS300_STATE_PATH, HS300_VERIFIED_STATS, HS300_VERIFIED_YEARS
+from etf_quant.hs300_div_model import (
+    HS300_HOLD_ATTRIBUTION,
+    HS300_STATE_PATH,
+    HS300_VERIFIED_STATS,
+    HS300_VERIFIED_YEARS,
+)
 from etf_quant.config import (
     BACKTEST_RESULTS_PATH,
     BEST_STRATEGY_PATH,
@@ -135,6 +140,12 @@ def generate_dashboard() -> str:
     hs300_state = (
         json.loads(HS300_STATE_PATH.read_text(encoding="utf-8"))
         if HS300_STATE_PATH.exists()
+        else {}
+    )
+    struct_path = REPORTS_DIR / "strategy_structure_19y.json"
+    structure_19y = (
+        json.loads(struct_path.read_text(encoding="utf-8"))
+        if struct_path.exists()
         else {}
     )
     state = (
@@ -350,7 +361,9 @@ def generate_dashboard() -> str:
             "state": hs300_state,
             "verified_stats": HS300_VERIFIED_STATS,
             "verified_years": HS300_VERIFIED_YEARS,
+            "hold_attribution": HS300_HOLD_ATTRIBUTION,
         },
+        "structure_19y": structure_19y,
         "universe_meta": {e.code: {"name": e.name, "group": e.group} for e in ETF_UNIVERSE},
     }
 
@@ -667,14 +680,14 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
   <!-- TAB 2: PLAIN-LANGUAGE & DETAILED 7-STRATEGY GUIDE -->
   <div id="tab-guide" class="hidden">
     <div class="signal-box" style="border-left-color:#a855f7;">
-      <b>一句话分工：</b>①–③ 为场内 ETF 策略（<b>1 万起</b>），④ 为静态20龙头双护盾，<b>⑥ 为沪深300动态20 (Pro · P1回撤刹车 + 22/16%急杀熔断 · 纯现金无债)</b>；<b>⭐⑤ 双核 50/50</b> = M4 + ④，<b>🚀⑦ 双核 Pro 50/50</b> = M4 + ⑥（两条均 60/40 再平衡，19 年税后回撤：⑤ <b>-14.2%</b> vs ⑦ <b>-12.3%</b>）。
+      <b>一句话分工：</b>①–③ 为场内 ETF 策略（<b>1 万起</b>），其中 <b>② 已升级周频锁仓 + 2% 防碎单</b>；④ 为静态20龙头双护盾，<b>⑥ 为沪深300动态20 (Pro · P1回撤刹车 + 22/16%急杀熔断 · 纯现金无债)</b>；<b>⭐⑤ 双核 50/50</b> = ② + ④，<b>🚀⑦ 双核 Pro 50/50</b> = ② + ⑥（两条均 60/40 再平衡，19 年税后回撤：⑤ <b>-12.7%</b> vs ⑦ <b>-12.7%</b>，⑦ 年化 <b>+19.1%</b> 显著领先）。
     </div>
 
     <div class="picker-grid">
       <div class="picker-box" style="border-left-color:#a855f7;background:rgba(168,85,247,0.08);">
         <div class="picker-lbl">🧭 3 秒对号入座 · 长周期抗跌与更短被套</div>
         <div class="picker-val">🚀⑦ 双核组合 Pro 50/50</div>
-        <div class="picker-sub">对半跟 ② M4 + ⑥ HS300-Pro（19年 -12.3% / 被套261天）</div>
+        <div class="picker-sub">对半跟 ② M4 + ⑥ HS300-Pro（19年 +19.1% / -12.7% / 夏普1.40）</div>
       </div>
       <div class="picker-box pk-combo">
         <div class="picker-lbl">🧭 3 秒对号入座 · 经典双核主力</div>
@@ -712,6 +725,32 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       </div>
       <div class="table-wrap" id="core-compare-table"></div>
       <div class="cmp-note" id="core-compare-note"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title">二、策略 ②（M4）与策略 ⑦（双核Pro）全部 19 年持股结构演变图（2008–2026）</div>
+        <div class="win-tabs">
+          <button type="button" class="win-btn active" id="st-btn-19y" onclick="setStructWin('19y')">全部 19 年 (2008–2026)</button>
+          <button type="button" class="win-btn" id="st-btn-12y" onclick="setStructWin('12y')">12.5 年 (2014–2026)</button>
+          <button type="button" class="win-btn" id="st-btn-8y" onclick="setStructWin('8y')">近 8 年 (2019–2026)</button>
+        </div>
+      </div>
+      <div style="font-size:0.82rem;font-weight:700;color:#93c5fd;margin-bottom:4px;">② 周频冠军 M4（周频锁仓 · 2%防碎单）— 月度平均资产配置（合计 100%）</div>
+      <div class="legend" id="struct-m4-legend" style="margin-bottom:6px;font-size:0.75rem;"></div>
+      <div class="chart-wrap" id="struct-m4-wrap" style="position:relative;margin-bottom:14px;">
+        <svg id="struct-m4-svg" viewBox="0 0 920 230" style="width:100%;height:auto;display:block;"></svg>
+        <div id="struct-m4-tip" class="tooltip hidden"></div>
+      </div>
+      <div style="font-size:0.82rem;font-weight:700;color:#d8b4fe;margin-bottom:4px;">🚀⑦ 双核 Pro 50/50（穿透到底层：② M4 + ⑥ 沪深300高股息Pro）— 月度平均资产配置（合计 100%）</div>
+      <div class="legend" id="struct-c7-legend" style="margin-bottom:6px;font-size:0.75rem;"></div>
+      <div class="chart-wrap" id="struct-c7-wrap" style="position:relative;">
+        <svg id="struct-c7-svg" viewBox="0 0 920 230" style="width:100%;height:auto;display:block;"></svg>
+        <div id="struct-c7-tip" class="tooltip hidden"></div>
+      </div>
+      <div class="cmp-note" style="margin-top:10px;">
+        <b>读图说明：</b>以上均为月度日均持仓权重堆叠面积图（鼠标悬停可看任意月份精准占比），每期五类资产合计严格等于 <b>100%</b>。2008–2014 段 ② 含人民币折算 QQQ/SPY/GLD 代理，⑥ 按历史沪深300成分股半年度滚动（纯现金无城投债）。
+      </div>
     </div>
 
     <div class="guide-grid" id="guide-cards"></div>
@@ -829,7 +868,12 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     </div>
 
     <div class="card">
-      <div class="card-head"><div class="card-title">三、2019–2026 分年度收益对比（5 偏移中位数 · 税后含息）</div></div>
+      <div class="card-head"><div class="card-title">三、平均持股时间与历史收益拆解（波动价差 vs 税后红利 vs 纯现金 · 5 偏移中位数）</div></div>
+      <div id="hs300-attrib-wrap"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head"><div class="card-title">四、2019–2026 分年度收益对比（5 偏移中位数 · 税后含息）</div></div>
       <div class="table-wrap" id="hs300-years-table"></div>
     </div>
   </div>
@@ -959,6 +1003,7 @@ function switchTab(tab, btn) {
   if (tab === "guide") renderGuideSection();
   if (tab === "ah") renderAhSection();
   if (tab === "hs300") renderHs300Section();
+  if (tab === "guide") { renderCoreCmpTable(); renderStructCharts(); }
   if (tab === "dividend") renderD4Holdings();
   if (tab === "allweather") renderAllWeatherSection();
 }
@@ -1965,14 +2010,14 @@ let coreCmpWin = "12y";
 
 const CORE_CMP_DATA = {
   "8y": {
-    label: "近 8 年统一同窗：2019-01-02 ~ 2026-12-21（100% 真实场内 ETF + 真实个股 · 严格FIFO红利税 + 15bps）",
+    label: "近 8 年统一同窗：2019-01-02 ~ 2026-12-21（100% 真实场内 ETF + 真实个股 · 严格FIFO红利税 + 15bps · ②已启用周频锁仓2%防碎单）",
     note: "<b>指标口径说明：</b><b>回撤修复</b> = 最大回撤<b>谷底→收复前高</b>交易日数；<b>被套天数</b> = 最大回撤<b>前高→收复前高完整被套</b>交易日数（下跌+修复=总被套，括号内为全周期最长水下天数，均取 5 偏移单一代表中位序列）。<b>⑥/⑦ 均为纯现金风控（无城投债 / 无债券 ETF）</b>。夏普比率 = 年化平均收益÷波动率；卡玛比率 = CAGR÷|最大回撤|。",
     rows: [
-      { cls: "", name: "② 周频冠军 M4 (原版不动)", cagr: "+24.71%", mdd: "-13.95%", rec: "193天", uw: "236天 (最长342天)", vol: "16.95%", sh: "1.39", cal: "1.77", freq: "6.7天 (~10自然日)", ord: "2.83 笔", hold: "2.35 只" },
+      { cls: "", name: "② 周频冠军 M4 (周频锁仓·2%防碎单)", cagr: "+24.70%", mdd: "-13.98%", rec: "193天", uw: "236天 (最长342天)", vol: "17.00%", sh: "1.38", cal: "1.77", freq: "6.6天 (~10自然日)", ord: "2.82 笔", hold: "2.35 只" },
       { cls: "", name: "④ 原生高股息 Top4 (双护盾·税后)", cagr: "+23.84%", mdd: "-18.66%", rec: "82天", uw: "258天 (最长302天)", vol: "18.62%", sh: "1.24", cal: "1.34", freq: "11.3天 (~17自然日)", ord: "3.47 笔", hold: "3.40 只" },
       { cls: "", name: "⑥ 沪深300高股息 Top4 (Pro·税后)", cagr: "+25.78%", mdd: "-18.30%", rec: "127天", uw: "235天", vol: "18.58%", sh: "1.32", cal: "1.27", freq: "13.8天 (~21自然日)", ord: "3.86 笔", hold: "3.97 只" },
-      { cls: "row-combo-alt", name: "⭐⑤ 原生双核 50/50 (60/40再平衡)", cagr: "+24.98%", mdd: "-10.55%", rec: "52天", uw: "96天 (最长221天)", vol: "14.16%", sh: "1.63", cal: "2.37", freq: "60/40 再平衡 2次", ord: "—", hold: "约 5.8 只" },
-      { cls: "row-combo-hi", name: "🚀⑦ 双核 Pro 50/50 (60/40再平衡)", cagr: "+25.92%", mdd: "-11.45%", rec: "104天", uw: "113天 (最长127天)", vol: "14.12%", sh: "1.70", cal: "2.26", freq: "60/40 再平衡 2次", ord: "—", hold: "约 6.3 只" },
+      { cls: "row-combo-alt", name: "⭐⑤ 原生双核 50/50 (60/40再平衡)", cagr: "+24.40%", mdd: "-10.49%", rec: "52天", uw: "96天 (最长236天)", vol: "14.00%", sh: "1.60", cal: "2.28", freq: "60/40 再平衡 3次", ord: "—", hold: "约 5.8 只" },
+      { cls: "row-combo-hi", name: "🚀⑦ 双核 Pro 50/50 (60/40再平衡)", cagr: "+25.25%", mdd: "-11.48%", rec: "102天", uw: "111天 (最长136天)", vol: "14.13%", sh: "1.66", cal: "2.19", freq: "60/40 再平衡 2次", ord: "—", hold: "约 6.3 只" },
       { cls: "", name: "基准 · 纳指 ETF (513100)", cagr: "+23.25%", mdd: "-28.57%", rec: "106天", uw: "130天 (最长379天)", vol: "24.11%", sh: "0.99", cal: "0.81", freq: "静态持有", ord: "—", hold: "1 只" },
       { cls: "", name: "基准 · 纳斯达克 IXIC (美元)", cagr: "+18.83%", mdd: "-36.40%", rec: "281天", uw: "551天", vol: "23.81%", sh: "0.84", cal: "0.52", freq: "静态持有", ord: "—", hold: "1 只" },
       { cls: "", name: "基准 · 沪深300指数", cagr: "+3.92%", mdd: "-45.60%", rec: "未收回", uw: "未解套 (最长1418天+)", vol: "18.99%", sh: "0.30", cal: "0.09", freq: "静态持有", ord: "—", hold: "1 只" },
@@ -1980,13 +2025,13 @@ const CORE_CMP_DATA = {
   },
   "12y": {
     label: "12.5 年真实场内统一同窗：2014-07-01 ~ 2026-12-21（覆盖 2015股灾 / 2016熔断 / 2018熊市 / 2020疫情 / 2022加息）",
-    note: "<b>升级亮点（均扣严格 FIFO 红利税 + 15bps）：</b>⑥ 单独把最大回撤从 ④ 的 -23.12% 压到 <b>-18.30%</b>、被套天数从 651 天砍到 <b>235 天</b>（最长水下 441 天）；<b>🚀⑦ 双核Pro 50/50</b> 达 <b>+25.13% / -12.77% / 被套 261 天（最长 355 天）/ 卡玛 1.92</b>，仅需 60/40 再平衡 3 次。注：<b>回撤修复</b> = 谷底→前高；<b>被套天数</b> = 最大回撤前高→前高完整被套（括号内为全周期最长水下天数）。",
+    note: "<b>升级亮点（均扣严格 FIFO 红利税 + 15bps · ②已启用周频锁仓2%防碎单）：</b>⑥ 单独把最大回撤从 ④ 的 -23.12% 压到 <b>-18.30%</b>、被套天数从 651 天砍到 <b>235 天</b>（最长水下 441 天）；<b>🚀⑦ 双核Pro 50/50</b> 达 <b>+25.22% / -12.74% / 被套 261 天（最长 363 天）/ 卡玛 1.93</b>，仅需 60/40 再平衡 3 次。注：<b>回撤修复</b> = 谷底→前高；<b>被套天数</b> = 最大回撤前高→前高完整被套（括号内为全周期最长水下天数）。",
     rows: [
-      { cls: "", name: "② 周频冠军 M4 (原版不动)", cagr: "+22.34%", mdd: "-20.21%", rec: "229天", uw: "373天", vol: "16.39%", sh: "1.31", cal: "1.11", freq: "6.8天 (~10自然日)", ord: "2.78 笔", hold: "2.30 只" },
+      { cls: "", name: "② 周频冠军 M4 (周频锁仓·2%防碎单)", cagr: "+22.32%", mdd: "-20.25%", rec: "229天", uw: "373天", vol: "16.44%", sh: "1.31", cal: "1.10", freq: "6.8天 (~10自然日)", ord: "2.77 笔", hold: "2.30 只" },
       { cls: "", name: "④ 原生高股息 Top4 (双护盾·税后)", cagr: "+24.10%", mdd: "-23.12%", rec: "137天", uw: "651天", vol: "17.92%", sh: "1.29", cal: "1.06", freq: "11.1天 (~17自然日)", ord: "3.40 笔", hold: "3.22 只" },
       { cls: "", name: "⑥ 沪深300高股息 Top4 (Pro·税后)", cagr: "+26.62%", mdd: "-18.30%", rec: "127天", uw: "235天 (最长441天)", vol: "17.72%", sh: "1.40", cal: "1.33", freq: "14.2天 (~21自然日)", ord: "3.88 笔", hold: "3.72 只" },
-      { cls: "row-combo-alt", name: "⭐⑤ 原生双核 50/50 (60/40再平衡)", cagr: "+24.14%", mdd: "-13.56%", rec: "77天", uw: "289天 (最长351天)", vol: "13.77%", sh: "1.63", cal: "1.80", freq: "60/40 再平衡 4次", ord: "—", hold: "约 5.5 只" },
-      { cls: "row-combo-hi", name: "🚀⑦ 双核 Pro 50/50 (60/40再平衡)", cagr: "+25.13%", mdd: "-12.77%", rec: "201天", uw: "261天 (最长355天)", vol: "13.76%", sh: "1.67", cal: "1.92", freq: "60/40 再平衡 3次", ord: "—", hold: "约 6.0 只" },
+      { cls: "row-combo-alt", name: "⭐⑤ 原生双核 50/50 (60/40再平衡)", cagr: "+23.26%", mdd: "-13.09%", rec: "83天", uw: "280天", vol: "13.63%", sh: "1.60", cal: "1.86", freq: "60/40 再平衡 2次", ord: "—", hold: "约 5.5 只" },
+      { cls: "row-combo-hi", name: "🚀⑦ 双核 Pro 50/50 (60/40再平衡)", cagr: "+25.22%", mdd: "-12.74%", rec: "201天", uw: "261天 (最长363天)", vol: "13.78%", sh: "1.69", cal: "1.93", freq: "60/40 再平衡 3次", ord: "—", hold: "约 6.0 只" },
       { cls: "", name: "基准 · 纳指 ETF (513100)", cagr: "+20.85%", mdd: "-28.57%", rec: "106天", uw: "130天 (最长379天)", vol: "23.16%", sh: "0.93", cal: "0.73", freq: "静态持有", ord: "—", hold: "1 只" },
       { cls: "", name: "基准 · 纳斯达克 IXIC (美元)", cagr: "+15.41%", mdd: "-36.40%", rec: "281天", uw: "551天", vol: "21.38%", sh: "0.78", cal: "0.42", freq: "静态持有", ord: "—", hold: "1 只" },
       { cls: "", name: "基准 · 沪深300指数", cagr: "+5.21%", mdd: "-46.70%", rec: "1201天", uw: "1360天 (最长1418天+)", vol: "21.42%", sh: "0.34", cal: "0.11", freq: "静态持有", ord: "—", hold: "1 只" },
@@ -1994,19 +2039,147 @@ const CORE_CMP_DATA = {
   },
   "19y": {
     label: "19 年超长全周期：2008-01-02 ~ 2026-12-21（额外覆盖 2008 全球金融危机与 2011–2014 四年慢熊）",
-    note: "<b>口径透明披露：</b>2014-07 ~ 2026-12 为 100% 真实场内 ETF + 个股；2008-01 ~ 2014-06 段 ② 用人民币折算 QQQ/SPY/GLD 与宽基代理（空仓 0% 保守计息），⑥ 动态母池按历史沪深300名单半年度滚动（仍存少量早期财务可得性边界），④ 为静态 20 龙头池。<b>回撤修复</b> = 谷底→前高；<b>被套天数</b> = 最大回撤前高→前高完整被套（括号内为全周期最长水下天数）。<b>🚀⑦ 双核Pro</b> 把 19 年最大回撤压至 <b>-12.33%</b>、被套天数从 330 天降至 <b>261 天</b>（年化 +18.51%、夏普 1.37、卡玛 1.45）。",
+    note: "<b>口径透明披露（②已启用周频锁仓2%防碎单）：</b>2014-07 ~ 2026-12 为 100% 真实场内 ETF + 个股；2008-01 ~ 2014-06 段 ② 用人民币折算 QQQ/SPY/GLD 与宽基代理，⑥ 动态母池按历史沪深300名单半年度滚动，④ 为静态 20 龙头池。<b>🚀⑦ 双核Pro</b> 19 年最大回撤 <b>-12.66%</b>（发生在 2009-02→03，102天修复；全周期最长水下 <b>363 天</b>），年化 <b>+19.10%</b>、夏普 <b>1.40</b>、卡玛 <b>1.48</b>（60/40 触发 5 次）。注：<b>回撤修复</b> = 谷底→前高；<b>被套天数</b> = 最大回撤前高→前高完整被套。",
     rows: [
-      { cls: "", name: "② 周频冠军 M4 (原版不动)", cagr: "+16.81%", mdd: "-22.82%", rec: "134天", uw: "339天 (最长373天)", vol: "16.30%", sh: "1.04", cal: "0.74", freq: "7.0天 (~11自然日)", ord: "2.63 笔", hold: "2.16 只" },
+      { cls: "", name: "② 周频冠军 M4 (周频锁仓·2%防碎单)", cagr: "+16.83%", mdd: "-22.68%", rec: "129天", uw: "334天 (最长373天)", vol: "16.34%", sh: "1.03", cal: "0.74", freq: "6.9天 (~10自然日)", ord: "2.63 笔", hold: "2.16 只" },
       { cls: "", name: "④ 原生高股息 Top4 (双护盾·税后)", cagr: "+17.37%", mdd: "-23.83%", rec: "136天", uw: "650天", vol: "16.26%", sh: "1.04", cal: "0.72", freq: "10.5天 (~16自然日)", ord: "3.25 笔", hold: "3.00 只" },
       { cls: "", name: "⑥ 沪深300高股息 Top4 (Pro·税后)", cagr: "+19.32%", mdd: "-20.66%", rec: "150天", uw: "503天", vol: "15.46%", sh: "1.18", cal: "0.94", freq: "13.8天 (~21自然日)", ord: "3.53 笔", hold: "3.29 只" },
-      { cls: "row-combo-alt", name: "⭐⑤ 原生双核 50/50 (60/40再平衡)", cagr: "+17.15%", mdd: "-14.18%", rec: "117天", uw: "330天 (最长366天)", vol: "13.05%", sh: "1.26", cal: "1.14", freq: "60/40 再平衡 1次", ord: "—", hold: "约 5.2 只" },
-      { cls: "row-combo-hi", name: "🚀⑦ 双核 Pro 50/50 (60/40再平衡)", cagr: "+18.51%", mdd: "-12.33%", rec: "201天", uw: "261天 (最长363天)", vol: "12.73%", sh: "1.37", cal: "1.45", freq: "60/40 再平衡 3次", ord: "—", hold: "约 5.5 只" },
+      { cls: "row-combo-alt", name: "⭐⑤ 原生双核 50/50 (60/40再平衡)", cagr: "+16.97%", mdd: "-12.69%", rec: "117天", uw: "330天 (最长344天)", vol: "12.90%", sh: "1.28", cal: "1.25", freq: "60/40 再平衡 1次", ord: "—", hold: "约 5.2 只" },
+      { cls: "row-combo-hi", name: "🚀⑦ 双核 Pro 50/50 (60/40再平衡)", cagr: "+19.10%", mdd: "-12.66%", rec: "91天", uw: "102天 (最长363天)", vol: "12.93%", sh: "1.40", cal: "1.48", freq: "60/40 再平衡 5次", ord: "—", hold: "约 5.5 只" },
       { cls: "", name: "基准 · 纳指 (QQQ人民币+513100)", cagr: "+15.64%", mdd: "-52.48%", rec: "500天", uw: "715天", vol: "22.98%", sh: "0.75", cal: "0.30", freq: "静态持有", ord: "—", hold: "1 只" },
       { cls: "", name: "基准 · 纳斯达克 IXIC (美元)", cagr: "+13.15%", mdd: "-51.39%", rec: "429天", uw: "715天", vol: "22.67%", sh: "0.66", cal: "0.26", freq: "静态持有", ord: "—", hold: "1 只" },
       { cls: "", name: "基准 · 沪深300指数", cagr: "-1.63%", mdd: "-71.60%", rec: "2987天", uw: "3183天", vol: "24.42%", sh: "0.06", cal: "-0.02", freq: "静态持有", ord: "—", hold: "1 只" },
     ],
   },
 };
+
+let structWin = "19y";
+function setStructWin(w) {
+  structWin = w;
+  ["19y", "12y", "8y"].forEach(k => {
+    const b = document.getElementById("st-btn-" + k);
+    if (b) b.classList.toggle("active", k === w);
+  });
+  renderStructCharts();
+}
+
+function drawStackedAreaSvg(svgEl, tipEl, wrapEl, dates, layers, avgMap) {
+  if (!svgEl || !dates || !dates.length) return;
+  const W = 920, H = 230, padL = 44, padR = 16, padT = 16, padB = 28;
+  const pW = W - padL - padR, pH = H - padT - padB;
+  const n = dates.length;
+  const xAt = i => padL + (n <= 1 ? 0 : (i / (n - 1)) * pW);
+  const yAt = v => padT + (1 - v / 100) * pH;
+
+  let parts = [];
+  // Grid lines
+  [0, 25, 50, 75, 100].forEach(g => {
+    const yy = yAt(g);
+    parts.push(`<line x1="${padL}" y1="${yy.toFixed(1)}" x2="${W - padR}" y2="${yy.toFixed(1)}" stroke="#334155" stroke-width="0.7" stroke-dasharray="${g === 0 || g === 100 ? '' : '3,3'}"/>`);
+    parts.push(`<text x="${padL - 6}" y="${(yy + 3.5).toFixed(1)}" text-anchor="end" fill="#94a3b8" font-size="10">${g}%</text>`);
+  });
+
+  // Compute stacked bands
+  const cumPrev = new Array(n).fill(0);
+  layers.forEach(ly => {
+    const vals = ly.values || [];
+    const cumCur = cumPrev.map((p, i) => Math.min(100, p + Math.max(0, Number(vals[i] || 0))));
+    let dPath = "";
+    for (let i = 0; i < n; i++) dPath += (i === 0 ? "M" : "L") + xAt(i).toFixed(1) + "," + yAt(cumCur[i]).toFixed(1);
+    for (let i = n - 1; i >= 0; i--) dPath += "L" + xAt(i).toFixed(1) + "," + yAt(cumPrev[i]).toFixed(1);
+    dPath += "Z";
+    parts.push(`<path d="${dPath}" fill="${ly.color}" fill-opacity="0.86"/>`);
+    for (let i = 0; i < n; i++) cumPrev[i] = cumCur[i];
+  });
+
+  // X-axis labels (~8-10 evenly spaced)
+  const step = Math.max(1, Math.round(n / 9));
+  for (let i = 0; i < n; i += step) {
+    const xx = xAt(i);
+    parts.push(`<text x="${xx.toFixed(1)}" y="${H - 8}" text-anchor="middle" fill="#94a3b8" font-size="10">${dates[i]}</text>`);
+  }
+  if ((n - 1) % step > step * 0.45) {
+    parts.push(`<text x="${xAt(n - 1).toFixed(1)}" y="${H - 8}" text-anchor="end" fill="#94a3b8" font-size="10">${dates[n - 1]}</text>`);
+  }
+
+  // Hover guide line & overlay
+  parts.push(`<line id="${svgEl.id}-hx" x1="0" y1="${padT}" x2="0" y2="${H - padB}" stroke="#f8fafc" stroke-width="1" stroke-dasharray="3,2" visibility="hidden"/>`);
+  parts.push(`<rect x="${padL}" y="${padT}" width="${pW}" height="${pH}" fill="transparent" style="cursor:crosshair;"/>`);
+  svgEl.innerHTML = parts.join("");
+
+  const hx = svgEl.querySelector(`#${svgEl.id}-hx`);
+  svgEl.onmousemove = (ev) => {
+    const rect = svgEl.getBoundingClientRect();
+    const mx = ((ev.clientX - rect.left) / Math.max(rect.width, 1)) * W;
+    const idx = Math.min(n - 1, Math.max(0, Math.round(((mx - padL) / pW) * (n - 1))));
+    const xx = xAt(idx);
+    if (hx) { hx.setAttribute("x1", xx.toFixed(1)); hx.setAttribute("x2", xx.toFixed(1)); hx.setAttribute("visibility", "visible"); }
+    if (tipEl && wrapEl) {
+      const rows = layers.slice().reverse().map(ly =>
+        `<div style="display:flex;justify-content:space-between;gap:12px;font-size:11px;">` +
+        `<span><i style="display:inline-block;width:8px;height:8px;background:${ly.color};border-radius:2px;margin-right:5px;"></i>${ly.label}</span>` +
+        `<b>${Number((ly.values || [])[idx] || 0).toFixed(1)}%</b></div>`
+      ).join("");
+      tipEl.innerHTML = `<div style="font-weight:700;margin-bottom:3px;color:#e2e8f0;">${dates[idx]}</div>${rows}`;
+      tipEl.classList.remove("hidden");
+      const wr = wrapEl.getBoundingClientRect();
+      let left = ev.clientX - wr.left + 12;
+      if (left + 185 > wr.width) left = Math.max(4, ev.clientX - wr.left - 190);
+      tipEl.style.left = left + "px";
+      tipEl.style.top = "12px";
+    }
+  };
+  svgEl.onmouseleave = () => {
+    if (hx) hx.setAttribute("visibility", "hidden");
+    if (tipEl) tipEl.classList.add("hidden");
+  };
+}
+
+function renderStructCharts() {
+  const st = DATA.structure_19y || {};
+  const startYm = structWin === "8y" ? "2019-01" : (structWin === "12y" ? "2014-07" : "2008-01");
+  const avgKey = structWin === "8y" ? "avg_8y" : (structWin === "12y" ? "avg_12y" : "avg_19y");
+
+  const m4 = st.m4_19y;
+  if (m4 && m4.dates) {
+    const idxs = [];
+    m4.dates.forEach((d, i) => { if (d >= startYm) idxs.push(i); });
+    const dates = idxs.map(i => m4.dates[i]);
+    const avg = m4[avgKey] || m4.avg_19y || {};
+    const layers = [
+      { key: "us", label: "美股 ETF (513100/513500)", color: "#3b82f6", values: idxs.map(i => m4.series.us[i]) },
+      { key: "gold", label: "黄金 ETF (518880)", color: "#eab308", values: idxs.map(i => m4.series.gold[i]) },
+      { key: "a_eq", label: "A股宽基/成长/券商", color: "#ef4444", values: idxs.map(i => m4.series.a_eq[i]) },
+      { key: "a_div_hk", label: "红利/中概 ETF", color: "#f97316", values: idxs.map(i => m4.series.a_div_hk[i]) },
+      { key: "cash_def", label: "短融/纯现金防守", color: "#64748b", values: idxs.map(i => m4.series.cash_def[i]) },
+    ];
+    const legEl = document.getElementById("struct-m4-legend");
+    if (legEl) {
+      legEl.innerHTML = layers.map(ly => `<span><i class="legend-dot" style="background:${ly.color}"></i>${ly.label} <b>${Number(avg[ly.key] || 0).toFixed(1)}%</b></span>`).join("");
+    }
+    drawStackedAreaSvg(document.getElementById("struct-m4-svg"), document.getElementById("struct-m4-tip"), document.getElementById("struct-m4-wrap"), dates, layers, avg);
+  }
+
+  const c7 = st.combo7_19y;
+  if (c7 && c7.dates) {
+    const idxs = [];
+    c7.dates.forEach((d, i) => { if (d >= startYm) idxs.push(i); });
+    const dates = idxs.map(i => c7.dates[i]);
+    const avg = c7[avgKey] || c7.avg_19y || {};
+    const layers = [
+      { key: "hs300_div", label: "⑥ 沪深300高股息个股", color: "#06b6d4", values: idxs.map(i => c7.series.hs300_div[i]) },
+      { key: "us", label: "美股 ETF (来自②)", color: "#3b82f6", values: idxs.map(i => c7.series.us[i]) },
+      { key: "gold", label: "黄金 ETF (来自②)", color: "#eab308", values: idxs.map(i => c7.series.gold[i]) },
+      { key: "a_etf", label: "A股/中概 ETF (来自②)", color: "#ef4444", values: idxs.map(i => c7.series.a_etf[i]) },
+      { key: "cash_def", label: "纯现金&短融防守", color: "#64748b", values: idxs.map(i => c7.series.cash_def[i]) },
+    ];
+    const legEl = document.getElementById("struct-c7-legend");
+    if (legEl) {
+      legEl.innerHTML = layers.map(ly => `<span><i class="legend-dot" style="background:${ly.color}"></i>${ly.label} <b>${Number(avg[ly.key] || 0).toFixed(1)}%</b></span>`).join("");
+    }
+    drawStackedAreaSvg(document.getElementById("struct-c7-svg"), document.getElementById("struct-c7-tip"), document.getElementById("struct-c7-wrap"), dates, layers, avg);
+  }
+}
 
 function setCoreCmpWin(w) {
   coreCmpWin = w;
@@ -2015,6 +2188,7 @@ function setCoreCmpWin(w) {
     if (b) b.classList.toggle("active", k === w);
   });
   renderCoreCmpTable();
+  renderStructCharts();
 }
 
 function renderCoreCmpTable() {
@@ -2090,10 +2264,10 @@ function renderGuideSection() {
     ],
     [
       "② 周频冠军 M4",
-      "省心核卫配置 + 平滑降波动（原版不动）",
+      "省心核卫配置（周频锁仓 · 2%防碎单）",
       "同上（核心仓位 + 卫星轮动）",
-      "每周检查1次（平均约6.8天动1次）",
-      "<span style='white-space:nowrap;'>8年 +24.7%/-14.0%</span><br/><span style='white-space:nowrap;'>12.5年 +22.3%/-20.2%</span><br/><span style='white-space:nowrap;'>19年 +16.8%/-22.8%</span>",
+      "仅周五/满5日/权重变动日（平均约6.8天动1次）",
+      "<span style='white-space:nowrap;'>8年 +24.7%/-14.0%</span><br/><span style='white-space:nowrap;'>12.5年 +22.3%/-20.3%</span><br/><span style='white-space:nowrap;'>19年 +16.8%/-22.7%</span>",
       "1万起（低门槛）",
       fmtHold("m4_weekly"),
     ],
@@ -2120,7 +2294,7 @@ function renderGuideSection() {
       "跨资产低相关合成（经典稳健主力）",
       "50% ②周频M4 + 50% ④原生高股息",
       "随 ②、④ 同步合成（60/40再平衡）",
-      "<span style='white-space:nowrap;'>8年 +25.0%/-10.6% (Sh 1.63)</span><br/><span style='white-space:nowrap;'>12.5年 +24.1%/-13.6% (Sh 1.63)</span><br/><span style='white-space:nowrap;'>19年 +17.2%/-14.2% (Sh 1.26)</span>",
+      "<span style='white-space:nowrap;'>8年 +24.4%/-10.5% (Sh 1.60)</span><br/><span style='white-space:nowrap;'>12.5年 +23.3%/-13.1% (Sh 1.60)</span><br/><span style='white-space:nowrap;'>19年 +17.0%/-12.7% (Sh 1.28)</span>",
       "无独立持仓（对半跟 ② + ④）",
       "纯加权合成曲线 · 无独立持仓",
     ],
@@ -2138,7 +2312,7 @@ function renderGuideSection() {
       "升级版跨资产合成（19年回撤更小/被套更短）",
       "50% ②周频M4 + 50% ⑥沪深300高股息Pro",
       "随 ②、⑥ 同步合成（60/40再平衡）",
-      "<span style='white-space:nowrap;'>8年 +25.9%/-11.5% (Sh 1.70)</span><br/><span style='white-space:nowrap;'>12.5年 +25.1%/-12.8% (Sh 1.67)</span><br/><span style='white-space:nowrap;'>19年 +18.5%/-12.3% (Sh 1.37)</span>",
+      "<span style='white-space:nowrap;'>8年 +25.3%/-11.5% (Sh 1.66)</span><br/><span style='white-space:nowrap;'>12.5年 +25.2%/-12.7% (Sh 1.69)</span><br/><span style='white-space:nowrap;'>19年 +19.1%/-12.7% (Sh 1.40)</span>",
       "无独立持仓（对半跟 ② + ⑥）",
       "纯加权合成曲线 · 无独立持仓",
     ],
@@ -2178,7 +2352,7 @@ function renderGuideSection() {
       plain: "如果你不想每天盯着调仓，这就是最舒服的一套：<b>把钱分成“35% 长期核心底仓 + 65% 灵活机动仓”。</b>平时只每周五（或满 5 个交易日）看一次盘：顺风时核心仓和机动仓一起享受美股/黄金等大趋势；逆风时迅速收紧风险、切回短融 ETF 躺平。可以理解成“M1 的稳重版大哥”。",
       rules: [
         "<b>35% 核心仓 + 65% 卫星仓</b>：核心仓位负责拿住长期复利（避免频繁卖飞），卫星仓沿用 M1 的趋势平滑打分与智能溢价替代机制。",
-        "<b>周频节奏</b>：只在每周五或距离上次评估满 5 个交易日时触发调仓检查，工作日其它时间静默持有。",
+        "<b>周频锁仓 + 2% 防碎单</b>：只在<b>首次建仓、周五/满 5 交易日、或目标权重发生变动</b>时才允许下单，周一~周四严格静默持有；同标的续持变动不足 <b>max(2,000元, 总资产2%)</b> 不折腾，彻底根治几百元机械碎单（19年每年省下 ~40 次无用操作，收益微增）。",
         "<b>更平滑的参数</b>：采用 30 日均线 + 目标年化波动率 18% + 同样的智能溢价替代规则（溢价差 >3% 或绝对溢价 >14% 自动绕道）。",
         "<b>安全底座</b>：进攻条件不成立时自动回退至短融 ETF（511360），几乎不白白浪费资金时间价值。",
       ],
@@ -2214,12 +2388,12 @@ function renderGuideSection() {
     },
     {
       cls: "g-combo",
-      title: "⭐⑤ 双核组合 50/50（50% 周频冠军 M4 原版 + 50% 高股息 Top4 双护盾）",
+      title: "⭐⑤ 双核组合 50/50（50% 周频冠军 M4 + 50% 高股息 Top4 双护盾）",
       tag: "纯加权合成曲线 · 无独立持仓",
-      plain: "这是把仓库里最互补的两台“发动机”拼在一起的<b>王牌主力组合</b>：一半交给<b>② 周频冠军 M4</b>（主抓美股/黄金/全球趋势，自带跨市场风控），另一半交给<b>④ 高股息 Top4(双护盾)</b>（主抓 A 股央国企高息蓝筹，慢熊半仓、急杀清仓）。两者 12.5 年日收益相关性仅 <b>0.29</b>——19 年跨 6 轮股灾最大回撤锁死在 <b>-13.8% ~ -14.8%</b>。",
+      plain: "这是把仓库里最互补的两台“发动机”拼在一起的<b>王牌主力组合</b>：一半交给<b>② 周频冠军 M4</b>（主抓美股/黄金/全球趋势，已启用周频锁仓2%防碎单），另一半交给<b>④ 高股息 Top4(双护盾)</b>（主抓 A 股央国企高息蓝筹，慢熊半仓、急杀清仓）。两者长期日收益相关性仅 <b>0.27</b>——19 年跨 6 轮股灾最大回撤锁死在 <b>-12.7%</b>。",
       rules: [
         "<b>合成公式（无独立账户/持仓/交易记录）</b>：每日权益 = <b>0.5 × ② 周频冠军 M4 净值 + 0.5 × ④ 高股息 Top4(双护盾) 净值</b>，统一自 2026-12-18 的 100,000 元起步。",
-        "<b>三套周期全验证（60/40 实盘再平衡 · 已扣 15bps 成本与 FIFO 红利税）</b>：<b>近 8 年</b> +24.39% / -11.23% (Sh 1.62, Cal 2.17)；<b>12.5 年真实场内</b> +23.26% / -13.73% (Sh 1.60, Cal 1.69)；<b>19 年全周期</b> +16.76% / -14.72% (Sh 1.26, Cal 1.14)——三个周期均仅触发 <b>2 次</b>再平衡。",
+        "<b>三套周期全验证（60/40 实盘再平衡 · 含②周频锁仓2%防碎单 + FIFO 红利税）</b>：<b>近 8 年</b> +24.40% / -10.49% (Sh 1.60, Cal 2.28, 再平衡3次)；<b>12.5 年真实场内</b> +23.26% / -13.09% (Sh 1.60, Cal 1.86, 再平衡2次)；<b>19 年全周期</b> +16.97% / -12.69% (Sh 1.28, Cal 1.25, 再平衡1次)。",
         "<b>60/40 失衡自动预警（省心再平衡）</b>：偏离 60/40 才调回 50/50——触发后模拟盘自动扣除 15bps 成本并按 50/50 复位，邮件头与顶部横幅同步提醒。",
         "<b>怎么照着实盘做？</b>：按总资金大致<b>一半跟 ② M4（ETF）、一半跟 ④ 高股息 Top4（个股）</b>即可；平均约 <b>4.5–4.6 交易日（~7 天）动 1 次手、每次 ~3 笔单、平时持仓 ~5–6 只标的</b>。",
       ],
@@ -2241,14 +2415,14 @@ function renderGuideSection() {
     },
     {
       cls: "g-combo2",
-      title: "🚀⑦ 双核组合 Pro 50/50（50% 周频冠军 M4 原版 + 50% 沪深300高股息 Top4 Pro）",
+      title: "🚀⑦ 双核组合 Pro 50/50（50% 周频冠军 M4 + 50% 沪深300高股息 Top4 Pro）",
       tag: "纯加权合成曲线 · 无独立持仓",
-      plain: "在完全不动 ② 周频冠军 M4 的前提下，把高股息一腿升级为 ⑥ 沪深300动态20 (Pro)：同样 <b>50/50 起步 + 60/40 (±10%) 偏离再平衡</b>，19 年跨 2008/2015/2018/2020/2022 全部危机，最大回撤仅 <b>-12.33%</b>、被套天数压缩至 <b>261 天（最长 363 天）</b>。",
+      plain: "把 ② 周频冠军 M4（已启用周频锁仓2%防碎单）与 ⑥ 沪深300动态20 (Pro) 按 <b>50/50 起步 + 60/40 (±10%) 偏离再平衡</b> 合成：19 年跨 2008/2015/2018/2020/2022 全部危机，最大回撤仅 <b>-12.66%</b>、年化 <b>+19.10%</b>、夏普 <b>1.40</b>、卡玛 <b>1.48</b>。",
       rules: [
         "<b>合成公式</b>：每日由虚拟双腿按 <b>50% ② M4 + 50% ⑥ HS300-Pro</b> 滚动；偏离 55/45 在邮件顶部温和提示，偏离 ≥60/40 自动按 15bps 成本复位并预警。",
-        "<b>三周期验证（60/40 实盘再平衡·税后）</b>：<b>近 8 年</b> +25.92% / -11.45% (修复104天 / 被套113天)；<b>12.5 年</b> +25.13% / -12.77% (修复201天 / 被套261天)；<b>19 年</b> +18.51% / -12.33% (修复201天 / 被套261天 / 夏普1.37 / 卡玛1.45)。",
+        "<b>三周期验证（60/40 实盘再平衡·税后）</b>：<b>近 8 年</b> +25.25% / -11.48% (修复102天 / 被套111天)；<b>12.5 年</b> +25.22% / -12.74% (修复201天 / 被套261天)；<b>19 年</b> +19.10% / -12.66% (修复91天 / 被套102天，最长水下363天 / 夏普1.40 / 卡玛1.48)。",
       ],
-      pros: "三个周期全面压制或持平原生双核 ⑤，19 年年化提升 <b>+1.36%</b>、最大回撤收窄 <b>1.85%</b>、被套天数缩短 <b>69 天</b>。",
+      pros: "三个周期收益、夏普、卡玛全面压制原生双核 ⑤，19 年年化提升 <b>+2.13%</b>、夏普由 1.28 升至 <b>1.40</b>。",
       cons: "实盘需要分别跟 ② ETF 与 ⑥ 高股息个股（建议总资金 10 万+ 起配，其中 5 万+ 配 ⑥ 更贴合整数手权重）。",
     },
   ];
@@ -2274,6 +2448,7 @@ function renderGuideSection() {
     </div>
   `).join("");
   renderCoreCmpTable();
+  renderStructCharts();
 }
 
 function fmtOpFreq(m) {
@@ -2368,6 +2543,41 @@ function renderHs300Section() {
           <td class="num"><b>${c7.sharpe} / ${c7.calmar}</b></td>
         </tr>`;
       }).join("")}</tbody></table>`;
+  }
+
+  const haMap = hm.hold_attribution || {};
+  const haEl = document.getElementById("hs300-attrib-wrap");
+  if (haEl && haMap["8y"]) {
+    const h8 = haMap["8y"].holding, h12 = haMap["12.5y"].holding, h19 = haMap["19y"].holding;
+    const kpiStrip = [
+      ["近 8 年平均持股时间", `${h8.avg_hold_td.toFixed(1)} 交易日 (~${h8.avg_hold_months.toFixed(1)}月)`, `中位 ${h8.median_hold_td}天 · ≥1年免税 ${h8.pct_over_1y.toFixed(1)}%`],
+      ["12.5 年平均持股时间", `${h12.avg_hold_td.toFixed(1)} 交易日 (~${h12.avg_hold_months.toFixed(1)}月)`, `中位 ${h12.median_hold_td}天 · ≥1年免税 ${h12.pct_over_1y.toFixed(1)}%`],
+      ["19 年平均持股时间", `${h19.avg_hold_td.toFixed(1)} 交易日 (~${h19.avg_hold_months.toFixed(1)}月)`, `最长单段 ${h19.max_hold_td}天 · ≥1年免税 ${h19.pct_over_1y.toFixed(1)}%`],
+    ].map(([l, v, s]) => `<div class="card" style="margin-bottom:0;background:var(--card-2);"><div class="kpi-label">${l}</div><div class="kpi-val" style="font-size:1.08rem;">${v}</div><div class="kpi-sub">${s}</div></div>`).join("");
+    const rows = ["8y", "12.5y", "19y"].filter(k => haMap[k]).map(k => {
+      const it = haMap[k], h = it.holding, a = it.attribution;
+      const bar = `<div style="display:flex;height:14px;width:180px;border-radius:4px;overflow:hidden;background:#334155;margin:0 auto;">`
+        + `<div style="width:${a.share_price_pct}%;background:#38bdf8;" title="股价波动 ${a.share_price_pct}%"></div>`
+        + `<div style="width:${a.share_div_pct}%;background:#f59e0b;" title="税后红利 ${a.share_div_pct}%"></div>`
+        + `<div style="width:${a.share_cash_pct}%;background:#64748b;" title="纯现金息 ${a.share_cash_pct}%"></div></div>`;
+      return `<tr>
+        <td><b>${it.label}</b></td>
+        <td class="num"><b>${h.avg_hold_td.toFixed(1)}天 (~${h.avg_hold_months.toFixed(1)}月)</b></td>
+        <td class="num">${h.median_hold_td}天 / ${h.max_hold_td}天</td>
+        <td class="num">${h.pct_over_1y.toFixed(1)}%</td>
+        <td style="text-align:center;">${bar}</td>
+        <td class="num"><b style="color:#38bdf8;">${a.share_price_pct.toFixed(1)}%</b> (${a.price_net_cagr>=0?"+":""}${a.price_net_cagr.toFixed(2)}%)</td>
+        <td class="num"><b style="color:#fbbf24;">${a.share_div_pct.toFixed(1)}%</b> (${a.div_net_cagr>=0?"+":""}${a.div_net_cagr.toFixed(2)}%)</td>
+        <td class="num">${a.share_cash_pct.toFixed(1)}% (+${a.cash_cagr.toFixed(2)}%)</td>
+        <td class="num">${a.stock_only_price_pct.toFixed(1)}% / ${a.stock_only_div_pct.toFixed(1)}%</td>
+      </tr>`;
+    }).join("");
+    haEl.innerHTML = `<div class="kpi-grid" style="grid-template-columns:repeat(3,1fr);margin-bottom:12px;">${kpiStrip}</div>
+      <div class="table-wrap"><table style="font-size:0.78rem;">
+        <thead><tr><th>周期</th><th class="num">平均持股时间</th><th class="num">中位 / 最长</th><th class="num">≥1年免税段</th><th style="text-align:center;">收益来源构成</th><th class="num">股价波动(净)</th><th class="num">税后红利</th><th class="num">纯现金息</th><th class="num">纯股票 波动/红利</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table></div>
+      <div class="cmp-note" style="margin-top:8px;"><b>拆解说明：</b><span style="color:#38bdf8;">■ 蓝色 = 股价波动价差（已扣 15bps 交易成本）</span> · <span style="color:#fbbf24;">■ 橙色 = 税后现金红利（已扣 FIFO 差异化红利税，年化税负仅 0.22%–0.31%）</span> · <span style="color:#94a3b8;">■ 灰色 = 防守空仓期纯现金 2.2% 计息</span>。三项按 Carino 对数连接严格相加 = 100.0%。</div>`;
   }
 
   const vy = hm.verified_years || {};

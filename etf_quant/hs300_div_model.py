@@ -75,29 +75,48 @@ DEFAULT_HS300_DIV_PARAMS: dict[str, Any] = {
     "dvol_release": 0.16,        # F2 crash breaker release (<16%)
 }
 
-# Verified 5-offset median stats (F2_Dvol22_16 & Combo 7 vs 現 M4, strict FIFO tax + 15bps, pure cash)
+# Verified 5-offset median stats (F2_Dvol22_16 & Combo 7 vs upgraded ② M4_V2, strict FIFO tax + 15bps, pure cash)
 HS300_VERIFIED_STATS: dict[str, Any] = {
     "8y": {
         "label": "近 8 年 (2019–2026)",
         "solo": {"cagr": "+25.78%", "mdd": "-18.30%", "p2t": 108, "t2r": 127, "p2r": 235, "uw": 235, "vol": "18.58%", "sharpe": "1.32", "calmar": "1.27", "to": "3.9x"},
-        "combo7": {"cagr": "+25.92%", "mdd": "-11.45%", "p2t": 9, "t2r": 104, "p2r": 113, "uw": 127, "vol": "14.12%", "sharpe": "1.70", "calmar": "2.26", "rebs": 2},
+        "combo7": {"cagr": "+25.25%", "mdd": "-11.48%", "p2t": 9, "t2r": 102, "p2r": 111, "uw": 136, "vol": "14.13%", "sharpe": "1.66", "calmar": "2.19", "rebs": 2},
     },
     "12.5y": {
         "label": "12.5 年 (2014.07–2026)",
         "solo": {"cagr": "+26.62%", "mdd": "-18.30%", "p2t": 108, "t2r": 127, "p2r": 235, "uw": 441, "vol": "17.72%", "sharpe": "1.40", "calmar": "1.33", "to": "4.0x"},
-        "combo7": {"cagr": "+25.13%", "mdd": "-12.77%", "p2t": 60, "t2r": 201, "p2r": 261, "uw": 355, "vol": "13.76%", "sharpe": "1.67", "calmar": "1.92", "rebs": 3},
+        "combo7": {"cagr": "+25.22%", "mdd": "-12.74%", "p2t": 60, "t2r": 201, "p2r": 261, "uw": 363, "vol": "13.78%", "sharpe": "1.69", "calmar": "1.93", "rebs": 3},
     },
     "19y": {
         "label": "19 年 (2008–2026)",
         "solo": {"cagr": "+19.32%", "mdd": "-20.66%", "p2t": 353, "t2r": 150, "p2r": 503, "uw": 503, "vol": "15.46%", "sharpe": "1.18", "calmar": "0.94", "to": "4.2x"},
-        "combo7": {"cagr": "+18.51%", "mdd": "-12.33%", "p2t": 60, "t2r": 201, "p2r": 261, "uw": 363, "vol": "12.73%", "sharpe": "1.37", "calmar": "1.45", "rebs": 3},
+        "combo7": {"cagr": "+19.10%", "mdd": "-12.66%", "p2t": 11, "t2r": 91, "p2r": 102, "uw": 363, "vol": "12.93%", "sharpe": "1.40", "calmar": "1.48", "rebs": 5},
     },
 }
 
-# Exact 5-offset median annual returns (%) from scratch/hs300_div_ground_truth.json
+# Exact 5-offset median annual returns (%) from reports/strategy_structure_19y.json
 HS300_VERIFIED_YEARS: dict[str, dict[str, float]] = {
     "solo": {"2019": 54.86, "2020": 1.00, "2021": 18.02, "2022": 22.22, "2023": 29.68, "2024": 52.62, "2025": 16.51, "2026": 14.62},
-    "combo7": {"2019": 47.53, "2020": 17.57, "2021": 15.09, "2022": 9.89, "2023": 21.63, "2024": 45.00, "2025": 35.79, "2026": 14.22},
+    "combo7": {"2019": 47.24, "2020": 17.86, "2021": 14.96, "2022": 9.94, "2023": 21.51, "2024": 45.10, "2025": 31.77, "2026": 14.16},
+}
+
+# Exact Strategy 6 continuous holding spells & Carino-linked return attribution (price/vol vs net div vs cash)
+HS300_HOLD_ATTRIBUTION: dict[str, dict[str, Any]] = {
+    "8y": {
+        "label": "近 8 年 (2019–2026)",
+        "holding": {"avg_hold_td": 196.2, "avg_hold_months": 9.3, "median_hold_td": 100, "max_hold_td": 856, "pct_over_1y": 24.4, "spell_count": 39},
+        "attribution": {"cagr_pct": 25.63, "price_net_cagr": 18.97, "div_net_cagr": 6.53, "cash_cagr": 0.13, "tax_drag_cagr": 0.31, "share_price_pct": 73.9, "share_div_pct": 25.6, "share_cash_pct": 0.5, "stock_only_price_pct": 74.3, "stock_only_div_pct": 25.7},
+    },
+    "12.5y": {
+        "label": "12.5 年 (2014.07–2026)",
+        "holding": {"avg_hold_td": 148.5, "avg_hold_months": 7.1, "median_hold_td": 78, "max_hold_td": 856, "pct_over_1y": 15.9, "spell_count": 76},
+        "attribution": {"cagr_pct": 26.78, "price_net_cagr": 21.25, "div_net_cagr": 5.14, "cash_cagr": 0.39, "tax_drag_cagr": 0.27, "share_price_pct": 78.9, "share_div_pct": 19.6, "share_cash_pct": 1.5, "stock_only_price_pct": 80.2, "stock_only_div_pct": 19.8},
+    },
+    "19y": {
+        "label": "19 年 (2008–2026)",
+        "holding": {"avg_hold_td": 108.0, "avg_hold_months": 5.1, "median_hold_td": 59, "max_hold_td": 856, "pct_over_1y": 11.5, "spell_count": 139},
+        "attribution": {"cagr_pct": 19.92, "price_net_cagr": 15.41, "div_net_cagr": 3.75, "cash_cagr": 0.76, "tax_drag_cagr": 0.22, "share_price_pct": 77.0, "share_div_pct": 19.2, "share_cash_pct": 3.8, "stock_only_price_pct": 80.1, "stock_only_div_pct": 19.9},
+    },
 }
 
 
@@ -864,6 +883,29 @@ def render_hs300_html_page(live_payload: dict[str, Any]) -> Path:
             f"<td class='num'>{c7['sharpe']} / {c7['calmar']}</td></tr>"
         )
 
+    attrib_rows = []
+    for k in ("8y", "12.5y", "19y"):
+        ha = HS300_HOLD_ATTRIBUTION[k]
+        h, a = ha["holding"], ha["attribution"]
+        bar = (
+            f'<div style="display:flex;height:14px;width:180px;border-radius:4px;overflow:hidden;background:#e2e8f0;">'
+            f'<div style="width:{a["share_price_pct"]}%;background:#0284c7;" title="波动价差 {a["share_price_pct"]}%"></div>'
+            f'<div style="width:{a["share_div_pct"]}%;background:#d97706;" title="税后红利 {a["share_div_pct"]}%"></div>'
+            f'<div style="width:{a["share_cash_pct"]}%;background:#64748b;" title="纯现金 {a["share_cash_pct"]}%"></div>'
+            f'</div>'
+        )
+        attrib_rows.append(
+            f"<tr><td><b>{ha['label']}</b></td>"
+            f"<td class='num'><b>{h['avg_hold_td']:.1f}天 (~{h['avg_hold_months']:.1f}月)</b></td>"
+            f"<td class='num'>{h['median_hold_td']}天 / {h['max_hold_td']}天</td>"
+            f"<td class='num'>{h['pct_over_1y']:.1f}%</td>"
+            f"<td class='center'>{bar}</td>"
+            f"<td class='num'><b>{a['share_price_pct']:.1f}%</b> ({a['price_net_cagr']:+.2f}%)</td>"
+            f"<td class='num'><b>{a['share_div_pct']:.1f}%</b> ({a['div_net_cagr']:+.2f}%)</td>"
+            f"<td class='num'>{a['share_cash_pct']:.1f}% ({a['cash_cagr']:+.2f}%)</td>"
+            f"<td class='num'>{a['stock_only_price_pct']:.1f}% / {a['stock_only_div_pct']:.1f}%</td></tr>"
+        )
+
     page = f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -923,6 +965,14 @@ def render_hs300_html_page(live_payload: dict[str, Any]) -> Path:
       <thead><tr><th>周期</th><th class="num">⑥年化</th><th class="num">⑥回撤</th><th class="num">⑥回撤修复</th><th class="num">⑥被套天数</th><th class="num">⑥夏普/卡玛</th><th class="num">⑦双核Pro年化</th><th class="num">⑦回撤</th><th class="num">⑦回撤修复</th><th class="num">⑦被套天数</th><th class="num">⑦夏普/卡玛</th></tr></thead>
       <tbody>{''.join(cmp_rows)}</tbody>
     </table></div>
+  </section>
+  <section class="card">
+    <h2>三、平均持股时间与历史收益拆解（波动价差 vs 税后红利 vs 纯现金 · 5偏移中位数）</h2>
+    <div class="table-wrap"><table>
+      <thead><tr><th>周期</th><th class="num">平均持股时间</th><th class="num">中位 / 最长</th><th class="num">≥1年免税段</th><th class="center">收益来源构成</th><th class="num">股价波动(净)</th><th class="num">税后红利</th><th class="num">纯现金息</th><th class="num">纯股票 波动/红利</th></tr></thead>
+      <tbody>{''.join(attrib_rows)}</tbody>
+    </table></div>
+    <div class="muted" style="margin-top:6px;">说明：蓝=股票价格波动（已扣15bps交易成本），橙=税后现金红利（已扣FIFO红利税），灰=防守空仓期纯现金2.2%计息；三项按 Carino 对数连接严格相加=100%。</div>
   </section>
 </div>
 </body>
