@@ -151,10 +151,13 @@ def _stitch_chunks(chunks: list[pd.DataFrame], adj: str) -> pd.DataFrame:
         )
         nxt_adj = nxt.copy()
         if adj == "hfq" and not overlap.empty:
-            ratio = float(overlap.iloc[-1]["close_prev"]) / float(overlap.iloc[-1]["close_curr"])
-            if abs(ratio - 1.0) > 1e-4:
-                for col in ("open", "close", "high", "low"):
-                    nxt_adj[col] = nxt_adj[col] * ratio
+            c_prev = float(overlap.iloc[-1]["close_prev"])
+            c_curr = float(overlap.iloc[-1]["close_curr"])
+            if np.isfinite(c_prev) and np.isfinite(c_curr) and c_prev > 0 and c_curr > 0:
+                ratio = c_prev / c_curr
+                if abs(ratio - 1.0) > 1e-4:
+                    for col in ("open", "close", "high", "low"):
+                        nxt_adj[col] = nxt_adj[col] * ratio
         merged = pd.concat([merged, nxt_adj], ignore_index=True)
         merged = merged.drop_duplicates(subset=["date"], keep="last")
 

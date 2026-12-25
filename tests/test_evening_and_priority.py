@@ -219,6 +219,9 @@ class TestEveningSelectiveBackfill(unittest.TestCase):
         for sp in cfg.ETF_UNIVERSE:
             (cache_dir / f"{sp.code}.csv").write_text(csv_txt, encoding="utf-8")
         (cache_dir / "us_IXIC.csv").write_text(csv_txt, encoding="utf-8")
+        for csi_code in ("H00922", "000922", "H00300"):
+            (cache_dir / f"csi_{csi_code}.csv").write_text(csv_txt, encoding="utf-8")
+        (ah_dir / "bond_yields.csv").write_text(f"date,cn10y\n{hist_s},1.54\n", encoding="utf-8")
         for sp in ahf.A_DIV_UNIVERSE:
             (ah_dir / f"kline_{sp.code}.csv").write_text(csv_txt, encoding="utf-8")
         (hs_dir / "kline_sz000651.csv").write_text(csv_txt, encoding="utf-8")
@@ -312,6 +315,92 @@ class TestEveningSelectiveBackfill(unittest.TestCase):
             self.assertEqual(json.dumps(after_state["accounts"], sort_keys=True), orig_accounts_json)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_evening_backfill_detects_csi_and_refuses_false_green_on_warn(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="ev_csi_"))
+        try:
+            env = self._seed_clean_env(tmp, today_s="2026-12-25", hist_s="2026-12-24", health_ok=True)
+            (env["cache_dir"] / "csi_H00922.csv").write_text("date,close\n2026-12-18,1.0\n", encoding="utf-8")
+            fake_pool = [ahf.AssetSpec("sz000651", "000651", "格力", "HS300_DIV", "家电")]
+            with mock.patch.object(eb, "MULTI_STATE_PATH", env["state_path"]), \
+                 mock.patch.object(hsm, "HS300_STATE_PATH", env["hs_state_path"]), \
+                 mock.patch.object(cfg, "DATA_CACHE_DIR", env["cache_dir"]), \
+                 mock.patch.object(ahf, "AH_CACHE_DIR", env["ah_dir"]), \
+                 mock.patch.object(hsf, "HS300_DIV_CACHE_DIR", env["hs_dir"]), \
+                 mock.patch.object(hsf, "HS300_CONSTITUENTS_PATH", env["hs_dir"] / "hs300_constituents.json"), \
+                 mock.patch.object(hsf, "load_active_pool_specs", return_value=(fake_pool, "2026-05", "2026-05-06")):
+                plan = eb.inspect_evening_triggers(now_bjt=datetime(2026, 12, 25, 20, 30, tzinfo=BJT))
+                self.assertEqual(plan["action"], "BACKFILL")
+                self.assertEqual(plan["stale_csi_codes"], ["H00922"])
+
+                with mock.patch("etf_quant.csi_dividend._fetch_csi_index", side_effect=RuntimeError("csi down")), \
+                     mock.patch.object(eb, "send_smtp_email", return_value=True) as m_mail:
+                    res = eb.run_evening_backfill(now_bjt=datetime(2026, 12, 25, 20, 30, tzinfo=BJT))
+                self.assertFalse(res["health"]["evening_healed"])
+                self.assertGreater(res["health"]["warn_count"], 0)
+                m_mail.assert_called_once()
+                self.assertIn("夜间补齐仍有残留", m_mail.call_args.args[0])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class TestGlobalAuditBugFixes(unittest.TestCase):
+    def test_fund_meta_concurrent_writes_no_loss(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+
+        tmp = Path(tempfile.mkdtemp(prefix="fm_lock_"))
+        try:
+            fm_path = tmp / "fund_meta.json"
+            with mock.patch.object(hsf, "HS300_DIV_CACHE_DIR", tmp), \
+                 mock.patch.object(hsf, "HS300_FUND_META_PATH", fm_path):
+                def _write_one(i: int) -> None:
+                    hsf._save_fund_meta(f"div_{i:06d}", "2026-12-25")
+
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    list(pool.map(_write_one, range(80)))
+
+            saved = json.loads(fm_path.read_text(encoding="utf-8"))
+            self.assertEqual(len(saved), 80)
+            for i in range(80):
+                self.assertEqual(saved[f"div_{i:06d}"], "2026-12-25")
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_credit_stock_dividends_ignores_nan(self) -> None:
+        import math
+        import etf_quant.paper_trader as pt
+
+        tmp = Path(tempfile.mkdtemp(prefix="div_nan_"))
+        try:
+            div_csv = tmp / "div_600036.csv"
+            div_csv.write_text(
+                "report_date,notice_date,ex_date,dps_rmb\n"
+                "2026-12-01,2026-12-01,2026-12-25,NaN\n"
+                "2026-12-01,2026-12-01,2026-12-25,inf\n",
+                encoding="utf-8",
+            )
+            acct = {
+                "cash": 1000.0,
+                "positions": {
+                    "sh600036": {"code": "sh600036", "shares": 100, "avg_cost": 40.0, "lots": [{"buy_date": "2026-12-01", "shares": 100, "unpaid_dps": 0.0}]}
+                },
+                "credited_dividends": [],
+            }
+            with mock.patch.object(pt, "AH_CACHE_DIR", tmp), \
+                 mock.patch.object(hsf, "HS300_DIV_CACHE_DIR", tmp / "missing"):
+                notes = pt._credit_stock_dividends(acct, "2026-12-25", "2026-12-24")
+            self.assertEqual(notes, [])
+            self.assertTrue(math.isfinite(acct["cash"]))
+            self.assertEqual(acct["cash"], 1000.0)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_stitch_chunks_guards_zero_close(self) -> None:
+        c1 = pd.DataFrame({"date": ["2026-01-01", "2026-01-02"], "open": [10.0, 10.0], "close": [10.0, 10.0], "high": [10.0, 10.0], "low": [10.0, 10.0], "volume": [100.0, 100.0]})
+        c2 = pd.DataFrame({"date": ["2026-01-02", "2026-01-03"], "open": [0.0, 11.0], "close": [0.0, 11.0], "high": [0.0, 11.0], "low": [0.0, 11.0], "volume": [100.0, 100.0]})
+        out = dfet._stitch_chunks([c1, c2], adj="hfq")
+        self.assertEqual(len(out), 3)
+        self.assertEqual(float(out.iloc[-1]["close"]), 11.0)
 
 
 if __name__ == "__main__":

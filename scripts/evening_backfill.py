@@ -114,7 +114,10 @@ def inspect_evening_triggers(
         }
 
     prev_health = state.get("last_data_health") or {}
-    health_unhealthy = (prev_health.get("ok") is False) and (not bool(prev_health.get("evening_healed", False)))
+    health_unhealthy = (
+        (prev_health.get("ok") is False or int(prev_health.get("warn_count", 0) or 0) > 0)
+        and (not bool(prev_health.get("evening_healed", False)))
+    )
     issue_comps = {str(it.get("component") or "") for it in (prev_health.get("issues") or [])}
 
     reset_overdue = False
@@ -133,6 +136,15 @@ def inspect_evening_triggers(
 
     ixic_last = _csv_last_date(cfg.DATA_CACHE_DIR / "us_IXIC.csv")
     ixic_stale = (not ixic_last) or dh.is_date_stale(ixic_last, expected_hist, max_lag_days=3)
+
+    stale_csi_codes: list[str] = []
+    for csi_code in ("H00922", "000922", "H00300"):
+        ld = _csv_last_date(cfg.DATA_CACHE_DIR / f"csi_{csi_code}.csv")
+        if (not ld) or ld < expected_hist:
+            stale_csi_codes.append(csi_code)
+
+    bond_last = _csv_last_date(ahf.AH_CACHE_DIR / "bond_yields.csv")
+    bond_stale = (not bond_last) or dh.is_date_stale(bond_last, expected_hist, max_lag_days=3)
 
     stale_ah_kline: list[str] = []
     for sp in ahf.A_DIV_UNIVERSE:
@@ -159,6 +171,10 @@ def inspect_evening_triggers(
         reasons.append(f"ETF缓存滞后({len(stale_etfs)}只)")
     if ixic_stale:
         reasons.append(f"us_IXIC滞后({ixic_last or '缺失'})")
+    if stale_csi_codes:
+        reasons.append(f"中证指数滞后({','.join(stale_csi_codes)})")
+    if bond_stale:
+        reasons.append(f"中债10Y滞后({bond_last or '缺失'})")
     if stale_ah_kline:
         reasons.append(f"策略④日K滞后({len(stale_ah_kline)}只)")
     if stale_hs_kline:
@@ -178,6 +194,8 @@ def inspect_evening_triggers(
             "issue_comps": [],
             "stale_etfs": [],
             "ixic_stale": False,
+            "stale_csi_codes": [],
+            "bond_stale": False,
             "stale_ah_kline": [],
             "stale_hs_kline": [],
             "reset_overdue": False,
@@ -193,6 +211,8 @@ def inspect_evening_triggers(
         "issue_comps": sorted(issue_comps),
         "stale_etfs": stale_etfs,
         "ixic_stale": ixic_stale,
+        "stale_csi_codes": stale_csi_codes,
+        "bond_stale": bond_stale,
         "stale_ah_kline": stale_ah_kline,
         "stale_hs_kline": stale_hs_kline,
         "reset_overdue": reset_overdue,
@@ -206,7 +226,11 @@ def _build_receipt_email(
     actions_done: list[str],
     health: dict[str, Any],
 ) -> tuple[str, str, str]:
-    ok_all = bool(health.get("ok")) and (not bool(plan.get("reset_overdue")))
+    ok_all = (
+        bool(health.get("ok"))
+        and int(health.get("warn_count", 0) or 0) == 0
+        and (not bool(plan.get("reset_overdue")))
+    )
     if ok_all:
         subject = f"[✅夜间数据自愈完成] {today_s} · 数据已全部补齐"
         badge_bg, badge_txt = "#16a34a", "已全部自愈恢复正常"
@@ -305,6 +329,33 @@ def run_evening_backfill(
             dh.record_data_issue("WARN", "us_ixic", "us.IXIC 夜间补齐失败", str(exc)[:120])
             actions_done.append(f"us.IXIC 补齐失败: {str(exc)[:60]}")
 
+    # 2b. CSI indices (H00922 / 000922 / H00300)
+    csi_targets = list(plan.get("stale_csi_codes") or [])
+    if ("csi_index" in issue_comps) and not csi_targets:
+        csi_targets = ["H00922", "000922", "H00300"]
+    if csi_targets:
+        from etf_quant.csi_dividend import _fetch_csi_index
+
+        ok_n = 0
+        for cc in csi_targets:
+            try:
+                cdf = _fetch_csi_index(cc, use_cache=True)
+                if not cdf.empty and str(cdf["date"].iloc[-1])[:10] >= plan["expected_hist"]:
+                    ok_n += 1
+            except Exception as exc:
+                dh.record_data_issue("WARN", "csi_index", "中证指数夜间补齐失败", f"{cc}: {str(exc)[:100]}", item_key=cc)
+        actions_done.append(f"中证指数补齐: {ok_n}/{len(csi_targets)}个")
+
+    # 2c. China 10Y bond yields
+    if plan.get("bond_stale") or ("bond_yields" in issue_comps):
+        try:
+            bdf = ahf.fetch_bond_yields(use_cache=True)
+            ld = str(bdf["date"].iloc[-1])[:10] if not bdf.empty else "空"
+            actions_done.append(f"中债10Y收益率补齐完成 (最新 {ld})")
+        except Exception as exc:
+            dh.record_data_issue("WARN", "bond_yields", "10年期国债收益率夜间补齐失败", str(exc)[:120])
+            actions_done.append(f"中债10Y补齐失败: {str(exc)[:60]}")
+
     # 3. Strategy 4 AH20 klines (held first) + warned div/fin
     ah_targets = list(plan.get("stale_ah_kline") or [])
     if ah_targets:
@@ -377,7 +428,11 @@ def run_evening_backfill(
     healed_ts = now.strftime("%Y-%m-%d %H:%M:%S")
     health_record = {
         **health,
-        "evening_healed": bool(health.get("ok")) and (not bool(plan.get("reset_overdue"))),
+        "evening_healed": (
+            bool(health.get("ok"))
+            and int(health.get("warn_count", 0) or 0) == 0
+            and (not bool(plan.get("reset_overdue")))
+        ),
         "healed_at_bjt": healed_ts,
         "healed_summary": "；".join(actions_done),
     }

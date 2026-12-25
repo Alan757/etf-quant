@@ -15,6 +15,7 @@ Data sources (pure requests + pandas, compatible with GitHub Actions ubuntu-late
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 import time
@@ -211,21 +212,30 @@ def ensure_ah_dirs() -> None:
     AH_CACHE_DIR.mkdir(parents=True, exist_ok=True)
 
 
+_AH_FUND_META_LOCK = threading.RLock()
+
+
 def _load_fund_meta() -> dict[str, str]:
-    if not FUND_META_PATH.exists():
-        return {}
-    try:
-        data = json.loads(FUND_META_PATH.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
+    with _AH_FUND_META_LOCK:
+        if not FUND_META_PATH.exists():
+            return {}
+        try:
+            data = json.loads(FUND_META_PATH.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
 
 
 def _save_fund_meta(key: str, date_str: str | None = None) -> None:
     ensure_ah_dirs()
-    meta = _load_fund_meta()
-    meta[key] = date_str or datetime.now(BJT).strftime("%Y-%m-%d")
-    FUND_META_PATH.write_text(json.dumps(meta, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
+    with _AH_FUND_META_LOCK:
+        meta = _load_fund_meta()
+        meta[key] = date_str or datetime.now(BJT).strftime("%Y-%m-%d")
+        tmp_path = FUND_META_PATH.with_name(
+            f".{FUND_META_PATH.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+        )
+        tmp_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
+        os.replace(tmp_path, FUND_META_PATH)
 
 
 def _extract_symbol_from_meta_key(key: str) -> str:
@@ -831,11 +841,11 @@ def fetch_a_dividends(symbol: str, use_cache: bool = True) -> pd.DataFrame:
         )
         rows = []
         for item in raw:
-            bonus10 = item.get("PRETAX_BONUS_RMB")
+            bonus10_f = _safe_float(item.get("PRETAX_BONUS_RMB"), 0.0)
             ex_dt = str(item.get("EX_DIVIDEND_DATE") or "")[:10]
             notice_dt = str(item.get("PLAN_NOTICE_DATE") or "")[:10]
             rep_dt = str(item.get("REPORT_DATE") or "")[:10]
-            if bonus10 is None or float(bonus10) <= 0:
+            if (not np.isfinite(bonus10_f)) or bonus10_f <= 0:
                 continue
             eff_dt = ex_dt if len(ex_dt) == 10 else notice_dt
             if len(eff_dt) != 10:
@@ -845,7 +855,7 @@ def fetch_a_dividends(symbol: str, use_cache: bool = True) -> pd.DataFrame:
                     "report_date": rep_dt,
                     "notice_date": notice_dt,
                     "ex_date": eff_dt,
-                    "dps_rmb": float(bonus10) / 10.0,
+                    "dps_rmb": bonus10_f / 10.0,
                 }
             )
         if rows:

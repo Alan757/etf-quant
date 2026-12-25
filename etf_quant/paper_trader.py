@@ -218,8 +218,9 @@ def _credit_stock_dividends(
                 continue
             for _, row in ddf.iterrows():
                 ex_dt = str(row["ex_date"])[:10]
-                dps = float(row["dps_rmb"] or 0.0)
-                if dps <= 0 or len(ex_dt) != 10:
+                raw_dps = row["dps_rmb"]
+                dps = float(raw_dps) if pd.notna(raw_dps) else 0.0
+                if (not np.isfinite(dps)) or dps <= 0 or len(ex_dt) != 10:
                     continue
                 in_win = (prev_run_date < ex_dt <= trade_date) if prev_run_date else (ex_dt == trade_date)
                 dkey = f"{code}:{ex_dt}"

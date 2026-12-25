@@ -23,6 +23,7 @@ Semi-annual reset path (first trading day of Jan & May):
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import threading
@@ -294,23 +295,32 @@ def save_active_pool_specs(
     HS300_POOL_STATE_PATH.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+_FUND_META_LOCK = threading.RLock()
+
+
 def _load_fund_meta() -> dict[str, str]:
-    if not HS300_FUND_META_PATH.exists():
-        return {}
-    try:
-        data = json.loads(HS300_FUND_META_PATH.read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
+    with _FUND_META_LOCK:
+        if not HS300_FUND_META_PATH.exists():
+            return {}
+        try:
+            data = json.loads(HS300_FUND_META_PATH.read_text(encoding="utf-8"))
+            return data if isinstance(data, dict) else {}
+        except Exception:
+            return {}
 
 
 def _save_fund_meta_batch(updates: dict[str, str]) -> None:
     if not updates:
         return
     ensure_hs300_dirs()
-    meta = _load_fund_meta()
-    meta.update(updates)
-    HS300_FUND_META_PATH.write_text(json.dumps(meta, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
+    with _FUND_META_LOCK:
+        meta = _load_fund_meta()
+        meta.update(updates)
+        tmp_path = HS300_FUND_META_PATH.with_name(
+            f".{HS300_FUND_META_PATH.name}.{os.getpid()}.{threading.get_ident()}.tmp"
+        )
+        tmp_path.write_text(json.dumps(meta, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
+        os.replace(tmp_path, HS300_FUND_META_PATH)
 
 
 def _save_fund_meta(key: str, date_str: str | None = None) -> None:
@@ -932,17 +942,17 @@ def fetch_hs300_dividends(symbol: str, use_cache: bool = True, stagger_bucket: i
             raw = ((r.json().get("result") or {}).get("data")) or []
             rows = []
             for item in raw:
-                bonus10 = item.get("PRETAX_BONUS_RMB")
+                bonus10_f = _safe_float(item.get("PRETAX_BONUS_RMB"), 0.0)
                 ex_dt = str(item.get("EX_DIVIDEND_DATE") or "")[:10]
                 rep_dt = str(item.get("REPORT_DATE") or "")[:10]
                 not_dt = str(item.get("NOTICE_DATE") or "")[:10]
-                if bonus10 is None or float(bonus10) <= 0 or len(ex_dt) != 10:
+                if (not np.isfinite(bonus10_f)) or bonus10_f <= 0 or len(ex_dt) != 10:
                     continue
                 if len(rep_dt) != 10:
                     rep_dt = ex_dt
                 if len(not_dt) != 10:
                     not_dt = rep_dt
-                rows.append({"report_date": rep_dt, "notice_date": not_dt, "ex_date": ex_dt, "dps_rmb": float(bonus10) / 10.0})
+                rows.append({"report_date": rep_dt, "notice_date": not_dt, "ex_date": ex_dt, "dps_rmb": bonus10_f / 10.0})
             if rows:
                 df_new = pd.DataFrame(rows, columns=cols)
         except Exception:
