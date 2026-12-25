@@ -2041,7 +2041,7 @@ def build_notification_email(
             else ""
         )
         return (
-            f'<td style="width:{width_pct};padding:8px 8px;border:1px solid #e2e8f0;border-top:3px solid {col};background:#ffffff;vertical-align:top;border-radius:4px;">'
+            f'<td class="m-stack m-kpi-cell" style="width:{width_pct};padding:8px 8px;border:1px solid #e2e8f0;border-top:3px solid {col};background:#ffffff;vertical-align:top;border-radius:4px;">'
             f'<div style="font-size:11.5px;font-weight:700;color:#0f172a;white-space:nowrap;">'
             f'<span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:{col};margin-right:4px;vertical-align:middle;"></span>{html.escape(_sshort.get(sid, si["name"]))}</div>'
             f'<div style="font-size:16px;font-weight:800;color:{_pct_color(si["cum_ret"])};margin-top:3px;">{_fmt_pct_signed(si["cum_ret"])}</div>'
@@ -2061,7 +2061,7 @@ def build_notification_email(
             else (f"💡 接近60/40 ({imb2_short})" if imb2_near else f"配比 {imb2_w_m4:.0f}/{imb2_w_hs:.0f}")
         )
         focus_cells.append(
-            f'<td style="width:33.4%;padding:8px 8px;border:1px solid #d8b4fe;border-top:3px solid #a855f7;background:#faf5ff;vertical-align:top;border-radius:4px;">'
+            f'<td class="m-stack m-kpi-cell" style="width:33.4%;padding:8px 8px;border:1px solid #d8b4fe;border-top:3px solid #a855f7;background:#faf5ff;vertical-align:top;border-radius:4px;">'
             f'<div style="font-size:11.5px;font-weight:700;color:#6b21a8;white-space:nowrap;">🚀⑦ 双核Pro 50/50</div>'
             f'<div style="font-size:16px;font-weight:800;color:{_pct_color(combo_v2_sum["cum_ret"])};margin-top:3px;">{_fmt_pct_signed(combo_v2_sum["cum_ret"])}</div>'
             f'<div style="font-size:10.5px;color:#581c87;margin-top:1px;">今日 <span style="color:{_pct_color(combo_v2_sum["daily_ret"])};font-weight:600;">{_fmt_pct_signed(combo_v2_sum["daily_ret"])}</span></div>'
@@ -2070,7 +2070,7 @@ def build_notification_email(
             f'</td>'
         )
     focus_strip_html = (
-        '<table style="width:100%;border-collapse:separate;border-spacing:6px 0;margin:0 -6px 10px -6px;">'
+        '<table class="m-kpi-table" style="width:100%;border-collapse:separate;border-spacing:6px 0;margin:0 -6px 10px -6px;">'
         f'<tr>{"".join(focus_cells)}</tr></table>'
     )
 
@@ -2097,14 +2097,14 @@ def build_notification_email(
             tr_med = float(ei_lt.get("trapped20_rec_med_td", ei_lt.get("hit_rec_med_td", 0.0)))
             tr_col = "#dc2626" if p_tr20 >= 46 else ("#d97706" if p_tr20 >= 44 else ("#0284c7" if p_tr20 >= 36 else "#16a34a"))
             ei_hist_strip = (
-                f'<div style="background:{ei_bg};border:1px solid {ei_col};border-radius:6px;padding:7px 10px;margin:8px 0;font-size:11.5px;color:#0f172a;line-height:1.6;">'
-                f'<b>当前档位18年满仓实测：</b>'
-                f'1年胜率 <b style="color:{ei_col};">{ei_h250["win_rate"]:.1f}%</b> · '
-                f'1年均收益 <b>{ei_h250["mean_ret"]:+.1f}%</b> · '
-                f'总体均浮亏 <b>{ei_lt["mean_loss"]:.2f}%</b> · '
-                f'浮亏8%以上概率 <b style="color:{p8_col};">{ei_lt["p_loss_le8"]:.1f}%</b> · '
-                f'被套概率 <b style="color:{tr_col};">{p_tr20:.1f}%</b>（连续20天不回本是被套） · '
-                f'若被套回本平均 <b>{tr_mean:.0f}天</b>（中位 {tr_med:.0f}天）'
+                f'<div style="background:{ei_bg};border:1px solid {ei_col};border-radius:6px;padding:7px 10px;margin:8px 0;font-size:11.5px;color:#0f172a;line-height:1.75;">'
+                f'<div style="margin-bottom:2px;"><b>当前档位18年满仓实测：</b></div>'
+                f'<span style="display:inline-block;margin-right:8px;white-space:nowrap;">1年胜率 <b style="color:{ei_col};">{ei_h250["win_rate"]:.1f}%</b></span>'
+                f'<span style="display:inline-block;margin-right:8px;white-space:nowrap;">1年均收益 <b>{ei_h250["mean_ret"]:+.1f}%</b></span>'
+                f'<span style="display:inline-block;margin-right:8px;white-space:nowrap;">总体均浮亏 <b>{ei_lt["mean_loss"]:.2f}%</b></span>'
+                f'<span style="display:inline-block;margin-right:8px;white-space:nowrap;">浮亏8%以上概率 <b style="color:{p8_col};">{ei_lt["p_loss_le8"]:.1f}%</b></span>'
+                f'<span style="display:inline-block;margin-right:8px;white-space:nowrap;">被套概率 <b style="color:{tr_col};">{p_tr20:.1f}%</b>（连续20天不回本是被套）</span>'
+                f'<span style="display:inline-block;white-space:nowrap;">若被套回本平均 <b>{tr_mean:.0f}天</b>（中位 {tr_med:.0f}天）</span>'
                 f'</div>'
             )
         elif ei_h250 and ei_h120:
@@ -2120,15 +2120,15 @@ def build_notification_email(
         entry_idx_html = (
             f'<div style="border:1px solid #cbd5e1;border-top:3px solid {ei_col};border-radius:8px;padding:11px 13px;margin-top:10px;margin-bottom:0;background:#ffffff;">'
             f'<table style="width:100%;border-collapse:collapse;"><tr>'
-            f'<td style="vertical-align:middle;">'
-            f'<div style="font-size:13.5px;font-weight:700;color:#0f172a;">🧭 策略 ⑦（双核 Pro）推荐入市指数 · 持股体验 '
-            f'<span style="display:inline-block;margin-left:6px;padding:2px 8px;border-radius:999px;background:{ei_col};color:#ffffff;font-size:11px;font-weight:700;">{ei_emoji} {html.escape(ei_lbl)}</span></div>'
+            f'<td class="m-stack" style="vertical-align:middle;">'
+            f'<div style="font-size:13.5px;font-weight:700;color:#0f172a;line-height:1.45;">🧭 策略 ⑦（双核 Pro）推荐入市指数 · 持股体验 '
+            f'<span style="display:inline-block;margin-left:4px;padding:2px 8px;border-radius:999px;background:{ei_col};color:#ffffff;font-size:11px;font-weight:700;vertical-align:middle;">{ei_emoji} {html.escape(ei_lbl)}</span></div>'
             f'<div style="font-size:11px;color:#64748b;margin-top:3px;">数据截至 {html.escape(str(entry_idx.get("as_of_date", "")))} · '
             f'长期赔率分 <b style="color:#0f172a;">{ei_sub.get("val_odds_score", 0.0):.0f}</b> · '
             f'短期防坑分 <b style="color:#0f172a;">{ei_sub.get("dd_safety_score", 0.0):.0f}</b> · '
             f'较5日前 <b style="color:{ei_delta_col};">{ei_delta_txt}</b></div>'
             f'</td>'
-            f'<td style="text-align:right;vertical-align:middle;white-space:nowrap;">'
+            f'<td class="m-stack m-ei-score" style="text-align:right;vertical-align:middle;white-space:nowrap;">'
             f'<span style="font-size:26px;font-weight:800;color:{ei_col};line-height:1;">{entry_idx["score"]:.1f}</span>'
             f'<span style="font-size:11px;color:#64748b;font-weight:600;"> /100</span>'
             f'</td></tr></table>'
@@ -2179,7 +2179,8 @@ def build_notification_email(
           <div style="font-size:12px;color:#334155;background:#f8fafc;padding:6px 9px;border-radius:4px;margin-bottom:6px;">
             <b>操作前仓位：</b>{html.escape(si.get('before_detail', si.get('before_holding', '-')))}
           </div>
-          <div style="overflow-x:auto;">
+          <div class="m-swipe-hint" style="display:none;font-size:10.5px;color:#64748b;margin:0 0 3px 0;">← 左右滑动查看完整列 →</div>
+          <div style="overflow-x:auto;-webkit-overflow-scrolling:touch;">
             <table style="width:100%;border-collapse:collapse;font-size:11.5px;">
               <thead>
                 <tr style="background:#1e293b;color:#ffffff;">
@@ -2320,9 +2321,9 @@ def build_notification_email(
     )
     divider_html = (
         '<table style="width:100%;border-collapse:collapse;margin:18px 0 14px 0;"><tr>'
-        '<td style="border-bottom:1.5px dashed #cbd5e1;width:28%;"></td>'
-        '<td style="padding:0 10px;text-align:center;font-size:11px;font-weight:700;color:#64748b;white-space:nowrap;letter-spacing:0.4px;">▼ 以下为非主力观察池 &amp; 完整数据明细（忙时可略过） ▼</td>'
-        '<td style="border-bottom:1.5px dashed #cbd5e1;width:28%;"></td>'
+        '<td class="m-div-wing" style="border-bottom:1.5px dashed #cbd5e1;width:28%;"></td>'
+        '<td class="m-div-text" style="padding:0 10px;text-align:center;font-size:11px;font-weight:700;color:#64748b;white-space:nowrap;letter-spacing:0.4px;">▼ 以下为非主力观察池 &amp; 完整数据明细（忙时可略过） ▼</td>'
+        '<td class="m-div-wing" style="border-bottom:1.5px dashed #cbd5e1;width:28%;"></td>'
         '</tr></table>'
     )
     sec2_other_html = (
@@ -2467,7 +2468,7 @@ def build_notification_email(
                     f'</tr>'
                 )
             ah_expand_html = (
-                f'<div style="overflow-x:auto;margin-top:6px;">'
+                f'<div style="overflow-x:auto;-webkit-overflow-scrolling:touch;margin-top:6px;">'
                 f'<table style="width:100%;border-collapse:collapse;font-size:11.5px;">'
                 f'<thead><tr style="background:#334155;color:#ffffff;">'
                 f'<th style="padding:5px 7px;text-align:left;">④ 标的 &amp; 行业</th>'
@@ -2550,6 +2551,7 @@ def build_notification_email(
                 f'<div style="font-weight:700;margin-bottom:4px;">⚠️ 无双创板权限 · 纯主板替代 Top4 方案</div>'
                 f'<div style="margin-bottom:6px;">本期 Top4 选入了双创板股票：<b>{blk_s}</b>。若账户无创业板/科创板权限，可按下方顺延方案跟单（20股池打分标尺不变）；如需永久切换，前往 '
                 f'<a href="https://github.com/Alan757/etf-quant/settings/variables/actions" style="color:#1d4ed8;font-weight:700;text-decoration:underline;">GitHub Variables</a> 新增 <code>HS300_EXCLUDE_STAR_CHINEXT = true</code>（或在 Run workflow 勾选临时仅主板）。</div>'
+                f'<div style="overflow-x:auto;-webkit-overflow-scrolling:touch;">'
                 f'<table style="width:100%;border-collapse:collapse;font-size:11.5px;background:#ffffff;">'
                 f'<thead><tr style="background:#fef3c7;color:#92400e;">'
                 f'<th style="padding:4px 7px;text-align:center;border:1px solid #fde68a;">排名</th>'
@@ -2558,7 +2560,7 @@ def build_notification_email(
                 f'<th style="padding:4px 7px;text-align:right;border:1px solid #fde68a;">10万/1万参考</th>'
                 f'<th style="padding:4px 7px;text-align:right;border:1px solid #fde68a;">现价</th>'
                 f'<th style="padding:4px 7px;text-align:right;border:1px solid #fde68a;">股息率</th>'
-                f'</tr></thead><tbody>{fb_rows}</tbody></table>'
+                f'</tr></thead><tbody>{fb_rows}</tbody></table></div>'
                 f'</div>'
             )
         hs_inner_html = f"""
@@ -2570,7 +2572,8 @@ def build_notification_email(
           Top4均息 <b>{hs_avg_dy:.2f}%</b> ·
           距调仓 <b>{hs_live.get('days_to_next_rebal', 0)}</b>天
         </div>
-        <div style="overflow-x:auto;">
+        <div class="m-swipe-hint" style="display:none;font-size:10.5px;color:#64748b;margin:0 0 3px 0;">← 左右滑动查看完整列 →</div>
+        <div style="overflow-x:auto;-webkit-overflow-scrolling:touch;">
           <table style="width:100%;border-collapse:collapse;font-size:11.5px;">
             <thead>
               <tr style="background:#0c4a6e;color:#ffffff;">
@@ -2761,7 +2764,7 @@ def build_notification_email(
         )
 
     focus_section_html = f"""
-    <div style="border:1.5px solid #c084fc;border-top:4px solid #7c3aed;border-radius:10px;padding:13px 15px;margin-bottom:4px;background:#fcfaff;">
+    <div class="m-focus-box" style="border:1.5px solid #c084fc;border-top:4px solid #7c3aed;border-radius:10px;padding:13px 15px;margin-bottom:4px;background:#fcfaff;">
       <div style="font-size:15px;font-weight:800;color:#3b0764;margin-bottom:8px;">
         一、主力组合专区（3秒速览）：策略 ② + 策略 ⑥ + 策略 ⑦
       </div>
@@ -2775,19 +2778,43 @@ def build_notification_email(
 
     html_body = f"""<!DOCTYPE html>
 <html lang="zh-CN">
-<head><meta charset="UTF-8" /><title>{html.escape(subject)}</title></head>
-<body style="margin:0;padding:16px;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif;color:#0f172a;">
-  <div style="max-width:900px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #cbd5e1;box-shadow:0 4px 16px rgba(15,23,42,0.06);">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<meta name="x-apple-disable-message-reformatting" />
+<meta name="format-detection" content="telephone=no, date=no, address=no, email=no" />
+<title>{html.escape(subject)}</title>
+<style type="text/css">
+  body {{ -webkit-text-size-adjust:100%; -ms-text-size-adjust:100%; }}
+  @media only screen and (max-width: 620px) {{
+    .m-body {{ padding:6px !important; }}
+    .m-pad {{ padding:10px !important; }}
+    .m-focus-box {{ padding:10px !important; }}
+    .m-hdr-cell {{ padding:12px 12px !important; }}
+    .m-hdr-btns {{ text-align:left !important; padding:0 12px 12px 12px !important; }}
+    .m-hdr-btns a {{ padding:7px 14px !important; font-size:12px !important; margin:4px 6px 0 0 !important; }}
+    .m-stack {{ display:block !important; width:100% !important; box-sizing:border-box !important; }}
+    .m-kpi-table {{ border-spacing:0 6px !important; margin:0 0 8px 0 !important; }}
+    .m-kpi-cell {{ display:block !important; width:100% !important; box-sizing:border-box !important; margin-bottom:6px !important; }}
+    .m-ei-score {{ text-align:left !important; padding-top:6px !important; }}
+    .m-div-wing {{ display:none !important; }}
+    .m-div-text {{ white-space:normal !important; padding:6px 4px !important; border-top:1px dashed #cbd5e1 !important; border-bottom:1px dashed #cbd5e1 !important; }}
+    .m-swipe-hint {{ display:block !important; }}
+  }}
+</style>
+</head>
+<body class="m-body" style="margin:0;padding:16px;background:#f1f5f9;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif;color:#0f172a;">
+  <div style="max-width:780px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #cbd5e1;box-shadow:0 4px 16px rgba(15,23,42,0.06);">
     <table style="width:100%;border-collapse:collapse;background:#0f172a;color:#ffffff;">
       <tr>
-        <td style="padding:14px 18px;vertical-align:middle;">
+        <td class="m-stack m-hdr-cell" style="padding:14px 18px;vertical-align:middle;">
           <div style="font-size:15.5px;font-weight:700;color:#f8fafc;line-height:1.35;">{html.escape(subject)}</div>
-          <div style="font-size:11.5px;color:#94a3b8;margin-top:4px;">生成时间: {html.escape(time_bjt)} BJT · 行情源: {html.escape(quote_src)} · 513100溢价 {prem_nq:.2f}% vs 513500溢价 {prem_sp:.2f}% (差 {prem_diff:+.2f}%)</div>
+          <div style="font-size:11.5px;color:#94a3b8;margin-top:4px;line-height:1.45;">生成时间: {html.escape(time_bjt)} BJT · 行情源: {html.escape(quote_src)} · 513100溢价 {prem_nq:.2f}% vs 513500溢价 {prem_sp:.2f}% (差 {prem_diff:+.2f}%)</div>
         </td>
-        <td style="padding:14px 18px 14px 0;text-align:right;vertical-align:middle;white-space:nowrap;">{btn_html}</td>
+        <td class="m-stack m-hdr-btns" style="padding:14px 18px 14px 0;text-align:right;vertical-align:middle;white-space:nowrap;">{btn_html}</td>
       </tr>
     </table>
-    <div style="padding:16px 20px;">
+    <div class="m-pad" style="padding:16px 20px;">
     {data_health_banner_html}
     {combo_imb_banner_html}
     {inact_banner_html}
@@ -2796,8 +2823,9 @@ def build_notification_email(
     {divider_html}
     {sec2_other_html}
 
-    <div style="font-size:14px;font-weight:700;color:#0f172a;margin:14px 0 8px 0;">三、七大策略 &amp; 基准完整收益与当前持仓总表（同起点 100,000 元）</div>
-    <div style="overflow-x:auto;">
+    <div style="font-size:14px;font-weight:700;color:#0f172a;margin:14px 0 6px 0;">三、七大策略 &amp; 基准完整收益与当前持仓总表（同起点 100,000 元）</div>
+    <div class="m-swipe-hint" style="display:none;font-size:10.5px;color:#64748b;margin:0 0 3px 0;">← 左右滑动查看完整列 →</div>
+    <div style="overflow-x:auto;-webkit-overflow-scrolling:touch;">
       <table style="width:100%;border-collapse:collapse;font-size:12px;">
         <thead>
           <tr style="background:#0f172a;color:#ffffff;">

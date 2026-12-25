@@ -126,6 +126,22 @@ class TestCombo7EntryIndex(unittest.TestCase):
         self.assertIn("18年回测显示偏热区持币等高分在1年/2年维度几乎全部跑输直接满仓。", html_b)
         self.assertIn("18年回测显示偏热区持币等高分在1年/2年维度几乎全部跑输直接满仓。", text_b)
 
+    def test_06_email_mobile_responsive_markup(self) -> None:
+        from scripts.run_daily_paper import _build_replay_result_for_test, _load_ah_replay_for_test, _load_hs300_replay_for_test
+
+        replay = _build_replay_result_for_test()
+        ah = _load_ah_replay_for_test()
+        hs = _load_hs300_replay_for_test()
+        _, _, html_b = build_notification_email(replay, is_heartbeat=True, ah_result=ah, hs300_result=hs)
+        self.assertIn('name="viewport"', html_b)
+        self.assertIn("x-apple-disable-message-reformatting", html_b)
+        self.assertIn("format-detection", html_b)
+        self.assertIn("@media only screen and (max-width: 620px)", html_b)
+        self.assertIn("-webkit-overflow-scrolling:touch", html_b)
+        self.assertIn("m-stack", html_b)
+        self.assertIn("m-swipe-hint", html_b)
+        self.assertIn("max-width:780px", html_b)
+
     def test_04_dashboard_dom_and_js_syntax(self) -> None:
         idx_html = (REPO_ROOT / "docs" / "index.html").read_text(encoding="utf-8")
         for needle in (
