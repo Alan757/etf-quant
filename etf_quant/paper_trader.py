@@ -789,9 +789,13 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
             "message": f"今日 ({trade_date}) 已完成模拟盘记账，幂等跳过。",
         }
 
-    # Build live market panel covering the 14 universe ETFs
+    # Build live market panel covering the 14 universe ETFs (prioritize currently held ETFs)
+    etf_priority_codes: list[str] = []
+    for sid_p in ("m1_daily", "m4_weekly", "s15_dividend"):
+        pos_p = (state["accounts"].get(sid_p) or {}).get("positions") or {}
+        etf_priority_codes.extend(str(c) for c in pos_p.keys())
     panel_quotes = {c: q for c, q in quotes.items() if c in ETF_MAP}
-    panel = build_live_panel(panel_quotes, use_cache=True)
+    panel = build_live_panel(panel_quotes, use_cache=True, priority_codes=etf_priority_codes)
 
     # Generate causal signals for the 3 core strategies
     dw_cfg = aw_cfg["daily_winner"]
@@ -834,7 +838,11 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
     try:
         from etf_quant.ah_signal_model import run_ah_signal_cycle  # lazy import to avoid circularity
 
-        ah_result = run_ah_signal_cycle(force=force, send_email=False)
+        ah_result = run_ah_signal_cycle(
+            force=force,
+            send_email=False,
+            priority_codes=list((ah_acct.get("positions") or {}).keys()),
+        )
         ah_live = ah_result.get("live") or {}
         ah_events = ah_result.get("events") or {}
         ah_sigs = list(ah_live.get("signals") or [])
@@ -912,7 +920,12 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
     try:
         from etf_quant.hs300_div_model import run_hs300_div_cycle  # lazy import
 
-        hs300_result = run_hs300_div_cycle(force=force, use_cache=True, dry_run=False)
+        hs300_result = run_hs300_div_cycle(
+            force=force,
+            use_cache=True,
+            dry_run=False,
+            priority_codes=list((hs_acct.get("positions") or {}).keys()),
+        )
         hs_live = hs300_result.get("live") or {}
         hs_events = hs300_result.get("events") or {}
         hs_sigs = list(hs_live.get("signals") or [])

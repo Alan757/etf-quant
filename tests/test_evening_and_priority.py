@@ -1,0 +1,318 @@
+"""Unit tests for constituent filtering, circuit-breaker cooldowns, holdings-first sorting, and evening backfill."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest import mock
+
+import pandas as pd
+
+import etf_quant.ah_data_fetcher as ahf
+import etf_quant.config as cfg
+import etf_quant.data_fetcher as dfet
+import etf_quant.hs300_div_fetcher as hsf
+import etf_quant.hs300_div_model as hsm
+import scripts.evening_backfill as eb
+
+BJT = timezone(timedelta(hours=8))
+
+
+class TestConstituentAndBoardFilter(unittest.TestCase):
+    def test_valid_ashare_constituent_symbol(self) -> None:
+        # Reject index codes
+        self.assertFalse(hsf._is_valid_ashare_constituent_symbol("000300"))
+        self.assertFalse(hsf._is_valid_ashare_constituent_symbol("399001"))
+        self.assertFalse(hsf._is_valid_ashare_constituent_symbol("899050"))
+        self.assertFalse(hsf._is_valid_ashare_constituent_symbol("930001"))
+        self.assertFalse(hsf._is_valid_ashare_constituent_symbol("931001"))
+        self.assertFalse(hsf._is_valid_ashare_constituent_symbol("932001"))
+        # Reject Shanghai market (f13=1) 000xxx indices
+        self.assertFalse(hsf._is_valid_ashare_constituent_symbol("000001", market=1))
+        self.assertFalse(hsf._is_valid_ashare_constituent_symbol("000300", market="1"))
+        # Allow real A-share stocks including SZ 000xxx and ChiNext 302xxx / STAR 688xxx
+        self.assertTrue(hsf._is_valid_ashare_constituent_symbol("000001", market=0))
+        self.assertTrue(hsf._is_valid_ashare_constituent_symbol("000016", market=0))
+        self.assertTrue(hsf._is_valid_ashare_constituent_symbol("000905", market=0))
+        self.assertTrue(hsf._is_valid_ashare_constituent_symbol("302132"))
+        self.assertTrue(hsf._is_valid_ashare_constituent_symbol("688981"))
+        self.assertTrue(hsf._is_valid_ashare_constituent_symbol("600519", market=1))
+
+    def test_board_label_supports_302_chinext(self) -> None:
+        self.assertEqual(hsm.board_label("sz302132"), "创业板")
+        self.assertEqual(hsm.board_label("300750"), "创业板")
+        self.assertEqual(hsm.board_label("sh688981"), "科创板")
+        self.assertEqual(hsm.board_label("sh600519"), "主板")
+
+
+class TestCircuitBreakerCooldown(unittest.TestCase):
+    def setUp(self) -> None:
+        hsf.reset_hs300_circuit_breakers()
+        ahf.reset_circuit_breakers()
+
+    def tearDown(self) -> None:
+        hsf.reset_hs300_circuit_breakers()
+        ahf.reset_circuit_breakers()
+
+    def test_hs300_non_kline_and_kline_half_open_recovery(self) -> None:
+        fake_now = [1000.0]
+        with mock.patch("etf_quant.hs300_div_fetcher.time.time", side_effect=lambda: fake_now[0]):
+            # Non-kline threshold = 3, cooldown = 60s
+            hsf._cb_fail("em_datacenter", is_kline=False)
+            hsf._cb_fail("em_datacenter", is_kline=False)
+            self.assertFalse(hsf._cb_open("em_datacenter"))
+            hsf._cb_fail("em_datacenter", is_kline=False)
+            self.assertTrue(hsf._cb_open("em_datacenter"))
+            fake_now[0] += 59.0
+            self.assertTrue(hsf._cb_open("em_datacenter"))
+            fake_now[0] += 2.0
+            self.assertFalse(hsf._cb_open("em_datacenter"))  # half-open recovered
+
+            # Kline threshold = 4, cooldown = 45s
+            for _ in range(4):
+                hsf._cb_fail("tx_kline", is_kline=True)
+            self.assertTrue(hsf._kline_cb_open("tx_kline"))
+            fake_now[0] += 46.0
+            self.assertFalse(hsf._kline_cb_open("tx_kline"))
+
+    def test_ah_kline_and_fund_half_open_recovery(self) -> None:
+        fake_now = [2000.0]
+        with mock.patch("etf_quant.ah_data_fetcher.time.time", side_effect=lambda: fake_now[0]):
+            for _ in range(3):
+                ahf._record_host_fail("em_datacenter", is_kline=False)
+            self.assertTrue(ahf._circuit_open("em_datacenter"))
+            fake_now[0] += 61.0
+            self.assertFalse(ahf._circuit_open("em_datacenter"))
+
+            for _ in range(4):
+                ahf._record_host_fail("em_kline", is_kline=True)
+            self.assertTrue(ahf._kline_cb_open("em_kline"))
+            fake_now[0] += 46.0
+            self.assertFalse(ahf._kline_cb_open("em_kline"))
+
+
+class TestHoldingsFirstPriority(unittest.TestCase):
+    def test_stable_stagger_bucket_independent_of_order(self) -> None:
+        b1 = hsf._stable_stagger_bucket("600519")
+        b2 = hsf._stable_stagger_bucket("600519")
+        self.assertEqual(b1, b2)
+        self.assertEqual(b1, 600519 % 5)
+
+    def test_etf_load_market_panel_priority_keeps_column_order(self) -> None:
+        calls: list[str] = []
+        dates = pd.date_range("2026-12-01", periods=5, freq="B").strftime("%Y-%m-%d").tolist()
+
+        def fake_fetch(code: str, use_cache: bool = True, refresh_tail: bool = False) -> pd.DataFrame:
+            calls.append(code)
+            return pd.DataFrame({
+                "date": dates,
+                "open": [1.0] * 5,
+                "close": [1.0] * 5,
+                "high": [1.0] * 5,
+                "low": [1.0] * 5,
+                "raw_close": [1.0] * 5,
+                "turnover": [1e8] * 5,
+            })
+
+        with mock.patch("etf_quant.data_fetcher.fetch_etf_history", side_effect=fake_fetch), \
+             mock.patch("etf_quant.data_fetcher.fetch_fund_nav_history", side_effect=RuntimeError("skip")):
+            panel = dfet.load_market_panel(use_cache=True, priority_codes=["sh513500", "sh510880"])
+
+        self.assertEqual(calls[0], "sh510300")
+        self.assertEqual(set(calls[1:3]), {"sh513500", "sh510880"})
+        # Final panel column order remains ETF_UNIVERSE order
+        self.assertEqual(list(panel["close"].columns), [e.code for e in cfg.ETF_UNIVERSE])
+
+    def test_ah_load_all_datasets_priority_order(self) -> None:
+        calls: list[str] = []
+        dummy_df = pd.DataFrame({"date": ["2026-12-24"]})
+        with mock.patch("etf_quant.ah_data_fetcher.fetch_bond_yields", return_value=dummy_df), \
+             mock.patch("etf_quant.ah_data_fetcher.fetch_stock_kline", side_effect=lambda c, **kw: calls.append(c) or dummy_df), \
+             mock.patch("etf_quant.ah_data_fetcher.fetch_a_dividends", return_value=dummy_df), \
+             mock.patch("etf_quant.ah_data_fetcher.fetch_a_financials", return_value=dummy_df):
+            ahf.load_all_ah_datasets(use_cache=True, priority_codes=["sh600887", "sz000333"])
+        self.assertEqual(set(calls[:2]), {"sh600887", "sz000333"})
+
+    def test_hs300_active_dataset_priority_order(self) -> None:
+        specs = [
+            ahf.AssetSpec("sh600001", "600001", "A", "HS300_DIV", "银行", is_bank=True),
+            ahf.AssetSpec("sh600002", "600002", "B", "HS300_DIV", "银行", is_bank=True),
+            ahf.AssetSpec("sz000651", "000651", "格力", "HS300_DIV", "家电"),
+            ahf.AssetSpec("sh601838", "601838", "成都银行", "HS300_DIV", "银行", is_bank=True),
+        ]
+        calls: list[str] = []
+        buckets: dict[str, int] = {}
+        dummy_df = pd.DataFrame({"date": ["2026-12-24"]})
+        def fake_div(s: str, **kw):
+            buckets[s] = kw["stagger_bucket"]
+            return dummy_df
+
+        with mock.patch("etf_quant.hs300_div_fetcher.fetch_bond_yields", return_value=dummy_df), \
+             mock.patch("etf_quant.hs300_div_fetcher.fetch_hs300_kline", side_effect=lambda c, **kw: calls.append(c) or dummy_df), \
+             mock.patch("etf_quant.hs300_div_fetcher.fetch_hs300_dividends", side_effect=fake_div), \
+             mock.patch("etf_quant.hs300_div_fetcher.fetch_hs300_financials", return_value=dummy_df):
+            hsf.load_hs300_active_dataset(specs, refresh_quotes=False, priority_codes=["sh601838", "sz000651"])
+        self.assertEqual(calls[:2], ["sz000651", "sh601838"])
+        self.assertEqual(buckets["000651"], 651 % 5)
+        self.assertEqual(buckets["601838"], 601838 % 5)
+
+    def test_hs300_reset_candidates_four_tier_order(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="hs300_prio_"))
+        try:
+            hs_dir = tmp / "hs300_div"
+            ah_dir = tmp / "ah"
+            hs_dir.mkdir(parents=True)
+            ah_dir.mkdir(parents=True)
+            # Local cached candidate: sh600003
+            (hs_dir / "kline_sh600003.csv").write_text("date,close\n2026-12-24,10\n", encoding="utf-8")
+
+            cons = [
+                {"symbol": "600004", "code": "sh600004", "name": "Cold", "sector_raw": "其他"},
+                {"symbol": "600003", "code": "sh600003", "name": "Cached", "sector_raw": "其他"},
+                {"symbol": "600002", "code": "sh600002", "name": "Prev", "sector_raw": "其他"},
+                {"symbol": "600001", "code": "sh600001", "name": "Held", "sector_raw": "其他"},
+                {"symbol": "000300", "code": "sz000300", "name": "BadIdx", "sector_raw": "其他"},
+            ]
+            prev_pool = [
+                ahf.AssetSpec("sh600001", "600001", "Held", "HS300_DIV", "其他"),
+                ahf.AssetSpec("sh600002", "600002", "Prev", "HS300_DIV", "其他"),
+            ]
+            quotes = {
+                c["code"]: {"price": 10.0, "dy_pct": 4.0, "pe_ttm": 8.0}
+                for c in cons
+                if c["symbol"] != "000300"
+            }
+            order_seen: list[str] = []
+            dummy_kl = pd.DataFrame({"date": [f"2026-01-{i:02d}" for i in range(1, 130)] if False else pd.date_range("2025-01-01", periods=150, freq="B").strftime("%Y-%m-%d")})
+
+            with mock.patch.object(hsf, "HS300_DIV_CACHE_DIR", hs_dir), \
+                 mock.patch.object(hsf, "AH_CACHE_DIR", ah_dir), \
+                 mock.patch.object(hsf, "HS300_STOCK_META_PATH", hs_dir / "meta.json"), \
+                 mock.patch("etf_quant.hs300_div_fetcher.fetch_bond_yields", return_value=pd.DataFrame()), \
+                 mock.patch("etf_quant.hs300_div_fetcher.fetch_tencent_batch_quotes", return_value=quotes), \
+                 mock.patch("etf_quant.hs300_div_fetcher.fetch_hs300_kline", side_effect=lambda c, **kw: order_seen.append(c) or dummy_kl), \
+                 mock.patch("etf_quant.hs300_div_fetcher.fetch_hs300_dividends", return_value=pd.DataFrame()), \
+                 mock.patch("etf_quant.hs300_div_fetcher.fetch_hs300_financials", return_value=pd.DataFrame()):
+                ds, ok, _ = hsf.fetch_hs300_reset_candidates(
+                    cons, prev_pool, max_workers=1, priority_codes=["sh600001"]
+                )
+            self.assertEqual(order_seen, ["sh600001", "sh600002", "sh600003", "sh600004"])
+            self.assertNotIn("sz000300", order_seen)
+            self.assertEqual(len(ok), 4)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class TestEveningSelectiveBackfill(unittest.TestCase):
+    def _seed_clean_env(self, root: Path, *, today_s: str, hist_s: str, health_ok: bool = True) -> dict:
+        cache_dir = root / "cache"
+        ah_dir = cache_dir / "ah"
+        hs_dir = cache_dir / "hs300_div"
+        ah_dir.mkdir(parents=True, exist_ok=True)
+        hs_dir.mkdir(parents=True, exist_ok=True)
+
+        csv_txt = f"date,close\n{hist_s},1.0\n"
+        for sp in cfg.ETF_UNIVERSE:
+            (cache_dir / f"{sp.code}.csv").write_text(csv_txt, encoding="utf-8")
+        (cache_dir / "us_IXIC.csv").write_text(csv_txt, encoding="utf-8")
+        for sp in ahf.A_DIV_UNIVERSE:
+            (ah_dir / f"kline_{sp.code}.csv").write_text(csv_txt, encoding="utf-8")
+        (hs_dir / "kline_sz000651.csv").write_text(csv_txt, encoding="utf-8")
+        (hs_dir / "hs300_constituents.json").write_text(
+            json.dumps({"updated_date": today_s, "constituents": []}), encoding="utf-8"
+        )
+
+        state = {
+            "last_run_date": today_s,
+            "accounts": {
+                "m4_weekly": {"cash": 100.0, "positions": {"sh513500": {"shares": 100}}},
+                "ah_div20": {"cash": 200.0, "positions": {"sh600036": {"shares": 100}}},
+                "hs300_div20": {"cash": 300.0, "positions": {"sz000651": {"shares": 100}}},
+            },
+            "last_data_health": {
+                "ok": health_ok,
+                "urgent_send": not health_ok,
+                "urgent_count": 0 if health_ok else 1,
+                "warn_count": 0,
+                "issues": [] if health_ok else [{"severity": "ERROR", "component": "hs300_kline", "title": "fail", "detail": "x"}],
+                "summary_line": "全部数据源更新正常" if health_ok else "存在 1 项紧急异常",
+            },
+        }
+        state_path = root / "multi_state.json"
+        state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+        hs_state_path = root / "hs300_div_state.json"
+        hs_state_path.write_text(json.dumps({"reset_overdue": False}), encoding="utf-8")
+        return {
+            "cache_dir": cache_dir,
+            "ah_dir": ah_dir,
+            "hs_dir": hs_dir,
+            "state_path": state_path,
+            "hs_state_path": hs_state_path,
+            "state": state,
+        }
+
+    def test_skip_non_trading_day_and_healthy_day(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="ev_skip_"))
+        try:
+            env = self._seed_clean_env(tmp, today_s="2026-12-25", hist_s="2026-12-24", health_ok=True)
+            fake_pool = [ahf.AssetSpec("sz000651", "000651", "格力", "HS300_DIV", "家电")]
+            with mock.patch.object(eb, "MULTI_STATE_PATH", env["state_path"]), \
+                 mock.patch.object(hsm, "HS300_STATE_PATH", env["hs_state_path"]), \
+                 mock.patch.object(cfg, "DATA_CACHE_DIR", env["cache_dir"]), \
+                 mock.patch.object(ahf, "AH_CACHE_DIR", env["ah_dir"]), \
+                 mock.patch.object(hsf, "HS300_DIV_CACHE_DIR", env["hs_dir"]), \
+                 mock.patch.object(hsf, "HS300_CONSTITUENTS_PATH", env["hs_dir"] / "hs300_constituents.json"), \
+                 mock.patch.object(hsf, "load_active_pool_specs", return_value=(fake_pool, "2026-05", "2026-05-06")), \
+                 mock.patch.object(eb, "send_smtp_email") as m_mail:
+                # Non-trading day (today is 12-26 Sat, last_run_date is 12-25)
+                r_ntd = eb.run_evening_backfill(now_bjt=datetime(2026, 12, 26, 20, 30, tzinfo=BJT))
+                self.assertEqual(r_ntd["status"], "SKIP_NON_TRADING_DAY")
+                m_mail.assert_not_called()
+
+                # Healthy trading day (12-25 20:30, caches at 12-24 prev biz date -> ZERO false trigger!)
+                r_ok = eb.run_evening_backfill(now_bjt=datetime(2026, 12, 25, 20, 30, tzinfo=BJT))
+                self.assertEqual(r_ok["status"], "HEALTHY_SKIP")
+                m_mail.assert_not_called()
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_backfill_repairs_stale_cache_without_touching_accounts(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="ev_fix_"))
+        try:
+            env = self._seed_clean_env(tmp, today_s="2026-12-25", hist_s="2026-12-24", health_ok=False)
+            # Make one HS300 stock stale
+            (env["hs_dir"] / "kline_sz000651.csv").write_text("date,close\n2026-12-18,1.0\n", encoding="utf-8")
+            orig_accounts_json = json.dumps(env["state"]["accounts"], sort_keys=True)
+            fake_pool = [ahf.AssetSpec("sz000651", "000651", "格力", "HS300_DIV", "家电")]
+            fixed_df = pd.DataFrame({"date": ["2026-12-24"], "close": [40.0]})
+
+            with mock.patch.object(eb, "MULTI_STATE_PATH", env["state_path"]), \
+                 mock.patch.object(hsm, "HS300_STATE_PATH", env["hs_state_path"]), \
+                 mock.patch.object(cfg, "DATA_CACHE_DIR", env["cache_dir"]), \
+                 mock.patch.object(ahf, "AH_CACHE_DIR", env["ah_dir"]), \
+                 mock.patch.object(hsf, "HS300_DIV_CACHE_DIR", env["hs_dir"]), \
+                 mock.patch.object(hsf, "HS300_CONSTITUENTS_PATH", env["hs_dir"] / "hs300_constituents.json"), \
+                 mock.patch.object(hsf, "load_active_pool_specs", return_value=(fake_pool, "2026-05", "2026-05-06")), \
+                 mock.patch.object(hsf, "fetch_hs300_kline", return_value=fixed_df) as m_kl, \
+                 mock.patch.object(eb, "send_smtp_email", return_value=True) as m_mail:
+                res = eb.run_evening_backfill(now_bjt=datetime(2026, 12, 25, 20, 30, tzinfo=BJT))
+
+            self.assertEqual(res["status"], "BACKFILLED")
+            self.assertTrue(res["health"]["ok"])
+            self.assertTrue(res["health"]["evening_healed"])
+            m_kl.assert_called_once_with("sz000651", use_cache=True)
+            m_mail.assert_called_once()
+            self.assertIn("夜间数据自愈完成", m_mail.call_args.args[0])
+
+            after_state = json.loads(env["state_path"].read_text(encoding="utf-8"))
+            self.assertEqual(json.dumps(after_state["accounts"], sort_keys=True), orig_accounts_json)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    unittest.main()

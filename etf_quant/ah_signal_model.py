@@ -1073,9 +1073,23 @@ def evaluate_live_ah_signals(
     *,
     use_live_quotes: bool = True,
     as_of_date: str | None = None,
+    priority_codes: list[str] | None = None,
 ) -> dict[str, Any]:
     """Compute live V5 Top4/Cap2 + Market Breadth Shield scores, weights, and trap diagnostics."""
-    ds = load_all_ah_datasets(use_cache=use_cache)
+    if priority_codes is not None:
+        eff_priority = [str(c) for c in priority_codes if c]
+    elif AH_STATE_PATH.exists():
+        try:
+            st_prev = json.loads(AH_STATE_PATH.read_text(encoding="utf-8"))
+            eff_priority = [
+                str(s["code"]) for s in (st_prev.get("signals") or [])
+                if float(s.get("target_weight", 0.0) or 0.0) >= 0.01 and s.get("code")
+            ]
+        except Exception:
+            eff_priority = []
+    else:
+        eff_priority = []
+    ds = load_all_ah_datasets(use_cache=use_cache, priority_codes=eff_priority)
     live_quotes: dict[str, dict[str, Any]] = {}
     if use_live_quotes:
         try:
@@ -1850,6 +1864,7 @@ def run_ah_signal_cycle(
     preview_html: str = "",
     run_validation: bool = False,
     use_cache: bool = True,
+    priority_codes: list[str] | None = None,
 ) -> dict[str, Any]:
     """End-to-end daily A-share high-dividend evaluation, idempotent state persistence, and optional SMTP alert."""
     ensure_dirs()
@@ -1859,7 +1874,7 @@ def run_ah_signal_cycle(
         else None
     )
 
-    live_payload = evaluate_live_ah_signals(use_cache=use_cache)
+    live_payload = evaluate_live_ah_signals(use_cache=use_cache, priority_codes=priority_codes)
     val_res = run_validation_suite(use_cache=True) if (run_validation or not AH_VALIDATION_JSON_PATH.exists()) else None
     dash_path = generate_ah_signals_html(live_payload, validation=val_res)
 

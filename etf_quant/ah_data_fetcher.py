@@ -16,11 +16,12 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 import numpy as np
 import pandas as pd
@@ -157,28 +158,52 @@ ASSET_MAP: dict[str, AssetSpec] = {a.code: a for a in ALL_AH_ASSETS}
 # Deterministic weekday staggering: 20 leaders / 5 weekdays = at most 4 stocks refresh per trading day
 _SYMBOL_WEEKDAY_BUCKET: dict[str, int] = {sp.symbol: idx % 5 for idx, sp in enumerate(A_DIV_UNIVERSE)}
 
-# Per-host circuit breaker: after 2 consecutive failures in a run, short-circuit remaining calls
-CIRCUIT_BREAKER_THRESHOLD = 2
+# Thread-safe per-host circuit breakers with half-open cooldown recovery
+CIRCUIT_BREAKER_THRESHOLD = 3
+FUND_COOLDOWN_SEC = 60.0
+KLINE_CB_THRESHOLD = 4
+KLINE_COOLDOWN_SEC = 45.0
+_AH_CB_LOCK = threading.Lock()
 _HOST_CONSEC_FAILS: dict[str, int] = {}
+_HOST_COOLDOWN_UNTIL: dict[str, float] = {}
 
 
 def reset_circuit_breakers() -> None:
-    """Clear per-host consecutive failure counters (call at start of a fresh sync cycle)."""
-    _HOST_CONSEC_FAILS.clear()
+    """Clear per-host consecutive failure counters and cooldown timers."""
+    with _AH_CB_LOCK:
+        _HOST_CONSEC_FAILS.clear()
+        _HOST_COOLDOWN_UNTIL.clear()
 
 
-def _circuit_open(host: str) -> bool:
-    return _HOST_CONSEC_FAILS.get(host, 0) >= CIRCUIT_BREAKER_THRESHOLD
+def _circuit_open(host: str, threshold: int | None = None) -> bool:
+    lim = CIRCUIT_BREAKER_THRESHOLD if threshold is None else threshold
+    with _AH_CB_LOCK:
+        fails = _HOST_CONSEC_FAILS.get(host, 0)
+        if fails < lim:
+            return False
+        cd = _HOST_COOLDOWN_UNTIL.get(host, 0.0)
+        if cd > 0.0 and time.time() >= cd:
+            _HOST_CONSEC_FAILS[host] = 0
+            _HOST_COOLDOWN_UNTIL.pop(host, None)
+            return False
+        return True
 
 
 def _record_host_ok(host: str) -> None:
-    _HOST_CONSEC_FAILS[host] = 0
+    with _AH_CB_LOCK:
+        _HOST_CONSEC_FAILS[host] = 0
+        _HOST_COOLDOWN_UNTIL.pop(host, None)
 
 
-def _record_host_fail(host: str) -> None:
-    _HOST_CONSEC_FAILS[host] = _HOST_CONSEC_FAILS.get(host, 0) + 1
-    if _HOST_CONSEC_FAILS[host] == CIRCUIT_BREAKER_THRESHOLD:
-        print(f"Warning: circuit breaker OPENED for host '{host}' after {CIRCUIT_BREAKER_THRESHOLD} consecutive failures.")
+def _record_host_fail(host: str, *, is_kline: bool = False) -> None:
+    lim = KLINE_CB_THRESHOLD if is_kline else CIRCUIT_BREAKER_THRESHOLD
+    cd_sec = KLINE_COOLDOWN_SEC if is_kline else FUND_COOLDOWN_SEC
+    with _AH_CB_LOCK:
+        cnt = _HOST_CONSEC_FAILS.get(host, 0) + 1
+        _HOST_CONSEC_FAILS[host] = cnt
+        if cnt == lim:
+            _HOST_COOLDOWN_UNTIL[host] = time.time() + cd_sec
+            print(f"Warning: circuit breaker OPENED for host '{host}' after {lim} consecutive failures (cooldown {cd_sec:.0f}s).")
 
 
 def ensure_ah_dirs() -> None:
@@ -578,8 +603,8 @@ def fetch_hk_stock_southbound_hold(symbol: str, use_cache: bool = True) -> pd.Da
         return pd.DataFrame(columns=["date", "hold_shares", "hold_ratio_pct"])
 
 
-def _kline_cb_open(host: str, threshold: int = 4) -> bool:
-    return _HOST_CONSEC_FAILS.get(host, 0) >= threshold
+def _kline_cb_open(host: str, threshold: int | None = None) -> bool:
+    return _circuit_open(host, threshold=(KLINE_CB_THRESHOLD if threshold is None else threshold))
 
 
 def fetch_stock_kline(code: str, use_cache: bool = True, start_date: str = "2017-01-01") -> pd.DataFrame:
@@ -650,7 +675,7 @@ def fetch_stock_kline(code: str, use_cache: bool = True, start_date: str = "2017
             else:
                 errors.append("TX: empty")
         except Exception as exc:
-            _record_host_fail("tx_kline")
+            _record_host_fail("tx_kline", is_kline=True)
             errors.append(f"TX: {str(exc)[:80]}")
     else:
         errors.append("TX: circuit open")
@@ -664,7 +689,7 @@ def fetch_stock_kline(code: str, use_cache: bool = True, start_date: str = "2017
                 _record_host_ok("em_kline")
                 print(f"Info: [ah] kline for {code} fetched via backup Eastmoney push2his API.")
         except Exception as exc:
-            _record_host_fail("em_kline")
+            _record_host_fail("em_kline", is_kline=True)
             errors.append(f"EM: {str(exc)[:80]}")
 
     # Backup 2 for A-shares: Yahoo Finance v8 chart API
@@ -676,7 +701,7 @@ def fetch_stock_kline(code: str, use_cache: bool = True, start_date: str = "2017
                 _record_host_ok("yf_kline")
                 print(f"Info: [ah] kline for {code} fetched via backup Yahoo Finance API.")
         except Exception as exc:
-            _record_host_fail("yf_kline")
+            _record_host_fail("yf_kline", is_kline=True)
             errors.append(f"YF: {str(exc)[:80]}")
 
     if df_new is not None and not df_new.empty:
@@ -1283,14 +1308,19 @@ def fetch_ah_live_quotes(codes: list[str] | None = None) -> dict[str, dict[str, 
     return quotes
 
 
-def load_all_ah_datasets(use_cache: bool = True) -> dict[str, Any]:
-    """Load complete cached/refreshed datasets needed for the 20-stock A-share high-dividend model."""
+def load_all_ah_datasets(
+    use_cache: bool = True,
+    priority_codes: Iterable[str] | None = None,
+) -> dict[str, Any]:
+    """Load complete cached/refreshed datasets needed for the 20-stock A-share high-dividend model (held stocks first)."""
     ensure_ah_dirs()
     reset_circuit_breakers()
     bonds = fetch_bond_yields(use_cache=use_cache)
+    prio_set = {str(c) for c in (priority_codes or []) if c}
+    ordered_specs = sorted(A_DIV_UNIVERSE, key=lambda sp: 0 if sp.code in prio_set else 1)
 
     assets: dict[str, dict[str, Any]] = {}
-    for spec in A_DIV_UNIVERSE:
+    for spec in ordered_specs:
         assets[spec.code] = {
             "spec": spec,
             "kline": fetch_stock_kline(spec.code, use_cache=use_cache),

@@ -827,6 +827,12 @@
     "name": "中国联通",
     "sector": "通信运营"
   },
+  "600066": {
+    "code": "sh600066",
+    "is_bank": false,
+    "name": "宇通客车",
+    "sector": "其他"
+  },
   "600089": {
     "code": "sh600089",
     "is_bank": false,

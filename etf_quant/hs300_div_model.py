@@ -87,7 +87,7 @@ def board_label(code: str) -> str:
             sym = sym[len(pfx) :]
     if sym.startswith(("688", "689")):
         return "科创板"
-    if sym.startswith(("300", "301")):
+    if sym.startswith(("300", "301", "302")):
         return "创业板"
     return "主板"
 
@@ -1119,6 +1119,7 @@ def run_hs300_div_cycle(
     dry_run: bool = False,
     as_of_date: str | None = None,
     exclude_star_chinext: bool | None = None,
+    priority_codes: list[str] | None = None,
 ) -> dict[str, Any]:
     """Top-level daily runner for Strategy 6 (fault-isolated inside paper_trader.py)."""
     ensure_dirs()
@@ -1132,6 +1133,14 @@ def run_hs300_div_cycle(
             prev_state = json.loads(HS300_STATE_PATH.read_text(encoding="utf-8"))
         except Exception:
             prev_state = {}
+
+    if priority_codes is not None:
+        eff_priority = [str(c) for c in priority_codes if c]
+    else:
+        eff_priority = [
+            str(k) for k, v in (prev_state.get("raw_weights") or {}).items()
+            if float(v or 0.0) > 1e-6
+        ]
 
     now_bjt = datetime.now(BJT)
     ref_date_str = as_of_date or now_bjt.strftime("%Y-%m-%d")
@@ -1147,7 +1156,7 @@ def run_hs300_div_cycle(
         try:
             cons = fetch_hs300_constituents(use_cache=False)
             if len(cons) >= 250:
-                ds_r, cand_specs, lq_r = fetch_hs300_reset_candidates(cons, pool_specs)
+                ds_r, cand_specs, lq_r = fetch_hs300_reset_candidates(cons, pool_specs, priority_codes=eff_priority)
                 reset_stats = (ds_r or {}).get("reset_stats") or {}
                 total_cand = int(reset_stats.get("total_candidates", len(cand_specs)))
                 cov_ratio = float(len(cand_specs)) / max(total_cand, 1) if total_cand > 0 else 1.0
@@ -1208,6 +1217,7 @@ def run_hs300_div_cycle(
             pool_specs,
             use_cache=use_cache,
             refresh_quotes=(as_of_date is None),
+            priority_codes=eff_priority,
         )
 
     eff_exclude_sc = resolve_exclude_star_chinext(exclude_star_chinext)

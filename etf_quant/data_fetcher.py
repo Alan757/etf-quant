@@ -586,11 +586,24 @@ def fetch_nasdaq_peer_quotes() -> list[dict]:
     return rows
 
 
-def load_market_panel(use_cache: bool = True, refresh_tail: bool = False) -> dict[str, pd.DataFrame]:
-    """Load aligned historical panel (close, open, high, low, raw_close, turnover, premium) for all ETFs."""
+def load_market_panel(
+    use_cache: bool = True,
+    refresh_tail: bool = False,
+    priority_codes: Iterable[str] | None = None,
+) -> dict[str, pd.DataFrame]:
+    """Load aligned historical panel (close, open, high, low, raw_close, turnover, premium) for all ETFs.
+
+    Fetches calendar anchor sh510300 and priority_codes (currently held ETFs) first,
+    while keeping final panel column order identical to ETF_UNIVERSE.
+    """
     all_codes = [e.code for e in ETF_UNIVERSE]
+    prio_set = {str(c) for c in (priority_codes or []) if c}
+    fetch_order = sorted(
+        all_codes,
+        key=lambda c: 0 if c == "sh510300" else (1 if c in prio_set else 2),
+    )
     hist_map: dict[str, pd.DataFrame] = {}
-    for code in all_codes:
+    for code in fetch_order:
         hist_map[code] = fetch_etf_history(code, use_cache=use_cache, refresh_tail=refresh_tail)
 
     cal_dates = pd.Index(hist_map["sh510300"]["date"].unique(), name="date").sort_values()
@@ -622,9 +635,13 @@ def load_market_panel(use_cache: bool = True, refresh_tail: bool = False) -> dic
     return panel
 
 
-def build_live_panel(quotes: dict[str, dict], use_cache: bool = True) -> dict[str, pd.DataFrame]:
+def build_live_panel(
+    quotes: dict[str, dict],
+    use_cache: bool = True,
+    priority_codes: Iterable[str] | None = None,
+) -> dict[str, pd.DataFrame]:
     """Append today's live real-time snapshot cleanly onto historical backward-adjusted panel."""
-    panel = load_market_panel(use_cache=use_cache, refresh_tail=False)
+    panel = load_market_panel(use_cache=use_cache, refresh_tail=False, priority_codes=priority_codes)
     sample_q = quotes.get("sh510300") or next(iter(quotes.values()))
     live_date = sample_q["quote_date"]
     if not live_date:

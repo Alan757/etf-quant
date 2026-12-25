@@ -30,7 +30,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable
 
 import numpy as np
 import pandas as pd
@@ -89,12 +89,35 @@ HS300_COLD_CHUNK_RANGES: list[tuple[str, str]] = [
 _META_MEM_CACHE: dict[str, dict[str, Any]] | None = None
 
 # Thread-safe per-host circuit breakers with half-open cooldown recovery
-_CB_THRESHOLD = 2
+_CB_THRESHOLD = 3
+_NON_KLINE_COOLDOWN_SEC = 60.0
 _KLINE_CB_THRESHOLD = 4
 _KLINE_COOLDOWN_SEC = 45.0
 _CB_LOCK = threading.Lock()
 _HOST_FAILS: dict[str, int] = {}
 _HOST_COOLDOWN_UNTIL: dict[str, float] = {}
+
+
+def _stable_stagger_bucket(symbol: str) -> int:
+    """Deterministic Mon-Fri stagger bucket independent of pool fetch order."""
+    s = str(symbol).strip()
+    if s.isdigit():
+        return int(s) % 5
+    return sum(ord(ch) for ch in s) % 5
+
+
+def _is_valid_ashare_constituent_symbol(sym: str, market: Any = None) -> bool:
+    """Validate 6-digit A-share stock symbol and exclude known index codes."""
+    s = str(sym or "").strip().zfill(6)
+    if not re.match(r"^\d{6}$", s):
+        return False
+    if s == "000300" or s.startswith(("399", "899", "930", "931", "932")):
+        return False
+    # Eastmoney market code 1 = Shanghai; 000xxx on SH are indices (e.g. sh000001/sh000300),
+    # whereas 000xxx on SZ (market 0) are real stocks (e.g. sz000001 平安银行).
+    if market is not None and str(market).strip() == "1" and s.startswith("000"):
+        return False
+    return True
 
 
 def reset_hs300_circuit_breakers() -> None:
@@ -130,15 +153,13 @@ def _cb_ok(host: str) -> None:
 
 def _cb_fail(host: str, *, is_kline: bool = False) -> None:
     lim = _KLINE_CB_THRESHOLD if is_kline else _CB_THRESHOLD
+    cd_sec = _KLINE_COOLDOWN_SEC if is_kline else _NON_KLINE_COOLDOWN_SEC
     with _CB_LOCK:
         cnt = _HOST_FAILS.get(host, 0) + 1
         _HOST_FAILS[host] = cnt
         if cnt == lim:
-            if is_kline:
-                _HOST_COOLDOWN_UNTIL[host] = time.time() + _KLINE_COOLDOWN_SEC
-                print(f"Warning: [hs300_div] circuit breaker OPENED for '{host}' after {lim} failures (cooldown {_KLINE_COOLDOWN_SEC:.0f}s).")
-            else:
-                print(f"Warning: [hs300_div] circuit breaker OPENED for '{host}' after {lim} failures.")
+            _HOST_COOLDOWN_UNTIL[host] = time.time() + cd_sec
+            print(f"Warning: [hs300_div] circuit breaker OPENED for '{host}' after {lim} failures (cooldown {cd_sec:.0f}s).")
 
 
 def ensure_hs300_dirs() -> None:
@@ -345,10 +366,10 @@ def fetch_hs300_constituents(use_cache: bool = True, max_age_days: int = 30) -> 
         try:
             obj = json.loads(HS300_CONSTITUENTS_PATH.read_text(encoding="utf-8"))
             if isinstance(obj, dict):
-                cached = list(obj.get("constituents") or [])
+                cached = [it for it in (obj.get("constituents") or []) if _is_valid_ashare_constituent_symbol(it.get("symbol", ""))]
                 cached_date = str(obj.get("updated_date") or "")
             elif isinstance(obj, list):
-                cached = obj
+                cached = [it for it in obj if _is_valid_ashare_constituent_symbol(it.get("symbol", ""))]
         except Exception:
             cached = []
 
@@ -396,7 +417,7 @@ def fetch_hs300_constituents(use_cache: bool = True, max_age_days: int = 30) -> 
                     break
                 for it in diff:
                     sym = str(it.get("f12") or "").strip().zfill(6)
-                    if not re.match(r"^\d{6}$", sym) or sym in seen_em:
+                    if (not _is_valid_ashare_constituent_symbol(sym, market=it.get("f13"))) or sym in seen_em:
                         continue
                     seen_em.add(sym)
                     rows.append({
@@ -423,23 +444,26 @@ def fetch_hs300_constituents(use_cache: bool = True, max_age_days: int = 30) -> 
             url = (
                 "https://datacenter-web.eastmoney.com/api/data/v1/get"
                 "?reportName=RPT_INDEX_CONSTITUENT"
-                "&columns=SECURITY_CODE,SECURITY_NAME_ABBR,INDEX_CODE,INDUSTRY"
+                "&columns=SECURITY_CODE,SECURITY_NAME_ABBR,INDEX_CODE,SECUCODE"
                 "&filter=(INDEX_CODE%3D%22000300%22)"
                 "&pageNumber=1&pageSize=400"
             )
             r = requests.get(url, headers=EM_HEADERS, timeout=12)
             r.raise_for_status()
             data = ((r.json().get("result") or {}).get("data")) or []
+            cached_sec = {str(x.get("symbol", "")).zfill(6): str(x.get("sector_raw") or "") for x in cached}
             rows = []
             for it in data:
                 sym = str(it.get("SECURITY_CODE") or "").strip().zfill(6)
-                if not re.match(r"^\d{6}$", sym):
+                secucode = str(it.get("SECUCODE") or "").upper()
+                mkt = 1 if secucode.endswith(".SH") else (0 if secucode.endswith(".SZ") else None)
+                if not _is_valid_ashare_constituent_symbol(sym, market=mkt):
                     continue
                 rows.append({
                     "symbol": sym,
                     "code": symbol_to_code(sym),
                     "name": str(it.get("SECURITY_NAME_ABBR") or "").strip(),
-                    "sector_raw": str(it.get("INDUSTRY") or "").strip(),
+                    "sector_raw": cached_sec.get(sym, ""),
                 })
             if len(rows) >= 250:
                 live = rows
@@ -468,7 +492,7 @@ def fetch_hs300_constituents(use_cache: bool = True, max_age_days: int = 30) -> 
                 rows = []
                 for _, row in df.iterrows():
                     sym = str(row[sym_col]).strip().zfill(6)
-                    if re.match(r"^\d{6}$", sym):
+                    if _is_valid_ashare_constituent_symbol(sym):
                         rows.append({
                             "symbol": sym,
                             "code": symbol_to_code(sym),
@@ -1079,14 +1103,17 @@ def load_hs300_active_dataset(
     *,
     use_cache: bool = True,
     refresh_quotes: bool = True,
+    priority_codes: Iterable[str] | None = None,
 ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
-    """Fast daily path: load/refresh ONLY the 20 active HS300 pool stocks + live quotes."""
+    """Fast daily path: load/refresh ONLY the 20 active HS300 pool stocks (held stocks first) + live quotes."""
     ensure_hs300_dirs()
     reset_hs300_circuit_breakers()
     bonds = fetch_bond_yields(use_cache=use_cache)
+    prio_set = {str(c) for c in (priority_codes or []) if c}
+    ordered_specs = sorted(pool_specs, key=lambda sp: 0 if sp.code in prio_set else 1)
     assets: dict[str, dict[str, Any]] = {}
-    for idx, spec in enumerate(pool_specs):
-        bucket = idx % 5
+    for spec in ordered_specs:
+        bucket = _stable_stagger_bucket(spec.symbol)
         assets[spec.code] = {
             "spec": spec,
             "kline": fetch_hs300_kline(spec.code, use_cache=use_cache),
@@ -1095,7 +1122,7 @@ def load_hs300_active_dataset(
         }
     live_quotes: dict[str, dict[str, Any]] = {}
     if refresh_quotes and pool_specs:
-        live_quotes = fetch_tencent_batch_quotes([s.code for s in pool_specs])
+        live_quotes = fetch_tencent_batch_quotes([s.code for s in ordered_specs])
     return {"bonds": bonds, "assets": assets}, live_quotes
 
 
@@ -1105,32 +1132,47 @@ def fetch_hs300_reset_candidates(
     *,
     time_budget_sec: float = 240.0,
     max_workers: int = 4,
+    priority_codes: Iterable[str] | None = None,
 ) -> tuple[dict[str, Any], list[AssetSpec], dict[str, dict[str, Any]]]:
-    """Semi-annual reset path (Jan & May): pre-filter 300 -> ~110 candidates, 2-pass fetch with EM recovery sweep."""
+    """Semi-annual reset path (Jan & May): pre-filter 300 -> ~110 candidates, 4-tier priority order, 2-pass fetch."""
     t0 = time.time()
     ensure_hs300_dirs()
     reset_hs300_circuit_breakers()
     bonds = fetch_bond_yields(use_cache=True)
     meta = load_hs300_stock_meta()
     prev_syms = {s.symbol for s in prev_pool}
+    prio_set = {str(c) for c in (priority_codes or []) if c}
 
-    all_codes = [c["code"] for c in constituents]
+    all_codes = [c["code"] for c in constituents if _is_valid_ashare_constituent_symbol(c.get("symbol", ""))]
     live_quotes = fetch_tencent_batch_quotes(all_codes)
+
+    def _has_local_kline(code: str) -> bool:
+        return (HS300_DIV_CACHE_DIR / f"kline_{code}.csv").exists() or (AH_CACHE_DIR / f"kline_{code}.csv").exists()
+
+    def _cand_tier(sp: AssetSpec) -> int:
+        if sp.code in prio_set:
+            return 0
+        if sp.symbol in prev_syms:
+            return 1
+        if _has_local_kline(sp.code):
+            return 2
+        return 3
 
     candidates: list[AssetSpec] = []
     seen: set[str] = set()
     for c in constituents:
-        sym = c["symbol"]
-        if sym in seen:
+        sym = str(c.get("symbol") or "").strip().zfill(6)
+        if (not _is_valid_ashare_constituent_symbol(sym)) or sym in seen:
             continue
         code = c["code"]
         q = live_quotes.get(code) or {}
         dy = _safe_float(q.get("dy_pct"), np.nan)
         pe = _safe_float(q.get("pe_ttm"), np.nan)
-        has_local = (HS300_DIV_CACHE_DIR / f"kline_{code}.csv").exists() or (AH_CACHE_DIR / f"kline_{code}.csv").exists()
+        has_local = _has_local_kline(code)
         # Broad pre-filter: never miss any >=3% DY candidate while skipping clear growth/zero-div stocks
         keep = (
-            (sym in prev_syms)
+            (code in prio_set)
+            or (sym in prev_syms)
             or has_local
             or (np.isfinite(dy) and dy >= 2.0)
             or (np.isnan(dy) and np.isfinite(pe) and 0 < pe <= 28.0)
@@ -1144,12 +1186,17 @@ def fetch_hs300_reset_candidates(
         is_bank = bool(info.get("is_bank", ("银行" in sec or "银行" in name)))
         candidates.append(AssetSpec(code=code, symbol=sym, name=name, pool="HS300_DIV", sector=sec, is_bank=is_bank))
 
-    print(f"Info: [hs300_div] reset pre-filter {len(constituents)} -> {len(candidates)} candidate stocks ({time.time()-t0:.1f}s).")
+    candidates.sort(key=_cand_tier)
+    t_cnt = [sum(1 for sp in candidates if _cand_tier(sp) == k) for k in range(4)]
+    print(
+        f"Info: [hs300_div] reset pre-filter {len(constituents)} -> {len(candidates)} candidate stocks "
+        f"(tiers: held={t_cnt[0]}, prev_pool={t_cnt[1]}, cached={t_cnt[2]}, cold={t_cnt[3]}; {time.time()-t0:.1f}s)."
+    )
 
     def _fetch_one(spec: AssetSpec, *, prefer_em: bool = False, record_health: bool = False) -> tuple[str, dict[str, Any] | None]:
         if (time.time() - t0) > time_budget_sec:
             return spec.code, None
-        has_local_kl = (HS300_DIV_CACHE_DIR / f"kline_{spec.code}.csv").exists() or (AH_CACHE_DIR / f"kline_{spec.code}.csv").exists()
+        has_local_kl = _has_local_kline(spec.code)
         # Cold uncached candidates during bulk 140-stock reset use Yahoo 1-call 5y history FIRST (avoids 6-chunk TX/EM burst limits);
         # existing cached stocks keep authoritative TX->EM->YF incremental order.
         s_ord = ("em", "yf", "tx") if prefer_em else (("tx", "em", "yf") if has_local_kl else ("yf", "tx", "em"))
@@ -1181,12 +1228,10 @@ def fetch_hs300_reset_candidates(
     # Pass-2 sequential recovery sweep (EM -> Yahoo -> TX) for any transient failures
     still_failed: list[AssetSpec] = []
     if failed_specs and (time.time() - t0) < (time_budget_sec - 10):
+        failed_specs.sort(key=_cand_tier)
         print(f"Info: [hs300_div] reset pass-2 recovery sweep (EM->YF->TX) for {len(failed_specs)} failed stocks...")
         time.sleep(1.5)
-        with _CB_LOCK:
-            for h in ("tx_kline", "em_kline", "yf_kline"):
-                _HOST_FAILS.pop(h, None)
-                _HOST_COOLDOWN_UNTIL.pop(h, None)
+        reset_hs300_circuit_breakers()
         for sp in failed_specs:
             if (time.time() - t0) >= time_budget_sec:
                 still_failed.append(sp)
