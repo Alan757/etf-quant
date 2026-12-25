@@ -106,7 +106,7 @@ class TestHoldingsFirstPriority(unittest.TestCase):
         calls: list[str] = []
         dates = pd.date_range("2026-12-01", periods=5, freq="B").strftime("%Y-%m-%d").tolist()
 
-        def fake_fetch(code: str, use_cache: bool = True, refresh_tail: bool = False) -> pd.DataFrame:
+        def fake_fetch(code: str, use_cache: bool = True, refresh_tail: bool = False, is_held: bool = False) -> pd.DataFrame:
             calls.append(code)
             return pd.DataFrame({
                 "date": dates,
@@ -401,6 +401,161 @@ class TestGlobalAuditBugFixes(unittest.TestCase):
         out = dfet._stitch_chunks([c1, c2], adj="hfq")
         self.assertEqual(len(out), 3)
         self.assertEqual(float(out.iloc[-1]["close"]), 11.0)
+
+
+class TestHeldStockVipResilience(unittest.TestCase):
+    def setUp(self) -> None:
+        import etf_quant.data_health as dh
+
+        dh.reset_data_health()
+        hsf.reset_hs300_circuit_breakers()
+        ahf.reset_circuit_breakers()
+
+    def tearDown(self) -> None:
+        import etf_quant.data_health as dh
+
+        dh.reset_data_health()
+        hsf.reset_hs300_circuit_breakers()
+        ahf.reset_circuit_breakers()
+
+    def _make_kl(self, dates: list[str], close_val: float = 10.0) -> pd.DataFrame:
+        return pd.DataFrame({
+            "date": dates,
+            "raw_open": [close_val] * len(dates),
+            "raw_close": [close_val] * len(dates),
+            "raw_high": [close_val] * len(dates),
+            "raw_low": [close_val] * len(dates),
+            "volume": [1000.0] * len(dates),
+            "open": [close_val] * len(dates),
+            "close": [close_val] * len(dates),
+            "high": [close_val] * len(dates),
+            "low": [close_val] * len(dates),
+            "turnover": [close_val * 100000.0] * len(dates),
+        })
+
+    def test_held_stock_bypasses_open_circuit_breakers(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="vip_cb_"))
+        try:
+            dates = pd.date_range("2025-01-01", periods=220, freq="B").strftime("%Y-%m-%d").tolist()
+            old_kl = self._make_kl(dates[:-3], 10.0)
+            new_kl = self._make_kl(dates[-5:], 11.0)
+            (tmp / "kline_sz000651.csv").write_text(old_kl.to_csv(index=False), encoding="utf-8")
+
+            # Force all 3 kline circuit breakers OPEN
+            for h in ("tx_kline", "em_kline", "yf_kline"):
+                for _ in range(4):
+                    hsf._cb_fail(h, is_kline=True)
+            self.assertTrue(hsf._kline_cb_open("tx_kline"))
+            self.assertTrue(hsf._kline_cb_open("em_kline"))
+            self.assertTrue(hsf._kline_cb_open("yf_kline"))
+
+            with mock.patch.object(hsf, "HS300_DIV_CACHE_DIR", tmp), \
+                 mock.patch.object(hsf, "AH_CACHE_DIR", tmp / "empty_ah"), \
+                 mock.patch("etf_quant.hs300_div_fetcher.fetch_eastmoney_stock_kline", return_value=new_kl) as m_em, \
+                 mock.patch("etf_quant.hs300_div_fetcher._fetch_tencent_kline_chunk", side_effect=RuntimeError("tx down")), \
+                 mock.patch("etf_quant.hs300_div_fetcher.fetch_yahoo_stock_kline", side_effect=RuntimeError("yf down")):
+                # Non-held skips open circuit breakers completely
+                hsf.fetch_hs300_kline("sz000651", use_cache=True, is_held=False)
+                self.assertEqual(m_em.call_count, 0)
+
+                # Held VIP bypasses open circuit breakers and recovers via EM
+                res = hsf.fetch_hs300_kline("sz000651", use_cache=True, is_held=True)
+                self.assertEqual(m_em.call_count, 1)
+                self.assertEqual(str(res["date"].iloc[-1])[:10], dates[-1])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_held_stock_second_chance_recovery(self) -> None:
+        import etf_quant.data_health as dh
+
+        tmp = Path(tempfile.mkdtemp(prefix="vip_2nd_"))
+        try:
+            dates = pd.date_range("2025-01-01", periods=220, freq="B").strftime("%Y-%m-%d").tolist()
+            old_kl = self._make_kl(dates[:-3], 10.0)
+            new_kl = self._make_kl(dates[-5:], 12.0)
+            (tmp / "kline_sz000651.csv").write_text(old_kl.to_csv(index=False), encoding="utf-8")
+
+            yf_calls = [0]
+
+            def _yf_flaky(*a, **kw):
+                yf_calls[0] += 1
+                if yf_calls[0] == 1:
+                    raise RuntimeError("transient yf fail")
+                return new_kl
+
+            with mock.patch.object(hsf, "HS300_DIV_CACHE_DIR", tmp), \
+                 mock.patch.object(hsf, "AH_CACHE_DIR", tmp / "empty_ah"), \
+                 mock.patch("etf_quant.hs300_div_fetcher.time.sleep"), \
+                 mock.patch("etf_quant.hs300_div_fetcher._fetch_tencent_kline_chunk", side_effect=RuntimeError("tx down")), \
+                 mock.patch("etf_quant.hs300_div_fetcher.fetch_eastmoney_stock_kline", side_effect=RuntimeError("em down")), \
+                 mock.patch("etf_quant.hs300_div_fetcher.fetch_yahoo_stock_kline", side_effect=_yf_flaky):
+                res = hsf.fetch_hs300_kline("sz000651", use_cache=True, is_held=True)
+
+            self.assertEqual(yf_calls[0], 2)
+            self.assertEqual(str(res["date"].iloc[-1])[:10], dates[-1])
+            self.assertTrue(dh.summarize_data_health()["ok"])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_single_held_stock_failure_escalates_to_urgent(self) -> None:
+        import etf_quant.data_health as dh
+
+        tmp = Path(tempfile.mkdtemp(prefix="vip_urg_"))
+        try:
+            dates = pd.date_range("2025-01-01", periods=220, freq="B").strftime("%Y-%m-%d").tolist()
+            old_kl = self._make_kl(dates[:-3], 10.0)
+            (tmp / "kline_sz000651.csv").write_text(old_kl.to_csv(index=False), encoding="utf-8")
+
+            with mock.patch.object(hsf, "HS300_DIV_CACHE_DIR", tmp), \
+                 mock.patch.object(hsf, "AH_CACHE_DIR", tmp / "empty_ah"), \
+                 mock.patch("etf_quant.hs300_div_fetcher.time.sleep"), \
+                 mock.patch("etf_quant.hs300_div_fetcher._fetch_tencent_kline_chunk", side_effect=RuntimeError("tx down")), \
+                 mock.patch("etf_quant.hs300_div_fetcher.fetch_eastmoney_stock_kline", side_effect=RuntimeError("em down")), \
+                 mock.patch("etf_quant.hs300_div_fetcher.fetch_yahoo_stock_kline", side_effect=RuntimeError("yf down")):
+                # Non-held single failure stays WARN (below batch threshold of 3)
+                dh.reset_data_health()
+                hsf.fetch_hs300_kline("sz000651", use_cache=True, is_held=False)
+                h_non = dh.summarize_data_health()
+                self.assertFalse(h_non["urgent_send"])
+                self.assertEqual(h_non["warn_count"], 1)
+
+                # Held single failure escalates IMMEDIATELY to urgent ERROR
+                dh.reset_data_health()
+                hsf.fetch_hs300_kline("sz000651", use_cache=True, is_held=True)
+                h_vip = dh.summarize_data_health()
+                self.assertTrue(h_vip["urgent_send"])
+                self.assertEqual(h_vip["urgent_count"], 1)
+                self.assertIn("主力持仓", h_vip["issues"][0]["title"])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_live_quote_third_source_eastmoney_fallback(self) -> None:
+        import etf_quant.data_health as dh
+
+        em_hit = {"sz000651": {"code": "sz000651", "price": 39.58, "quote_date": "2026-12-25", "source": "eastmoney"}}
+        with mock.patch("etf_quant.hs300_div_fetcher.requests.get", side_effect=RuntimeError("tx+sina down")), \
+             mock.patch("etf_quant.hs300_div_fetcher.fetch_eastmoney_realtime_quotes", return_value=em_hit) as m_em:
+            q = hsf.fetch_tencent_batch_quotes(["sz000651"], priority_codes=["sz000651"])
+            self.assertEqual(q["sz000651"]["source"], "eastmoney")
+            self.assertEqual(q["sz000651"]["price"], 39.58)
+            m_em.assert_called_once()
+            self.assertTrue(dh.summarize_data_health()["ok"])
+
+        # All 3 sources fail on a single held stock -> immediate urgent alert
+        dh.reset_data_health()
+        with mock.patch("etf_quant.hs300_div_fetcher.requests.get", side_effect=RuntimeError("all down")), \
+             mock.patch("etf_quant.hs300_div_fetcher.fetch_eastmoney_realtime_quotes", return_value={}):
+            hsf.fetch_tencent_batch_quotes(["sz000651"], priority_codes=["sz000651"])
+        h = dh.summarize_data_health()
+        self.assertTrue(h["urgent_send"])
+        self.assertIn("主力持仓", h["issues"][0]["title"])
+
+    def test_anti_garbage_kline_rejects_zero_or_nan(self) -> None:
+        self.assertFalse(dfet._is_valid_kline_tail(None))
+        self.assertFalse(dfet._is_valid_kline_tail(pd.DataFrame()))
+        self.assertFalse(dfet._is_valid_kline_tail(pd.DataFrame({"close": [10.0, 0.0], "raw_close": [10.0, 10.0]})))
+        self.assertFalse(dfet._is_valid_kline_tail(pd.DataFrame({"close": [10.0, 10.0], "raw_close": [10.0, float("nan")]})))
+        self.assertTrue(dfet._is_valid_kline_tail(pd.DataFrame({"close": [10.0, 10.5], "raw_close": [10.0, 10.5]})))
 
 
 if __name__ == "__main__":

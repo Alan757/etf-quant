@@ -275,7 +275,119 @@ def _fetch_sina_plus_eastmoney_history(code: str, symbol: str | None = None) -> 
     return out
 
 
-def fetch_etf_history(code: str, use_cache: bool = True, refresh_tail: bool = False) -> pd.DataFrame:
+def _is_valid_kline_tail(df: pd.DataFrame | None) -> bool:
+    """Reject empty/NaN/zero/negative kline tails before overwriting local cache."""
+    if df is None or df.empty:
+        return False
+    last = df.iloc[-1]
+    if "close" in df.columns:
+        c = pd.to_numeric(last["close"], errors="coerce")
+        if not (np.isfinite(c) and float(c) > 0.0):
+            return False
+    if "raw_close" in df.columns:
+        rc = pd.to_numeric(last["raw_close"], errors="coerce")
+        if not (np.isfinite(rc) and float(rc) > 0.0):
+            return False
+    return True
+
+
+def fetch_eastmoney_realtime_quotes(codes: Iterable[str]) -> dict[str, dict]:
+    """Third independent live quote source via Eastmoney push2 stock/get (A-shares & ETFs)."""
+    quotes: dict[str, dict] = {}
+    for code in codes:
+        c = str(code).strip().lower()
+        try:
+            secid = _code_to_em_secid(c)
+        except Exception:
+            continue
+        try:
+            _throttle_host("em_quote", 0.08)
+            url = (
+                "https://push2.eastmoney.com/api/qt/stock/get"
+                f"?secid={secid}&fltt=2&fields=f43,f44,f45,f46,f47,f48,f51,f52,f57,f58,f60,f86,f170"
+            )
+            payload = _request_with_retry(
+                url,
+                headers={"Referer": "https://quote.eastmoney.com/"},
+                timeout=8,
+                retries=2,
+            ).json()
+            d = payload.get("data") or {}
+            px = float(d.get("f43") or 0.0)
+            if not (np.isfinite(px) and px > 0.0):
+                continue
+            prev_c = float(d.get("f60") or 0.0)
+            open_p = float(d.get("f46") or px)
+            high_p = float(d.get("f44") or px)
+            low_p = float(d.get("f45") or px)
+            vol_lots = float(d.get("f47") or 0.0)
+            amt_rmb = float(d.get("f48") or 0.0)
+            up_lim = float(d.get("f51") or 0.0)
+            dn_lim = float(d.get("f52") or 0.0)
+            chg_pct = float(d.get("f170") or (((px / prev_c) - 1.0) * 100.0 if prev_c > 0 else 0.0))
+            ts_val = d.get("f86")
+            if ts_val:
+                dt_obj = datetime.fromtimestamp(int(ts_val), BJT)
+                q_date = dt_obj.strftime("%Y-%m-%d")
+                ts_raw = dt_obj.strftime("%Y%m%d%H%M%S")
+            else:
+                q_date = datetime.now(BJT).strftime("%Y-%m-%d")
+                ts_raw = datetime.now(BJT).strftime("%Y%m%d%H%M%S")
+            last_nav = 0.0
+            prem_pct = 0.0
+            nav_cache = DATA_CACHE_DIR / f"nav_{c[2:]}.csv"
+            if nav_cache.exists() and px > 0:
+                try:
+                    ndf = pd.read_csv(nav_cache)
+                    if not ndf.empty and "dwjz" in ndf.columns:
+                        last_nav = float(ndf["dwjz"].iloc[-1])
+                        if last_nav > 0:
+                            prem_pct = ((px / last_nav) - 1.0) * 100.0
+                except Exception:
+                    pass
+            quotes[c] = {
+                "code": c,
+                "symbol": str(d.get("f57") or c[2:]),
+                "name": str(d.get("f58") or c),
+                "price": px,
+                "prev_close": prev_c,
+                "open": open_p,
+                "high": high_p,
+                "low": low_p,
+                "bid1": px,
+                "ask1": px,
+                "chg_pct": round(chg_pct, 2),
+                "volume": vol_lots,
+                "volume_lots": vol_lots,
+                "turnover": amt_rmb,
+                "turnover_wan": amt_rmb / 10000.0,
+                "turnover_rmb": amt_rmb,
+                "up_limit": up_lim,
+                "down_limit": dn_lim,
+                "total_shares": 0.0,
+                "premium_pct": round(float(prem_pct), 2),
+                "iopv": 0.0,
+                "last_nav": last_nav,
+                "pe_ttm": np.nan,
+                "pb": np.nan,
+                "dy_pct": np.nan,
+                "mkt_cap_yi": np.nan,
+                "quote_ts": ts_raw,
+                "quote_date": q_date,
+                "source": "eastmoney",
+            }
+        except Exception as exc:
+            print(f"Warning: Eastmoney live quote failed for {c}: {exc}")
+    return quotes
+
+
+def fetch_etf_history(
+    code: str,
+    use_cache: bool = True,
+    refresh_tail: bool = False,
+    *,
+    is_held: bool = False,
+) -> pd.DataFrame:
     """Fetch complete daily unadjusted + backward-adjusted (hfq) history for one ETF."""
     ensure_dirs()
     cache_path = DATA_CACHE_DIR / f"{code}.csv"
@@ -335,19 +447,40 @@ def fetch_etf_history(code: str, use_cache: bool = True, refresh_tail: bool = Fa
                     )
 
         df["turnover"] = df["raw_close"] * df["volume"] * 100.0
+        if not _is_valid_kline_tail(df):
+            raise ValueError(f"Sanity check failed for {code}: invalid tail close/raw_close")
         df.to_csv(cache_path, index=False)
         return df
     except Exception as exc:
+        if is_held:
+            # VIP 2nd-chance retry via Sina+Eastmoney after brief cooldown
+            try:
+                time.sleep(1.5)
+                df2 = _fetch_sina_plus_eastmoney_history(code)
+                df2 = df2[df2["date"] >= DATA_START_DATE].sort_values("date").reset_index(drop=True)
+                df2["turnover"] = df2["raw_close"] * df2["volume"] * 100.0
+                if _is_valid_kline_tail(df2):
+                    df2.to_csv(cache_path, index=False)
+                    print(f"Info: [VIP held ETF] {code} recovered via 2nd-chance Sina+EM fetch.")
+                    return df2
+            except Exception as exc2:
+                exc = exc2
         if cached_df is not None:
             print(f"Warning: refresh failed for {code}, falling back to cached CSV: {exc}")
             last_dt = str(cached_df["date"].iloc[-1])[:10]
             stale = is_date_stale(last_dt, expected_dt, max_lag_days=3)
+            urg = bool(is_held or stale)
+            title = (
+                "🚨主力持仓ETF日K更新失败"
+                if is_held
+                else ("ETF 日K线更新失败" + ("（缓存已陈旧）" if stale else ""))
+            )
             record_data_issue(
-                "ERROR" if stale else "WARN",
+                "ERROR" if urg else "WARN",
                 "etf_kline",
-                "ETF 日K线更新失败" + ("（缓存已陈旧）" if stale else ""),
+                title,
                 f"{code} K线刷新失败({str(exc)[:100]})；已回退缓存({last_dt})",
-                urgent=stale,
+                urgent=urg,
                 item_key=code,
             )
             return cached_df
@@ -575,9 +708,17 @@ def fetch_realtime_quotes(codes: Iterable[str] | None = None) -> dict[str, dict]
         print(f"Warning: Tencent realtime quotes failed, falling back to Sina: {exc}")
         quotes = {}
 
-    if not quotes:
-        print("Info: Fetching realtime quotes via Sina fallback...")
-        quotes = _fetch_realtime_quotes_sina(target_codes)
+    missing = [c for c in target_codes if c not in quotes or quotes[c].get("price", 0.0) <= 0]
+    if missing:
+        print(f"Info: Fetching {len(missing)} missing live quote(s) via Sina fallback...")
+        try:
+            quotes.update(_fetch_realtime_quotes_sina(missing))
+        except Exception as exc:
+            print(f"Warning: Sina realtime quotes fallback failed: {exc}")
+    still_missing = [c for c in target_codes if c not in quotes or quotes[c].get("price", 0.0) <= 0]
+    if still_missing:
+        print(f"Info: Fetching {len(still_missing)} missing live quote(s) via 3rd-source Eastmoney push2...")
+        quotes.update(fetch_eastmoney_realtime_quotes(still_missing))
     return quotes
 
 
@@ -607,7 +748,12 @@ def load_market_panel(
     )
     hist_map: dict[str, pd.DataFrame] = {}
     for code in fetch_order:
-        hist_map[code] = fetch_etf_history(code, use_cache=use_cache, refresh_tail=refresh_tail)
+        hist_map[code] = fetch_etf_history(
+            code,
+            use_cache=use_cache,
+            refresh_tail=refresh_tail,
+            is_held=(code in prio_set),
+        )
 
     cal_dates = pd.Index(hist_map["sh510300"]["date"].unique(), name="date").sort_values()
 

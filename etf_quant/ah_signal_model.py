@@ -1093,7 +1093,7 @@ def evaluate_live_ah_signals(
     live_quotes: dict[str, dict[str, Any]] = {}
     if use_live_quotes:
         try:
-            live_quotes = fetch_ah_live_quotes()
+            live_quotes = fetch_ah_live_quotes(priority_codes=eff_priority)
         except Exception as exc:
             print(f"Warning: live A-share quotes fetch failed, using latest cached close: {exc}")
 

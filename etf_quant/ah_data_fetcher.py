@@ -31,7 +31,9 @@ import requests
 from etf_quant.config import DATA_CACHE_DIR, ensure_dirs
 from etf_quant.data_fetcher import (
     _fetch_tencent_kline_chunk,
+    _is_valid_kline_tail,
     _stitch_chunks,
+    fetch_eastmoney_realtime_quotes,
     fetch_eastmoney_stock_kline,
     fetch_yahoo_stock_kline,
     merge_kline_with_hfq_seam,
@@ -617,7 +619,13 @@ def _kline_cb_open(host: str, threshold: int | None = None) -> bool:
     return _circuit_open(host, threshold=(KLINE_CB_THRESHOLD if threshold is None else threshold))
 
 
-def fetch_stock_kline(code: str, use_cache: bool = True, start_date: str = "2017-01-01") -> pd.DataFrame:
+def fetch_stock_kline(
+    code: str,
+    use_cache: bool = True,
+    start_date: str = "2017-01-01",
+    *,
+    is_held: bool = False,
+) -> pd.DataFrame:
     """Fetch daily raw + hfq OHLCV + turnover for an A-share (TX -> EM push2his) or HK stock."""
     ensure_ah_dirs()
     cache_path = AH_CACHE_DIR / f"kline_{code}.csv"
@@ -643,104 +651,122 @@ def fetch_stock_kline(code: str, use_cache: bool = True, start_date: str = "2017
 
     df_new: pd.DataFrame | None = None
     errors: list[str] = []
+    cached_last = str(cached_df["date"].iloc[-1])[:10] if (cached_df is not None and not cached_df.empty) else ""
 
-    # Primary: Tencent fqkline (throttled, separate circuit breaker threshold=4)
-    if not _kline_cb_open("tx_kline"):
-        try:
-            raw_chunks = []
-            hfq_chunks = []
-            for s_date, e_date in ranges:
-                c_raw = _fetch_tencent_kline_chunk(code, s_date, e_date, "")
-                if not c_raw.empty:
-                    raw_chunks.append(c_raw)
-                if not is_hk:
-                    c_hfq = _fetch_tencent_kline_chunk(code, s_date, e_date, "hfq")
-                    if not c_hfq.empty:
-                        hfq_chunks.append(c_hfq)
-                time.sleep(0.15)
-            if raw_chunks:
-                df_raw = _stitch_chunks(raw_chunks, adj="")
-                if is_hk:
-                    df_new = df_raw.rename(
-                        columns={"open": "raw_open", "close": "raw_close", "high": "raw_high", "low": "raw_low"}
-                    )
-                    df_new["open"] = df_new["raw_open"]
-                    df_new["close"] = df_new["raw_close"]
-                    df_new["high"] = df_new["raw_high"]
-                    df_new["low"] = df_new["raw_low"]
-                    df_new["turnover"] = df_new["raw_close"] * df_new["volume"]
-                else:
-                    df_hfq = _stitch_chunks(hfq_chunks, adj="hfq")
-                    df_new = pd.merge(
-                        df_raw.rename(
-                            columns={"open": "raw_open", "close": "raw_close", "high": "raw_high", "low": "raw_low"}
-                        ),
-                        df_hfq[["date", "open", "close", "high", "low"]],
-                        on="date",
-                        how="inner",
-                    )
-                    # Tencent A-share volume is in lots (100 shares)
-                    df_new["turnover"] = df_new["raw_close"] * df_new["volume"] * 100.0
-                _record_host_ok("tx_kline")
-            else:
-                errors.append("TX: empty")
-        except Exception as exc:
-            _record_host_fail("tx_kline", is_kline=True)
-            errors.append(f"TX: {str(exc)[:80]}")
-    else:
-        errors.append("TX: circuit open")
+    def _try_ah_kline_pass(src_seq: tuple[str, ...]) -> pd.DataFrame | None:
+        for src in src_seq:
+            if src == "tx":
+                if (not is_held) and _kline_cb_open("tx_kline"):
+                    errors.append("TX: circuit open")
+                    continue
+                try:
+                    raw_chunks = []
+                    hfq_chunks = []
+                    for s_date, e_date in ranges:
+                        c_raw = _fetch_tencent_kline_chunk(code, s_date, e_date, "")
+                        if not c_raw.empty:
+                            raw_chunks.append(c_raw)
+                        if not is_hk:
+                            c_hfq = _fetch_tencent_kline_chunk(code, s_date, e_date, "hfq")
+                            if not c_hfq.empty:
+                                hfq_chunks.append(c_hfq)
+                        time.sleep(0.15)
+                    if raw_chunks:
+                        df_raw = _stitch_chunks(raw_chunks, adj="")
+                        if is_hk:
+                            cand = df_raw.rename(
+                                columns={"open": "raw_open", "close": "raw_close", "high": "raw_high", "low": "raw_low"}
+                            )
+                            cand["open"] = cand["raw_open"]
+                            cand["close"] = cand["raw_close"]
+                            cand["high"] = cand["raw_high"]
+                            cand["low"] = cand["raw_low"]
+                            cand["turnover"] = cand["raw_close"] * cand["volume"]
+                        else:
+                            df_hfq = _stitch_chunks(hfq_chunks, adj="hfq")
+                            cand = pd.merge(
+                                df_raw.rename(
+                                    columns={"open": "raw_open", "close": "raw_close", "high": "raw_high", "low": "raw_low"}
+                                ),
+                                df_hfq[["date", "open", "close", "high", "low"]],
+                                on="date",
+                                how="inner",
+                            )
+                            cand["turnover"] = cand["raw_close"] * cand["volume"] * 100.0
+                        if not _is_valid_kline_tail(cand):
+                            errors.append("TX: bad_tail")
+                            continue
+                        _record_host_ok("tx_kline")
+                        return cand
+                    errors.append("TX: empty")
+                except Exception as exc:
+                    _record_host_fail("tx_kline", is_kline=True)
+                    errors.append(f"TX: {str(exc)[:80]}")
+            elif src == "em" and (not is_hk):
+                if (not is_held) and _kline_cb_open("em_kline"):
+                    errors.append("EM: circuit open")
+                    continue
+                try:
+                    df_em = fetch_eastmoney_stock_kline(code, tail_start, end_s)
+                    if not df_em.empty and _is_valid_kline_tail(df_em):
+                        _record_host_ok("em_kline")
+                        print(f"Info: [ah] kline for {code} fetched via backup Eastmoney push2his API.")
+                        return df_em
+                    errors.append("EM: empty_or_bad_tail")
+                except Exception as exc:
+                    _record_host_fail("em_kline", is_kline=True)
+                    errors.append(f"EM: {str(exc)[:80]}")
+            elif src == "yf" and (not is_hk):
+                if (not is_held) and _kline_cb_open("yf_kline"):
+                    errors.append("YF: circuit open")
+                    continue
+                try:
+                    df_yf = fetch_yahoo_stock_kline(code, tail_start, end_s)
+                    if not df_yf.empty and _is_valid_kline_tail(df_yf):
+                        _record_host_ok("yf_kline")
+                        print(f"Info: [ah] kline for {code} fetched via backup Yahoo Finance API.")
+                        return df_yf
+                    errors.append("YF: empty_or_bad_tail")
+                except Exception as exc:
+                    _record_host_fail("yf_kline", is_kline=True)
+                    errors.append(f"YF: {str(exc)[:80]}")
+        return None
 
-    # Backup for A-shares: Eastmoney push2his (raw + hfq)
-    if (df_new is None or df_new.empty) and (not is_hk) and (not _kline_cb_open("em_kline")):
-        try:
-            df_em = fetch_eastmoney_stock_kline(code, tail_start, end_s)
-            if not df_em.empty:
-                df_new = df_em
-                _record_host_ok("em_kline")
-                print(f"Info: [ah] kline for {code} fetched via backup Eastmoney push2his API.")
-        except Exception as exc:
-            _record_host_fail("em_kline", is_kline=True)
-            errors.append(f"EM: {str(exc)[:80]}")
-
-    # Backup 2 for A-shares: Yahoo Finance v8 chart API
-    if (df_new is None or df_new.empty) and (not is_hk) and (not _kline_cb_open("yf_kline")):
-        try:
-            df_yf = fetch_yahoo_stock_kline(code, tail_start, end_s)
-            if not df_yf.empty:
-                df_new = df_yf
-                _record_host_ok("yf_kline")
-                print(f"Info: [ah] kline for {code} fetched via backup Yahoo Finance API.")
-        except Exception as exc:
-            _record_host_fail("yf_kline", is_kline=True)
-            errors.append(f"YF: {str(exc)[:80]}")
+    df_new = _try_ah_kline_pass(("tx", "em", "yf"))
+    if (df_new is None or df_new.empty) and is_held and (not is_hk):
+        time.sleep(1.5)
+        df_new = _try_ah_kline_pass(("yf", "em", "tx"))
+        if df_new is not None and not df_new.empty:
+            print(f"Info: [ah] [VIP held] kline for {code} recovered on 2nd-chance retry.")
 
     if df_new is not None and not df_new.empty:
         df = merge_kline_with_hfq_seam(cached_df, df_new) if not is_hk else (
             pd.concat([cached_df, df_new], ignore_index=True).drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
             if cached_df is not None else df_new.sort_values("date").reset_index(drop=True)
         )
-        df = df[df["date"] >= start_date].reset_index(drop=True)
-        df.to_csv(cache_path, index=False)
-        return df
+        if _is_valid_kline_tail(df) and ((not cached_last) or str(df["date"].iloc[-1])[:10] >= cached_last):
+            df = df[df["date"] >= start_date].reset_index(drop=True)
+            df.to_csv(cache_path, index=False)
+            return df
 
     if cached_df is not None:
         err_s = "; ".join(errors) or "unknown"
         print(f"Warning: kline refresh failed for {code}, using cache: {err_s}")
         record_data_issue(
-            "WARN",
+            "ERROR" if is_held else "WARN",
             "ah_kline",
-            "策略④ 个股日K线更新失败",
-            f"{code} K线双源刷新失败({err_s[:100]})，已回退本地旧缓存",
-            urgent=False,
+            "🚨策略④ 持仓日K更新失败" if is_held else "策略④ 个股日K线更新失败",
+            f"{code} K线三源刷新失败({err_s[:100]})，已回退本地旧缓存",
+            urgent=bool(is_held),
             item_key=code,
         )
         return cached_df[cached_df["date"] >= start_date].reset_index(drop=True)
     raise RuntimeError(f"K-line fetch failed for {code}: {'; '.join(errors)}")
 
 
-def _fetch_a_dividends_sina(symbol: str) -> pd.DataFrame:
+def _fetch_a_dividends_sina(symbol: str, *, bypass_cb: bool = False) -> pd.DataFrame:
     """Backup 1: Sina Finance ShareBonus HTML table (per-10-shares cash dividend)."""
-    if _circuit_open("sina"):
+    if (not bypass_cb) and _circuit_open("sina"):
         raise RuntimeError("Circuit open for sina")
     url = f"https://vip.stock.finance.sina.com.cn/corp/go.php/vISSUE_ShareBonus/stockid/{symbol}.phtml"
     try:
@@ -778,9 +804,9 @@ def _fetch_a_dividends_sina(symbol: str) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=["report_date", "notice_date", "ex_date", "dps_rmb"])
 
 
-def _fetch_a_dividends_yahoo(symbol: str) -> pd.DataFrame:
+def _fetch_a_dividends_yahoo(symbol: str, *, bypass_cb: bool = False) -> pd.DataFrame:
     """Backup 2: Yahoo Finance US-hosted JSON dividend events (.SS / .SZ)."""
-    if _circuit_open("yahoo"):
+    if (not bypass_cb) and _circuit_open("yahoo"):
         raise RuntimeError("Circuit open for yahoo")
     ysym = _symbol_to_yahoo(symbol)
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ysym}?range=10y&interval=1d&events=div"
@@ -815,7 +841,7 @@ def _fetch_a_dividends_yahoo(symbol: str) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=["report_date", "notice_date", "ex_date", "dps_rmb"])
 
 
-def fetch_a_dividends(symbol: str, use_cache: bool = True) -> pd.DataFrame:
+def fetch_a_dividends(symbol: str, use_cache: bool = True, *, is_held: bool = False) -> pd.DataFrame:
     """Fetch historical A-share cash dividend payouts with multi-source failover (EM -> Sina -> Yahoo -> cache)."""
     ensure_ah_dirs()
     cache_path = AH_CACHE_DIR / f"div_{symbol}.csv"
@@ -868,7 +894,7 @@ def fetch_a_dividends(symbol: str, use_cache: bool = True) -> pd.DataFrame:
     # Backup 1: Sina Finance ShareBonus
     if df_new is None or df_new.empty:
         try:
-            df_new = _fetch_a_dividends_sina(symbol)
+            df_new = _fetch_a_dividends_sina(symbol, bypass_cb=is_held)
             preserve_cached_report_date = True
             print(f"Info: dividends for {symbol} fetched via backup Sina API.")
         except Exception as exc:
@@ -877,7 +903,7 @@ def fetch_a_dividends(symbol: str, use_cache: bool = True) -> pd.DataFrame:
     # Backup 2: Yahoo Finance US-hosted API
     if df_new is None or df_new.empty:
         try:
-            df_new = _fetch_a_dividends_yahoo(symbol)
+            df_new = _fetch_a_dividends_yahoo(symbol, bypass_cb=is_held)
             preserve_cached_report_date = True
             print(f"Info: dividends for {symbol} fetched via backup Yahoo API.")
         except Exception as exc:
@@ -897,20 +923,20 @@ def fetch_a_dividends(symbol: str, use_cache: bool = True) -> pd.DataFrame:
     if cached_df is not None:
         print(f"Warning: all dividend sources failed for {symbol} ({' | '.join(errors)}), using cache.")
         record_data_issue(
-            "WARN",
+            "ERROR" if is_held else "WARN",
             "ah_div",
-            "策略④ 个股分红记录更新失败",
+            "🚨策略④ 持仓分红更新失败" if is_held else "策略④ 个股分红记录更新失败",
             f"{symbol} 三大源均失败({' | '.join(errors)[:100]})，已回退本地旧缓存",
-            urgent=False,
+            urgent=bool(is_held),
             item_key=symbol,
         )
         return cached_df
     return pd.DataFrame(columns=["report_date", "notice_date", "ex_date", "dps_rmb"])
 
 
-def _fetch_a_financials_em_f10(symbol: str) -> pd.DataFrame:
+def _fetch_a_financials_em_f10(symbol: str, *, bypass_cb: bool = False) -> pd.DataFrame:
     """Backup 1: Eastmoney F10 alternate host (includes exact NOTICE_DATE)."""
-    if _circuit_open("em_f10"):
+    if (not bypass_cb) and _circuit_open("em_f10"):
         raise RuntimeError("Circuit open for em_f10")
     secucode = _symbol_to_em_secucode(symbol)
     url = f"https://emweb.securities.eastmoney.com/PC_HSF10/NewFinanceAnalysis/ZYZBAjaxNew?type=0&code={secucode}"
@@ -953,9 +979,9 @@ def _fetch_a_financials_em_f10(symbol: str) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=cols)
 
 
-def _fetch_a_financials_sina(symbol: str) -> pd.DataFrame:
+def _fetch_a_financials_sina(symbol: str, *, bypass_cb: bool = False) -> pd.DataFrame:
     """Backup 2: Sina Finance FinancialGuideLine HTML (conservative rep + 60d notice_date)."""
-    if _circuit_open("sina"):
+    if (not bypass_cb) and _circuit_open("sina"):
         raise RuntimeError("Circuit open for sina")
     url = f"https://vip.stock.finance.sina.com.cn/corp/go.php/vFD_FinancialGuideLine/stockid/{symbol}/displaytype/4.phtml"
     try:
@@ -1022,7 +1048,7 @@ def _fetch_a_financials_sina(symbol: str) -> pd.DataFrame:
     return pd.DataFrame(rows, columns=cols)
 
 
-def fetch_a_financials(symbol: str, use_cache: bool = True) -> pd.DataFrame:
+def fetch_a_financials(symbol: str, use_cache: bool = True, *, is_held: bool = False) -> pd.DataFrame:
     """Fetch quarterly A-share financials with multi-source failover (EM -> EM F10 -> Sina -> cache)."""
     ensure_ah_dirs()
     cache_path = AH_CACHE_DIR / f"fin_a_{symbol}.csv"
@@ -1080,7 +1106,7 @@ def fetch_a_financials(symbol: str, use_cache: bool = True) -> pd.DataFrame:
     # Backup 1: Eastmoney F10 alternate host
     if df_new is None or df_new.empty:
         try:
-            df_new = _fetch_a_financials_em_f10(symbol)
+            df_new = _fetch_a_financials_em_f10(symbol, bypass_cb=is_held)
             preserve_cached_notice = True
             print(f"Info: financials for {symbol} fetched via backup EM F10 API.")
         except Exception as exc:
@@ -1089,7 +1115,7 @@ def fetch_a_financials(symbol: str, use_cache: bool = True) -> pd.DataFrame:
     # Backup 2: Sina Finance FinancialGuideLine
     if df_new is None or df_new.empty:
         try:
-            df_new = _fetch_a_financials_sina(symbol)
+            df_new = _fetch_a_financials_sina(symbol, bypass_cb=is_held)
             preserve_cached_notice = True
             print(f"Info: financials for {symbol} fetched via backup Sina API.")
         except Exception as exc:
@@ -1109,11 +1135,11 @@ def fetch_a_financials(symbol: str, use_cache: bool = True) -> pd.DataFrame:
     if cached_df is not None:
         print(f"Warning: all financial sources failed for {symbol} ({' | '.join(errors)}), using cache.")
         record_data_issue(
-            "WARN",
+            "ERROR" if is_held else "WARN",
             "ah_fin",
-            "策略④ 个股财报更新失败",
+            "🚨策略④ 持仓财报更新失败" if is_held else "策略④ 个股财报更新失败",
             f"{symbol} 三大源均失败({' | '.join(errors)[:100]})，已回退本地旧缓存",
-            urgent=False,
+            urgent=bool(is_held),
             item_key=symbol,
         )
         return cached_df
@@ -1224,8 +1250,12 @@ def _fetch_ah_live_quotes_sina(codes: list[str]) -> dict[str, dict[str, Any]]:
     return quotes
 
 
-def fetch_ah_live_quotes(codes: list[str] | None = None) -> dict[str, dict[str, Any]]:
-    """Fetch batch live quotes via Tencent qt.gtimg.cn with automatic fallback to Sina hq.sinajs.cn."""
+def fetch_ah_live_quotes(
+    codes: list[str] | None = None,
+    *,
+    priority_codes: Iterable[str] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Fetch batch live quotes (TX -> Sina -> EM push2) with single-stock urgent alert on held misses."""
     target = codes if codes is not None else [a.code for a in ALL_AH_ASSETS]
     quotes: dict[str, dict[str, Any]] = {}
     try:
@@ -1298,13 +1328,29 @@ def fetch_ah_live_quotes(codes: list[str] | None = None) -> dict[str, dict[str, 
                 quotes.update(sina_q)
         except Exception as exc:
             print(f"Warning: Sina live quotes backup also failed: {exc}")
+    missing2 = [c for c in target if c not in quotes or quotes[c].get("price", 0.0) <= 0]
+    if missing2:
+        em_q = fetch_eastmoney_realtime_quotes(missing2)
+        if em_q:
+            print(f"Info: filled {len(em_q)} live quote(s) via 3rd-source Eastmoney push2.")
+            quotes.update(em_q)
     still_missing = [c for c in target if c not in quotes or quotes[c].get("price", 0.0) <= 0]
-    if len(still_missing) >= 2:
+    prio_set = {str(c) for c in (priority_codes or []) if c}
+    held_missing = [c for c in still_missing if c in prio_set]
+    if held_missing:
+        record_data_issue(
+            "ERROR",
+            "ah_live_quotes",
+            f"🚨策略④ 持仓实时行情缺失({len(held_missing)}只)",
+            f"TX+Sina+EM三源均未返回持仓有效价格: {','.join(held_missing)}",
+            urgent=True,
+        )
+    elif len(still_missing) >= 2:
         record_data_issue(
             "ERROR",
             "ah_live_quotes",
             f"策略④ 实时行情缺失({len(still_missing)}只)",
-            f"Tencent+Sina均未返回有效价格: {','.join(still_missing[:8])}",
+            f"TX+Sina+EM均未返回有效价格: {','.join(still_missing[:8])}",
             urgent=True,
         )
     elif len(still_missing) == 1:
@@ -1331,11 +1377,12 @@ def load_all_ah_datasets(
 
     assets: dict[str, dict[str, Any]] = {}
     for spec in ordered_specs:
+        held_flag = spec.code in prio_set
         assets[spec.code] = {
             "spec": spec,
-            "kline": fetch_stock_kline(spec.code, use_cache=use_cache),
-            "dividends": fetch_a_dividends(spec.symbol, use_cache=use_cache),
-            "financials": fetch_a_financials(spec.symbol, use_cache=use_cache),
+            "kline": fetch_stock_kline(spec.code, use_cache=use_cache, is_held=held_flag),
+            "dividends": fetch_a_dividends(spec.symbol, use_cache=use_cache, is_held=held_flag),
+            "financials": fetch_a_financials(spec.symbol, use_cache=use_cache, is_held=held_flag),
         }
 
     return {

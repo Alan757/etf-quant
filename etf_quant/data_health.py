@@ -116,7 +116,12 @@ def summarize_data_health() -> dict[str, Any]:
             is_urg = any_urg or (count >= BATCH_URGENT_THRESHOLD)
             sev = "ERROR" if (is_urg or any(x["severity"] == "ERROR" for x in items)) else "WARN"
             base_title = BATCH_COMPONENTS[comp]
-            title = f"{base_title}({count}只)" if count > 1 else base_title
+            if count == 1 and any_urg and items[0].get("title"):
+                title = str(items[0]["title"])
+            elif any_urg and any("持仓" in str(x.get("title", "")) for x in items):
+                title = f"🚨{base_title}（含主力持仓，共{count}只）"
+            else:
+                title = f"{base_title}({count}只)" if count > 1 else base_title
             first_detail = items[0]["detail"]
             if count == 1:
                 detail = first_detail
