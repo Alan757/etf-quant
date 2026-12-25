@@ -674,15 +674,16 @@ def fetch_hs300_kline(code: str, use_cache: bool = True, *, prefer_em: bool = Fa
     if use_cache and cached_df is not None and len(cached_df) >= 200 and hs_last >= prev_biz:
         return cached_df
 
-    # Layer 2: reuse fresh AH cache (saves 16+ network requests for overlapping leaders)
+    # Layer 2: reuse fresh AH cache (merge via hfq seam so longer HS300 history is never truncated)
     if use_cache:
         ah_df = _read_kline(ah_path)
         if ah_df is not None and len(ah_df) >= 200:
             ah_last = str(ah_df["date"].iloc[-1])[:10]
             if ah_last >= prev_biz and ah_last > hs_last:
-                ah_df = normalize_kline_turnover(ah_df)
-                ah_df.to_csv(hs_path, index=False)
-                return ah_df
+                merged_ah = merge_kline_with_hfq_seam(cached_df, ah_df) if cached_df is not None else ah_df
+                merged_ah = normalize_kline_turnover(merged_ah)
+                merged_ah.to_csv(hs_path, index=False)
+                return merged_ah
             if cached_df is None or len(cached_df) < 200:
                 cached_df = ah_df
                 hs_last = ah_last
