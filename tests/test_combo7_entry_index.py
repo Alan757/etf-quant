@@ -112,9 +112,13 @@ class TestCombo7EntryIndex(unittest.TestCase):
         self.assertIn("被套概率", html_b)
         self.assertIn("20天不回本是被套", html_b)
         self.assertIn("若被套回本平均", html_b)
-        self.assertIn("满仓行动建议", html_b)
+        self.assertNotIn("行动建议：", text_b)
+        self.assertNotIn("满仓行动建议", html_b)
         self.assertIn("当前档位18年满仓实测", html_b)
-        self.assertIn("白话状态", html_b)
+        self.assertNotIn("白话状态", html_b)
+        self.assertNotIn("经5年平滑Z分布+EMA(3)合成", html_b)
+        self.assertIn("18年回测显示偏热区持币等高分在1年/2年维度几乎全部跑输直接满仓。", html_b)
+        self.assertIn("18年回测显示偏热区持币等高分在1年/2年维度几乎全部跑输直接满仓。", text_b)
 
     def test_04_dashboard_dom_and_js_syntax(self) -> None:
         idx_html = (REPO_ROOT / "docs" / "index.html").read_text(encoding="utf-8")
@@ -139,7 +143,7 @@ class TestCombo7EntryIndex(unittest.TestCase):
             "30 秒看懂指数怎么算、怎么用",
             "推荐入市指数 · 持股体验",
             "总体最大浮亏",
-            "被套→彻底回本",
+            "破本金→回本",
             "浮亏8%以上概率",
             "被套概率",
             "20天不回本是被套",

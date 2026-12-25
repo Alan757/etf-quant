@@ -3495,12 +3495,12 @@ function renderEntryIdxSection() {
       <td class="num"><b>${Number(uncond.trapped20_rec_mean_td).toFixed(0)}</b> / ${Number(uncond.trapped20_rec_med_td).toFixed(0)}天</td>
       <td class="num ${Number(uncond.ret250_mean) >= 0 ? "pos" : "neg"}">${Number(uncond.ret250_mean) >= 0 ? "+" : ""}${Number(uncond.ret250_mean).toFixed(2)}% (${Number(uncond.ret250_win).toFixed(1)}%)</td>
     </tr>` : "";
-  tiersEl.innerHTML = `<div style="font-size:0.78rem;color:#93c5fd;margin-bottom:6px;font-weight:600;">${winLbl} · 一把满仓进场后的真实持股体验（入场本金总体最大浮亏 &amp; 被套→彻底回本天数）</div>
+  tiersEl.innerHTML = `<div style="font-size:0.78rem;color:#93c5fd;margin-bottom:6px;font-weight:600;">${winLbl} · 一把满仓进场后的真实持股体验（总体最大浮亏 · 被套概率[20天不回本] · 回本天数）</div>
     <table style="font-size:0.78rem;">
       <thead><tr>
         <th>分数档位</th><th class="num">占比</th>
         <th class="num">总体最大浮亏 (均 / 中位)</th><th class="num">P10最差10% / 最惨</th><th class="num">0浮亏 / 破5% / 破8%</th>
-        <th class="num">被套→彻底回本 (中位 / 均 / P90)</th><th class="num">被套概率 (20天不回本)</th><th class="num">若被套回本 (均 / 中位)</th>
+        <th class="num">破本金→回本 (全样本中位 / 均 / P90)</th><th class="num">被套概率 (20天不回本)</th><th class="num">若被套回本 (均 / 中位)</th>
         <th class="num">1y 均值 (胜率)</th>
       </tr></thead>
       <tbody>${rows.map(r => {
@@ -3556,7 +3556,7 @@ function renderEntryIdxSection() {
   if (noteEl) {
     const m5 = ic.med5_full || {};
     const m5r = ic.med5_recent || {};
-    noteEl.innerHTML = `<b>统计与口径说明：</b><b>总体最大浮亏</b> = 入场后一直持有到底相对入场本金出现过的最深浮亏（未破本金记 0.00%）；<b>被套→彻底回本</b> = 从首次跌破本金到最后一次彻底站回本金线跨越的交易日数（未破本金记 0 天）；<b>被套概率（20天不回本是被套）</b> = 首次破本金后超过 20 个交易日仍未彻底回本的占比，「若被套回本」仅统计这些超过 20 天未回本的样本。后验截止 <b>2025-12-21</b> 确保至少 1 年观察期。5 偏移全周期中位 IC：6m=<b>${m5.r120 >= 0 ? "+" : ""}${Number(m5.r120 || 0).toFixed(3)}</b> / 1y=<b>${m5.r250 >= 0 ? "+" : ""}${Number(m5.r250 || 0).toFixed(3)}</b> / 少浮亏=<b>${m5.dd120 >= 0 ? "+" : ""}${Number(m5.dd120 || 0).toFixed(3)}</b>；后半样本外(2018–2026)：6m=<b>+${Number(m5r.r120 || 0).toFixed(3)}</b> / 1y=<b>+${Number(m5r.r250 || 0).toFixed(3)}</b> / 少浮亏=<b>+${Number(m5r.dd120 || 0).toFixed(3)}</b>。注：等≥70分(最长120天)的 6m 差为轻微正值仅因均等 114.4 天几乎全是现金息，拉长至 1 年/2 年均显著跑输直接满仓（<b>-3.38pp / -3.97pp</b>）。`;
+    noteEl.innerHTML = `<b>统计与口径说明：</b><b>总体最大浮亏</b> = 入场后一直持有到底相对入场本金出现过的最深浮亏（未破本金记 0.00%）；<b>破本金→回本（全样本）</b> = 从首次跌破本金到最后一次彻底站回本金线跨越的交易日数（未破本金记 0 天）；<b>被套概率（20天不回本是被套）</b> = 首次破本金后超过 20 个交易日仍未彻底回本的占比，「若被套回本」仅统计这些超过 20 天未回本的样本。后验截止 <b>2025-12-21</b> 确保至少 1 年观察期。5 偏移全周期中位 IC：6m=<b>${m5.r120 >= 0 ? "+" : ""}${Number(m5.r120 || 0).toFixed(3)}</b> / 1y=<b>${m5.r250 >= 0 ? "+" : ""}${Number(m5.r250 || 0).toFixed(3)}</b> / 少浮亏=<b>${m5.dd120 >= 0 ? "+" : ""}${Number(m5.dd120 || 0).toFixed(3)}</b>；后半样本外(2018–2026)：6m=<b>+${Number(m5r.r120 || 0).toFixed(3)}</b> / 1y=<b>+${Number(m5r.r250 || 0).toFixed(3)}</b> / 少浮亏=<b>+${Number(m5r.dd120 || 0).toFixed(3)}</b>。注：等≥70分(最长120天)的 6m 差为轻微正值仅因均等 114.4 天几乎全是现金息，拉长至 1 年/2 年均显著跑输直接满仓（<b>-3.38pp / -3.97pp</b>）。`;
   }
 }
 

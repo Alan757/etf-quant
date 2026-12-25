@@ -1841,16 +1841,9 @@ def build_notification_email(
         t_lines.append(
             f"双副分：长期赔率分 {ei_sub.get('val_odds_score', 0.0):.0f} | 短期防坑分 {ei_sub.get('dd_safety_score', 0.0):.0f}"
         )
-        t_lines.append(f"行动建议：{entry_idx.get('advice', '')}")
-        t_lines.append(f"{entry_idx.get('reason_summary', '')}")
         if entry_idx.get("history_summary"):
             t_lines.append(f"{entry_idx.get('history_summary', '')}")
-        for ep in (entry_idx.get("pillars") or []):
-            t_lines.append(
-                f"  - {ep['short_name']} ({ep['weight_pct']:.0f}%): {ep['raw_str']} -> {ep['score']:.1f}分 ({ep.get('plain_note', '')})"
-            )
-        if entry_idx.get("method_oneliner"):
-            t_lines.append(f"{entry_idx.get('method_oneliner', '')}")
+        t_lines.append("18年回测显示偏热区持币等高分在1年/2年维度几乎全部跑输直接满仓。")
 
     t_lines.append("\n=== 二、其他策略今日操作（① M1 / ③ S15 / ④ 原生高股息） ===")
     if other_moved_sids:
@@ -2078,19 +2071,6 @@ def build_notification_email(
         ei_tf = entry_idx.get("tier_stats_full") or {}
         ei_h250 = ei_tf.get("h250") or {}
         ei_h120 = ei_tf.get("h120") or {}
-        ei_pillar_rows = []
-        for ep in (entry_idx.get("pillars") or []):
-            ps = float(ep.get("score", 50.0))
-            pbar_col = "#16a34a" if ps >= 70 else ("#0284c7" if ps >= 50 else ("#d97706" if ps >= 30 else "#dc2626"))
-            ei_pillar_rows.append(
-                f'<tr>'
-                f'<td style="padding:5px 8px;border:1px solid #e2e8f0;font-weight:600;color:#0f172a;white-space:nowrap;">{html.escape(str(ep.get("short_name", "")))}</td>'
-                f'<td style="padding:5px 8px;border:1px solid #e2e8f0;text-align:right;color:#64748b;white-space:nowrap;">{ep.get("weight_pct", 0):.0f}%</td>'
-                f'<td style="padding:5px 8px;border:1px solid #e2e8f0;text-align:right;color:#334155;white-space:nowrap;">{html.escape(str(ep.get("raw_str", "")))}</td>'
-                f'<td style="padding:5px 8px;border:1px solid #e2e8f0;text-align:right;font-weight:700;color:{pbar_col};white-space:nowrap;">{ps:.1f}分</td>'
-                f'<td style="padding:5px 8px;border:1px solid #e2e8f0;font-size:11px;color:#475569;">{html.escape(str(ep.get("plain_note", "")))}</td>'
-                f'</tr>'
-            )
         ei_lt = ei_tf.get("lifetime") or {}
         ei_hist_strip = ""
         if ei_h250 and ei_lt:
@@ -2135,20 +2115,8 @@ def build_notification_email(
             f'<span style="font-size:26px;font-weight:800;color:{ei_col};line-height:1;">{entry_idx["score"]:.1f}</span>'
             f'<span style="font-size:11px;color:#64748b;font-weight:600;"> /100</span>'
             f'</td></tr></table>'
-            f'<div style="background:#f8fafc;border-left:3px solid {ei_col};border-radius:4px;padding:7px 10px;margin-top:8px;font-size:12px;color:#1e293b;line-height:1.55;">'
-            f'<b>满仓行动建议：</b>{html.escape(str(entry_idx.get("advice", "")))}<br/>'
-            f'{html.escape(str(entry_idx.get("reason_summary", "")))}'
-            f'</div>'
             f'{ei_hist_strip}'
-            f'<table style="width:100%;border-collapse:collapse;font-size:11.5px;margin-top:6px;">'
-            f'<thead><tr style="background:#f1f5f9;color:#475569;">'
-            f'<th style="padding:4px 8px;text-align:left;border:1px solid #e2e8f0;">维度</th>'
-            f'<th style="padding:4px 8px;text-align:right;border:1px solid #e2e8f0;">权重</th>'
-            f'<th style="padding:4px 8px;text-align:right;border:1px solid #e2e8f0;">当前读数</th>'
-            f'<th style="padding:4px 8px;text-align:right;border:1px solid #e2e8f0;">得分</th>'
-            f'<th style="padding:4px 8px;text-align:left;border:1px solid #e2e8f0;">白话状态</th>'
-            f'</tr></thead><tbody>{"".join(ei_pillar_rows)}</tbody></table>'
-            f'<div style="font-size:10.5px;color:#64748b;margin-top:6px;line-height:1.45;">{html.escape(str(entry_idx.get("method_oneliner", "")))}</div>'
+            f'<div style="font-size:10.5px;color:#64748b;margin-top:4px;line-height:1.45;">18年回测显示偏热区持币等高分在1年/2年维度几乎全部跑输直接满仓。</div>'
             f'</div>'
         )
 
