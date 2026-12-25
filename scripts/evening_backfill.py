@@ -1,4 +1,4 @@
-"""Selective 20:30 BJT evening data-cache self-healing check (zero ledger mutations).
+"""Selective 21:30 BJT evening data-cache self-healing check (zero ledger mutations).
 
 Fast-exit gate on normal days (~<1s, 0 HTTP calls, 0 commits, 0 emails):
   1. Non-trading day or afternoon run not recorded yet -> [SKIP_NON_TRADING_DAY]
@@ -245,7 +245,7 @@ def _build_receipt_email(
         for it in (health.get("issues") or [])
     )
     text_body = (
-        f"晚间数据自愈回执 ({today_s} 20:30 BJT)\n"
+        f"晚间数据自愈回执 ({today_s} 21:30 BJT)\n"
         f"状态: {badge_txt}\n"
         f"触发原因: {reasons_txt}\n"
         f"执行动作:\n{done_lines}\n"
@@ -458,7 +458,7 @@ def run_evening_backfill(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Selective 20:30 BJT evening cache backfill (zero ledger mutation).")
+    parser = argparse.ArgumentParser(description="Selective 21:30 BJT evening cache backfill (zero ledger mutation).")
     parser.add_argument("--dry-run", action="store_true", help="Inspect triggers only without network or writes.")
     parser.add_argument("--force", action="store_true", help="Run inspection/backfill even if already healthy.")
     parser.add_argument("--no-email", action="store_true", help="Skip sending SMTP receipt email.")

@@ -1,9 +1,9 @@
-name: Evening Selective Data Backfill (20:30 BJT)
+name: Evening Selective Data Backfill (21:30 BJT)
 
 on:
   schedule:
-    # UTC 12:30 Mon-Fri = 20:30 BJT (off-peak selective cache self-healing)
-    - cron: "30 12 * * 1-5"
+    # UTC 13:30 Mon-Fri = 21:30 BJT (off-peak selective cache self-healing)
+    - cron: "30 13 * * 1-5"
   workflow_dispatch:
     inputs:
       force:
