@@ -342,6 +342,68 @@ def generate_dashboard() -> str:
     except Exception:
         entry_index_live = None
 
+    def _round_num_list(arr: Any, ndigits: int = 4) -> Any:
+        if not isinstance(arr, list):
+            return arr
+        out = []
+        for x in arr:
+            if isinstance(x, float) and x == x and x not in (float("inf"), float("-inf")):
+                out.append(round(x, ndigits))
+            else:
+                out.append(x)
+        return out
+
+    # Lossless payload slimming: drop dead research arrays unused by any JS chart/table
+    div_slim: dict[str, Any] | None = None
+    if isinstance(div_data, dict):
+        drop_div_keys = {
+            "common_dates",
+            "common_hs300_nav",
+            "common_nasdaq_nav",
+            "common_v4_nav",
+            "common_s_best_nav",
+            "common_s0_nav",
+            "common_blend_nav",
+            "pe_ttm",
+            "div_yield_pct",
+        }
+        div_slim = {k: v for k, v in div_data.items() if k not in drop_div_keys}
+        for rk in ("s_best_nav", "s0_nav", "runner_up_nav", "hs300_nav", "nasdaq_nav", "pe_pct", "crowd_pct"):
+            if rk in div_slim:
+                div_slim[rk] = _round_num_list(div_slim[rk], 4)
+        if isinstance(div_slim.get("s_best_weights"), dict):
+            div_slim["s_best_weights"] = {
+                wk: _round_num_list(wv, 4) for wk, wv in div_slim["s_best_weights"].items()
+            }
+
+    aw_slim: dict[str, Any] | None = None
+    if isinstance(aw_data, dict):
+        aw_slim = {k: v for k, v in aw_data.items() if k != "monthly_buckets"}
+        if isinstance(aw_slim.get("nav_chart"), dict):
+            nc_slim: dict[str, Any] = {}
+            for nk, nv in aw_slim["nav_chart"].items():
+                nc_slim[nk] = nv if nk == "dates" else _round_num_list(nv, 4)
+            aw_slim["nav_chart"] = nc_slim
+
+    hs300_state_slim = (
+        {k: v for k, v in hs300_state.items() if k not in ("pool_index_history", "pool_ret_history")}
+        if isinstance(hs300_state, dict)
+        else hs300_state
+    )
+    ah_state_slim = (
+        {k: v for k, v in ah_state.items() if k != "assets"}
+        if isinstance(ah_state, dict)
+        else ah_state
+    )
+    entry_index_ref_slim: dict[str, Any] | None = None
+    if isinstance(entry_index_ref, dict):
+        entry_index_ref_slim = dict(entry_index_ref)
+        if entry_index_ref_slim.get("history_monthly_19y"):
+            entry_index_ref_slim.pop("history_monthly_18y", None)
+        if isinstance(entry_index_ref_slim.get("scorecard"), dict):
+            sc_slim = {k: v for k, v in entry_index_ref_slim["scorecard"].items() if k != "offset_stability"}
+            entry_index_ref_slim["scorecard"] = sc_slim
+
     payload = {
         "updated_at_bjt": datetime.now(BJT).strftime("%Y-%m-%d %H:%M:%S"),
         "paper": {
@@ -362,27 +424,27 @@ def generate_dashboard() -> str:
             "decisions": m_dec_records,
             "trades": m_tr_records,
         },
-        "csi_dividend": div_data,
+        "csi_dividend": div_slim,
         "csi_dividend_uw": div_uw,
-        "all_weather": aw_data,
+        "all_weather": aw_slim,
         "all_weather_uw": aw_uw,
         "ah_monthly": {
-            "state": ah_state,
+            "state": ah_state_slim,
             "validation": ah_validation,
         },
         "hs300_monthly": {
-            "state": hs300_state,
+            "state": hs300_state_slim,
             "verified_stats": HS300_VERIFIED_STATS,
             "verified_years": HS300_VERIFIED_YEARS,
             "hold_attribution": HS300_HOLD_ATTRIBUTION,
         },
         "structure_19y": structure_19y,
         "entry_index": entry_index_live or {},
-        "entry_index_ref": entry_index_ref,
+        "entry_index_ref": entry_index_ref_slim,
         "universe_meta": {e.code: {"name": e.name, "group": e.group} for e in ETF_UNIVERSE},
     }
 
-    payload_json = json.dumps(payload, ensure_ascii=False)
+    payload_json = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     html = _HTML_TEMPLATE.replace("__DASHBOARD_DATA__", payload_json)
     out_path = DOCS_DIR / "index.html"
     out_path.write_text(html, encoding="utf-8")
@@ -487,7 +549,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px;
       font-size: 0.78rem; color: var(--text); display: none; z-index: 10; white-space: nowrap;
     }
-    .table-wrap { overflow-x: auto; }
+    .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
     .filter-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .chk-pill { display: inline-flex; align-items: center; gap: 4px; font-size: 0.8rem; color: var(--muted); cursor: pointer; user-select: none; background: var(--card-2); border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; }
     .chk-pill input { accent-color: var(--accent); cursor: pointer; }
@@ -570,6 +632,8 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       .guide-grid { grid-template-columns: 1fr; }
       .guide-card.g-combo { grid-column: auto; }
       .guide-proscons { grid-template-columns: 1fr; }
+      .two-col { grid-template-columns: 1fr; }
+      .card { padding: 12px; }
     }
   </style>
 </head>
@@ -871,7 +935,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     <div class="guide-grid" id="guide-cards"></div>
 
     <div class="card">
-      <div class="card-head"><div class="card-title">三、日常怎么跟单与看邮件（五策略协同使用手册）</div></div>
+      <div class="card-head"><div class="card-title">三、日常怎么跟单与看邮件（七策略协同使用手册）</div></div>
       <div class="two-col" style="font-size:0.84rem;color:#cbd5e1;">
         <div class="guide-pc-box pro">
           <div style="font-weight:700;color:#86efac;margin-bottom:5px;">📬 什么时候会给你发邮件？（统一 1 封，不刷屏）</div>
@@ -879,7 +943,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
             <li><b>ETF 发生买卖调仓</b>（M1 / M4 / S15 任一有成交）：当天立即发信，含操作前后仓位与 10万 / 1万参考金额。</li>
             <li><b>高股息 Top4 触发风控或月度信号</b>（每 20 交易日月度换股、<b>MA120 广度护盾切换</b>、<b>20股池下行波动急杀熔断切换</b>、持仓<b>超涨减半</b>、或<b>基本面排雷清仓</b>）：当天立即发信。</li>
             <li><b>双核 50/50 仓位失衡预警（55/45 温和提示 + 60/40 硬预警）</b>：当 ② M4 与 ④ 高股息配比处于 <b>55/45～60/40</b> 区间时，随周五周报或调仓邮件在正文最顶部顺带提示「接近 60/40，如有新资金可优先补弱腿」（不改标题、不额外发信）；突破 <b>60/40（±10%）</b>时邮件标题头与顶部横幅自动告警并建议调回 50/50（12.5 年实测仅触发 2 次）。</li>
-            <li><b>每周五存活心跳</b>：即使本周没任何交易，周五也会发一封周报确认系统正常运行、汇总五策略（含双核 50/50 合成曲线）最新收益。</li>
+            <li><b>每周五存活心跳</b>：即使本周没任何交易，周五也会发一封周报确认系统正常运行、汇总七策略（含⭐⑤/🚀⑦ 双核 50/50 合成曲线）最新收益。</li>
             <li><b>系统异常报警</b>：若脚本出现未预期报错，发送红色异常邮件提醒查看 GitHub Actions 日志。</li>
           </ul>
         </div>
