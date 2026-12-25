@@ -132,12 +132,13 @@ class TestIncrementalEtfAndIxicAndCsi(unittest.TestCase):
             self.assertEqual(len(tx_calls), 2)
             self.assertEqual(str(out["date"].iloc[-1]), new_dates[-1])
 
-            # Now simulate TX + EM dead -> Yahoo recovers
+            # Now simulate TX + Sina + EM dead -> Yahoo recovers
             new_dates2 = pd.date_range(new_dates[-1], periods=2, freq="B").strftime("%Y-%m-%d").tolist()
             yf_tail = _make_kline_df(new_dates2, base=float(out["close"].iloc[-1]), include_raw=True)
             with mock.patch.object(dfet, "DATA_CACHE_DIR", tmp), \
                  mock.patch.object(dfet, "_expected_latest_hist_date", return_value=new_dates2[-1]), \
                  mock.patch.object(dfet, "_fetch_tencent_kline_chunk", side_effect=RuntimeError("TX down")), \
+                 mock.patch.object(dfet, "_fetch_sina_plus_eastmoney_history", side_effect=RuntimeError("Sina down")), \
                  mock.patch.object(dfet, "fetch_eastmoney_stock_kline", side_effect=RuntimeError("EM down")), \
                  mock.patch.object(dfet, "fetch_yahoo_stock_kline", return_value=yf_tail):
                 out2 = dfet.fetch_etf_history("sh513500", use_cache=True)
@@ -145,6 +146,63 @@ class TestIncrementalEtfAndIxicAndCsi(unittest.TestCase):
             self.assertEqual(dh.summarize_data_health()["urgent_count"], 0)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_merge_zero_overlap_rejected_and_keep_old_on_overlap(self) -> None:
+        d_old = ["2026-12-22", "2026-12-23", "2026-12-24"]
+        df_old = _make_kline_df(d_old, base=100.0, include_raw=True)
+        # Simulate Yahoo sh511880 returning only 1 non-overlapping row (unaligned raw price)
+        df_no_ov = _make_kline_df(["2026-12-25"], base=101.09, include_raw=True)
+        with self.assertRaises(ValueError):
+            dfet.merge_kline_with_hfq_seam(df_old, df_no_ov, require_overlap=True)
+
+        # With overlap, existing historical close must be preserved (keep_old_on_overlap=True)
+        df_ov = _make_kline_df(["2026-12-24", "2026-12-25"], base=999.0, include_raw=True)
+        merged = dfet.merge_kline_with_hfq_seam(df_old, df_ov, require_overlap=True)
+        row_24 = merged[merged["date"] == "2026-12-24"].iloc[0]
+        self.assertAlmostEqual(float(row_24["close"]), float(df_old["close"].iloc[-1]), places=4)
+        self.assertEqual(str(merged["date"].iloc[-1]), "2026-12-25")
+
+    def test_etf_prefers_sina_over_yahoo_and_skips_zero_overlap_yahoo(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="etf_ord_"))
+        try:
+            dates = pd.date_range("2025-12-01", periods=250, freq="B").strftime("%Y-%m-%d").tolist()
+            seed = _make_kline_df(dates, base=100.0, include_raw=True)
+            seed.to_csv(tmp / "sh511880.csv", index=False)
+            next_dt = (pd.Timestamp(dates[-1]) + pd.offsets.BDay(1)).strftime("%Y-%m-%d")
+
+            # Case 1: TX down -> Sina+NAV wins before Yahoo is even called
+            sina_full = _make_kline_df(dates + [next_dt], base=100.0, include_raw=True)
+            with mock.patch.object(dfet, "DATA_CACHE_DIR", tmp), \
+                 mock.patch.object(dfet, "_expected_latest_hist_date", return_value=next_dt), \
+                 mock.patch.object(dfet, "_fetch_tencent_kline_chunk", side_effect=RuntimeError("TX down")), \
+                 mock.patch.object(dfet, "_fetch_sina_plus_eastmoney_history", return_value=sina_full), \
+                 mock.patch.object(dfet, "fetch_yahoo_stock_kline", side_effect=AssertionError("Yahoo should not be called when Sina succeeds")):
+                res = dfet.fetch_etf_history("sh511880", use_cache=True)
+            self.assertEqual(str(res["date"].iloc[-1]), next_dt)
+
+            # Case 2: TX + Sina down, Yahoo returns 1-row zero-overlap -> skipped cleanly, EM recovers
+            next_dt2 = (pd.Timestamp(next_dt) + pd.offsets.BDay(1)).strftime("%Y-%m-%d")
+            yf_1row = _make_kline_df([next_dt2], base=101.09, include_raw=True)
+            em_ov = _make_kline_df([next_dt, next_dt2], base=float(res["close"].iloc[-1]), include_raw=True)
+            with mock.patch.object(dfet, "DATA_CACHE_DIR", tmp), \
+                 mock.patch.object(dfet, "_expected_latest_hist_date", return_value=next_dt2), \
+                 mock.patch.object(dfet, "_fetch_tencent_kline_chunk", side_effect=RuntimeError("TX down")), \
+                 mock.patch.object(dfet, "_fetch_sina_plus_eastmoney_history", side_effect=RuntimeError("Sina down")), \
+                 mock.patch.object(dfet, "fetch_yahoo_stock_kline", return_value=yf_1row), \
+                 mock.patch.object(dfet, "fetch_eastmoney_stock_kline", return_value=em_ov):
+                res2 = dfet.fetch_etf_history("sh511880", use_cache=True)
+            self.assertEqual(str(res2["date"].iloc[-1]), next_dt2)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_paper_trader_ixic_single_call_use_cache_false(self) -> None:
+        import etf_quant.paper_trader as pt
+
+        dummy = pd.DataFrame({"date": ["2026-12-24"], "close": [25187.15]})
+        with mock.patch.object(pt, "fetch_nasdaq_index_history", return_value=dummy) as m_ix:
+            val = pt._fetch_latest_ixic_close()
+        m_ix.assert_called_once_with(start_date="2024-01-01", use_cache=False)
+        self.assertAlmostEqual(val, 25187.15, places=2)
 
     def test_etf_held_vip_second_chance_and_rejects_zero_tail(self) -> None:
         tmp = Path(tempfile.mkdtemp(prefix="etf_vip_"))
@@ -390,6 +448,53 @@ class TestAhAndHs300Resilience(unittest.TestCase):
                     min_missing_urgent=15,
                 )
             self.assertTrue(dh.summarize_data_health()["urgent_send"])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_hs300_partial_sina_preserves_300_cache_and_backdates_bootstrap(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="hs_sina_part_"))
+        try:
+            cons_path = tmp / "hs300_constituents.json"
+            sina_290 = [
+                {"symbol": f"60{i:04d}", "code": f"sh60{i:04d}", "name": f"股{i}", "sector_raw": ""}
+                for i in range(1, 291)
+            ]
+            # Case 1: Empty cache bootstrap with 290-stock Sina -> writes backdated updated_date so EM retries next day
+            dh.reset_data_health()
+            with mock.patch.object(hsf, "HS300_DIV_CACHE_DIR", tmp), \
+                 mock.patch.object(hsf, "HS300_CONSTITUENTS_PATH", cons_path), \
+                 mock.patch.object(hsf, "HS300_STOCK_META_PATH", tmp / "meta.json"), \
+                 mock.patch.object(hsf.requests, "get", side_effect=RuntimeError("EM dead")), \
+                 mock.patch.object(hsf, "_fetch_hs300_constituents_sina", return_value=sina_290):
+                got_boot = hsf.fetch_hs300_constituents(use_cache=False, max_age_days=30)
+            self.assertEqual(len(got_boot), 290)
+            saved_boot = json.loads(cons_path.read_text(encoding="utf-8"))
+            age_days = (hsf.datetime.now(hsf.BJT).date() - hsf.datetime.strptime(saved_boot["updated_date"], "%Y-%m-%d").date()).days
+            self.assertGreaterEqual(age_days, 29)
+
+            # Case 2: Existing complete 300-stock cache -> MUST NOT be overwritten by partial 290-stock Sina
+            full_300 = [
+                {"symbol": f"60{i:04d}", "code": f"sh60{i:04d}", "name": f"股{i}", "sector_raw": "银行"}
+                for i in range(1, 301)
+            ]
+            cons_path.write_text(
+                json.dumps({"updated_date": "2026-11-20", "source": "em_bk0500", "count": 300, "constituents": full_300}),
+                encoding="utf-8",
+            )
+            dh.reset_data_health()
+            with mock.patch.object(hsf, "HS300_DIV_CACHE_DIR", tmp), \
+                 mock.patch.object(hsf, "HS300_CONSTITUENTS_PATH", cons_path), \
+                 mock.patch.object(hsf, "HS300_STOCK_META_PATH", tmp / "meta.json"), \
+                 mock.patch.object(hsf.requests, "get", side_effect=RuntimeError("EM dead")), \
+                 mock.patch.object(hsf, "_fetch_hs300_constituents_sina", return_value=sina_290):
+                got_keep = hsf.fetch_hs300_constituents(use_cache=False, max_age_days=30)
+            self.assertEqual(len(got_keep), 300)
+            saved_keep = json.loads(cons_path.read_text(encoding="utf-8"))
+            self.assertEqual(saved_keep["count"], 300)
+            self.assertEqual(saved_keep["source"], "em_bk0500")
+            h = dh.summarize_data_health()
+            self.assertFalse(h["urgent_send"])
+            self.assertEqual(h["warn_count"], 1)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

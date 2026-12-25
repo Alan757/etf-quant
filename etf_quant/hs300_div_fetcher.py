@@ -602,8 +602,27 @@ def fetch_hs300_constituents(use_cache: bool = True, max_age_days: int = 30) -> 
                 seen.add(it["symbol"])
                 uniq.append(it)
         if len(uniq) >= 250:
+            is_partial_sina = (source_used == "sina_newest_comp") and (len(uniq) < 298)
+            if is_partial_sina and len(cached) >= len(uniq):
+                print(
+                    f"Warning: [hs300_div] Sina fallback returned partial list ({len(uniq)} < 298); "
+                    f"preserving complete local cache ({len(cached)} stocks, date={cached_date})."
+                )
+                record_data_issue(
+                    "WARN",
+                    "hs300_constituents",
+                    "东财成分股接口暂不可用（已保底）",
+                    f"新浪兜底仅返回{len(uniq)}只(<298)，已继续保留本地完整{len(cached)}只名单，下个交易日自动重刷",
+                    urgent=False,
+                )
+                return cached
+            upd_date = (
+                (datetime.now(BJT).date() - timedelta(days=max(max_age_days - 1, 1))).strftime("%Y-%m-%d")
+                if is_partial_sina
+                else datetime.now(BJT).strftime("%Y-%m-%d")
+            )
             payload = {
-                "updated_date": datetime.now(BJT).strftime("%Y-%m-%d"),
+                "updated_date": upd_date,
                 "source": source_used,
                 "count": len(uniq),
                 "constituents": uniq,
@@ -951,7 +970,7 @@ def fetch_hs300_kline(
                             how="inner",
                         )
                         m["turnover"] = m["volume"] * 100.0 * m["raw_close"]
-                        comb = merge_kline_with_hfq_seam(cached_df if is_incremental else None, m)
+                        comb = merge_kline_with_hfq_seam(cached_df if is_incremental else None, m, require_overlap=is_incremental)
                         comb = normalize_kline_turnover(comb)
                         if not _is_valid_kline_tail(comb) or (hs_last and str(comb["date"].iloc[-1])[:10] < hs_last):
                             errors.append("TX:bad_tail")
@@ -970,7 +989,7 @@ def fetch_hs300_kline(
                 try:
                     em_df = fetch_eastmoney_stock_kline(code, start_s, end_s)
                     if em_df is not None and not em_df.empty:
-                        comb = merge_kline_with_hfq_seam(cached_df if is_incremental else None, em_df)
+                        comb = merge_kline_with_hfq_seam(cached_df if is_incremental else None, em_df, require_overlap=is_incremental)
                         comb = normalize_kline_turnover(comb)
                         if not _is_valid_kline_tail(comb) or (hs_last and str(comb["date"].iloc[-1])[:10] < hs_last):
                             errors.append("EM:bad_tail")
@@ -991,7 +1010,7 @@ def fetch_hs300_kline(
                 try:
                     yf_df = fetch_yahoo_stock_kline(code, start_s, end_s)
                     if yf_df is not None and not yf_df.empty:
-                        comb = merge_kline_with_hfq_seam(cached_df if is_incremental else None, yf_df)
+                        comb = merge_kline_with_hfq_seam(cached_df if is_incremental else None, yf_df, require_overlap=is_incremental)
                         comb = normalize_kline_turnover(comb)
                         if not _is_valid_kline_tail(comb) or (hs_last and str(comb["date"].iloc[-1])[:10] < hs_last):
                             errors.append("YF:bad_tail")

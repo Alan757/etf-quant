@@ -546,7 +546,7 @@ def fetch_etf_history(
                         if not _is_valid_kline_tail(tail_m) or str(tail_m["date"].iloc[-1])[:10] < cached_last:
                             errors.append("TX:bad_or_regressed_tail")
                             continue
-                        cand = _validate_etf_df(merge_kline_with_hfq_seam(cached_df, tail_m))
+                        cand = _validate_etf_df(merge_kline_with_hfq_seam(cached_df, tail_m, require_overlap=True))
                         if cand is not None:
                             return cand
                         errors.append("TX:invalid")
@@ -555,7 +555,7 @@ def fetch_etf_history(
                         if not _is_valid_kline_tail(yf_df) or str(yf_df["date"].iloc[-1])[:10] < cached_last:
                             errors.append("YF:bad_or_regressed_tail")
                             continue
-                        cand = _validate_etf_df(merge_kline_with_hfq_seam(cached_df, yf_df))
+                        cand = _validate_etf_df(merge_kline_with_hfq_seam(cached_df, yf_df, require_overlap=True))
                         if cand is not None:
                             print(f"Info: ETF {code} fetched via backup Yahoo Finance API.")
                             return cand
@@ -565,7 +565,7 @@ def fetch_etf_history(
                         if not _is_valid_kline_tail(em_df) or str(em_df["date"].iloc[-1])[:10] < cached_last:
                             errors.append("EM:bad_or_regressed_tail")
                             continue
-                        cand = _validate_etf_df(merge_kline_with_hfq_seam(cached_df, em_df))
+                        cand = _validate_etf_df(merge_kline_with_hfq_seam(cached_df, em_df, require_overlap=True))
                         if cand is not None:
                             print(f"Info: ETF {code} fetched via backup Eastmoney push2his API.")
                             return cand
@@ -581,10 +581,10 @@ def fetch_etf_history(
                     errors.append(f"{src.upper()}:{str(exc)[:70]}")
             return None
 
-        res_df = _try_inc_pass(("tx", "yf", "em", "sina"))
+        res_df = _try_inc_pass(("tx", "sina", "yf", "em"))
         if res_df is None and is_held:
             time.sleep(1.5)
-            res_df = _try_inc_pass(("yf", "sina", "em", "tx"))
+            res_df = _try_inc_pass(("sina", "yf", "em", "tx"))
             if res_df is not None:
                 print(f"Info: [VIP held ETF] {code} recovered via 2nd-chance pass.")
         if res_df is not None:
@@ -1118,7 +1118,13 @@ def fetch_eastmoney_stock_kline(code: str, start_date: str, end_date: str) -> pd
     return merged.drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
 
 
-def merge_kline_with_hfq_seam(cached_df: pd.DataFrame | None, new_df: pd.DataFrame) -> pd.DataFrame:
+def merge_kline_with_hfq_seam(
+    cached_df: pd.DataFrame | None,
+    new_df: pd.DataFrame,
+    *,
+    require_overlap: bool = False,
+    keep_old_on_overlap: bool = True,
+) -> pd.DataFrame:
     """Merge new raw+hfq kline tail onto cached_df while preserving hfq continuity at overlap."""
     if new_df is None or new_df.empty:
         return cached_df.copy() if cached_df is not None else pd.DataFrame()
@@ -1137,7 +1143,10 @@ def merge_kline_with_hfq_seam(cached_df: pd.DataFrame | None, new_df: pd.DataFra
             on="date",
             suffixes=("_old", "_new"),
         )
-        if not overlap.empty:
+        if overlap.empty:
+            if require_overlap:
+                raise ValueError("No overlapping date between cached kline and incremental tail; refusing unaligned hfq merge")
+        else:
             c_old = float(overlap.iloc[-1]["close_old"])
             c_new = float(overlap.iloc[-1]["close_new"])
             if c_old > 0 and c_new > 0:
@@ -1148,7 +1157,7 @@ def merge_kline_with_hfq_seam(cached_df: pd.DataFrame | None, new_df: pd.DataFra
                             clean_new[col] = clean_new[col] * ratio
 
     comb = pd.concat([clean_old, clean_new], ignore_index=True)
-    return comb.drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
+    return comb.drop_duplicates(subset=["date"], keep=("first" if keep_old_on_overlap else "last")).sort_values("date").reset_index(drop=True)
 
 
 def fetch_yahoo_stock_kline(code: str, start_date: str, end_date: str) -> pd.DataFrame:

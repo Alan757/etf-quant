@@ -722,7 +722,7 @@ def _rebalance_account(
 
 def _fetch_latest_ixic_close() -> float:
     try:
-        q_ix = fetch_nasdaq_index_history(start_date="2024-01-01", use_cache=True)
+        q_ix = fetch_nasdaq_index_history(start_date="2024-01-01", use_cache=False)
         return float(q_ix["close"].iloc[-1]) if not q_ix.empty else 0.0
     except Exception as exc:
         print(f"Warning: IXIC live refresh failed: {exc}")

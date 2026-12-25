@@ -745,14 +745,18 @@ def fetch_stock_kline(
             print(f"Info: [ah] [VIP held] kline for {code} recovered on 2nd-chance retry.")
 
     if df_new is not None and not df_new.empty:
-        df = merge_kline_with_hfq_seam(cached_df, df_new) if not is_hk else (
-            pd.concat([cached_df, df_new], ignore_index=True).drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
-            if cached_df is not None else df_new.sort_values("date").reset_index(drop=True)
-        )
-        if _is_valid_kline_tail(df) and ((not cached_last) or str(df["date"].iloc[-1])[:10] >= cached_last):
-            df = df[df["date"] >= start_date].reset_index(drop=True)
-            atomic_to_csv(df, cache_path)
-            return df
+        try:
+            need_ov = (not is_hk) and (cached_df is not None) and (len(cached_df) > 60)
+            df = merge_kline_with_hfq_seam(cached_df, df_new, require_overlap=need_ov) if not is_hk else (
+                pd.concat([cached_df, df_new], ignore_index=True).drop_duplicates(subset=["date"], keep="first").sort_values("date").reset_index(drop=True)
+                if cached_df is not None else df_new.sort_values("date").reset_index(drop=True)
+            )
+            if _is_valid_kline_tail(df) and ((not cached_last) or str(df["date"].iloc[-1])[:10] >= cached_last):
+                df = df[df["date"] >= start_date].reset_index(drop=True)
+                atomic_to_csv(df, cache_path)
+                return df
+        except ValueError as exc_ov:
+            errors.append(f"merge: {exc_ov}")
 
     if cached_df is not None:
         err_s = "; ".join(errors) or "unknown"
