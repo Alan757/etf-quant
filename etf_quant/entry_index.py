@@ -223,8 +223,16 @@ def _build_plain_explanations(
 
     h250 = tier_stats_full.get("h250") or {}
     h120 = tier_stats_full.get("h120") or {}
+    lt = tier_stats_full.get("lifetime") or {}
     r250 = tier_stats_recent.get("h250") or {}
-    if h250 and h120:
+    if h250 and lt:
+        recent_tail = f"，近8年该档1年胜率 {r250['win_rate']:.0f}%" if r250.get("win_rate") is not None else ""
+        hist = (
+            f"18年同档位一把满仓实测：持有1年胜率 {h250['win_rate']:.1f}%（平均 {h250['mean_ret']:+.1f}%{recent_tail}），"
+            f"入场后总体均浮亏 {lt['mean_loss']:.2f}%（破本金>8%概率 {lt['p_loss_le8']:.1f}%），"
+            f"被套至彻底回本中位 {lt['rec_med_td']:.0f} 天（均值 {lt['rec_mean_td']:.0f} 天）。"
+        )
+    elif h250 and h120:
         recent_tail = f"，近8年该档1年胜率 {r250['win_rate']:.0f}%" if r250.get("win_rate") is not None else ""
         hist = (
             f"18年同档位一把满仓实测：持有1年胜率 {h250['win_rate']:.1f}%（平均 {h250['mean_ret']:+.1f}%{recent_tail}），"

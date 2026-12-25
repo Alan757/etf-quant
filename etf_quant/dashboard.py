@@ -765,7 +765,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     <div class="card">
       <div class="card-head" style="gap:10px;flex-wrap:wrap;">
         <div class="win-tabs" id="gviz-mode-tabs">
-          <button type="button" class="win-btn active" id="gviz-tab-entry" onclick="setGuideViz('entry')">🧭 ⑦ 入市评分曲线</button>
+          <button type="button" class="win-btn active" id="gviz-tab-entry" onclick="setGuideViz('entry')">🧭 ⑦ 入市与持股体验评分</button>
           <button type="button" class="win-btn" id="gviz-tab-c7" onclick="setGuideViz('c7')">🚀 ⑦ 持股结构演变</button>
           <button type="button" class="win-btn" id="gviz-tab-c7contrib" onclick="setGuideViz('c7contrib')">💰 ⑦ 资产收益贡献</button>
           <button type="button" class="win-btn" id="gviz-tab-m4" onclick="setGuideViz('m4')">🌐 ② M4 持股结构演变</button>
@@ -780,7 +780,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       <div id="gviz-panel-entry">
         <div id="entry-idx-kpi-strip" style="display:flex;gap:12px;flex-wrap:wrap;font-size:0.76rem;color:#cbd5e1;margin-bottom:8px;padding:6px 10px;background:var(--card-2);border:1px solid var(--border);border-radius:8px;"></div>
         <div class="legend" style="margin-bottom:6px;font-size:0.74rem;">
-          <span><i class="legend-dot" style="background:linear-gradient(90deg,#ef4444,#f59e0b,#38bdf8,#22c55e)"></i>推荐入市评分 0–100（右轴 · 分档变色）</span>
+          <span><i class="legend-dot" style="background:linear-gradient(90deg,#ef4444,#f59e0b,#38bdf8,#22c55e)"></i>推荐入市与持股体验评分 0–100（右轴 · 分档变色）</span>
           <span><span style="display:inline-block;width:16px;height:0;border-top:2px dashed #a78bfa;margin-right:5px;vertical-align:middle;"></span>策略 ⑦ 增长曲线（左对数轴 · 起点归一1x）</span>
           <span><i class="legend-dot" style="background:rgba(34,197,94,0.6)"></i>70–100 黄金窗口</span>
           <span><i class="legend-dot" style="background:rgba(239,68,68,0.6)"></i>0–30 偏热区</span>
@@ -850,7 +850,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     </div>
 
     <details class="card drawer-card" open>
-      <summary>📊 二·附：策略 ⑦ 推荐入市指数 · 18年分档成绩单与防踏空实测（点击可折叠）</summary>
+      <summary>📊 二·附：策略 ⑦ 推荐入市指数 · 持股体验分档成绩单与防踏空实测（点击可折叠）</summary>
       <div class="drawer-body">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
           <span style="font-size:0.8rem;color:#94a3b8;">切换验真样本区间：</span>
@@ -3183,6 +3183,7 @@ function renderEntryIdxLiveCard() {
   const tf = ei.tier_stats_full || {};
   const h250 = tf.h250 || {};
   const h120 = tf.h120 || {};
+  const lt = tf.lifetime || null;
 
   const pillarHtml = (ei.pillars || []).map(p => {
     const ps = Number(p.score || 0);
@@ -3202,21 +3203,29 @@ function renderEntryIdxLiveCard() {
     </div>`;
   }).join("");
 
-  const histMini = (h250.win_rate !== undefined && h120.mean_dd !== undefined)
+  const histMini = (h250.win_rate !== undefined && lt)
     ? `<div style="display:flex;gap:14px;flex-wrap:wrap;font-size:0.78rem;margin-top:8px;padding:7px 10px;background:rgba(15,23,42,0.55);border-radius:6px;border:1px solid var(--border);">
         <span>当前档位18年满仓实测：</span>
         <span>1年胜率 <b style="color:${col};">${Number(h250.win_rate).toFixed(1)}%</b></span>
         <span>1年均收益 <b class="pos">${Number(h250.mean_ret) >= 0 ? "+" : ""}${Number(h250.mean_ret).toFixed(1)}%</b></span>
-        <span>前6月均浮亏 <b class="neg">${Number(h120.mean_dd).toFixed(2)}%</b></span>
-        <span>跌超8%概率 <b>${Number(h120.p_dd_le8).toFixed(1)}%</b></span>
+        <span>总体均浮亏 <b class="neg">${Number(lt.mean_loss).toFixed(2)}%</b>（最差10% ${Number(lt.p10_loss).toFixed(2)}% · 破8%概率 <b>${Number(lt.p_loss_le8).toFixed(1)}%</b>）</span>
+        <span>被套回本中位 <b>${Number(lt.rec_med_td).toFixed(0)}天</b>（均 ${Number(lt.rec_mean_td).toFixed(0)}天）</span>
       </div>`
-    : "";
+    : ((h250.win_rate !== undefined && h120.mean_dd !== undefined)
+      ? `<div style="display:flex;gap:14px;flex-wrap:wrap;font-size:0.78rem;margin-top:8px;padding:7px 10px;background:rgba(15,23,42,0.55);border-radius:6px;border:1px solid var(--border);">
+          <span>当前档位18年满仓实测：</span>
+          <span>1年胜率 <b style="color:${col};">${Number(h250.win_rate).toFixed(1)}%</b></span>
+          <span>1年均收益 <b class="pos">${Number(h250.mean_ret) >= 0 ? "+" : ""}${Number(h250.mean_ret).toFixed(1)}%</b></span>
+          <span>前6月均浮亏 <b class="neg">${Number(h120.mean_dd).toFixed(2)}%</b></span>
+          <span>跌超8%概率 <b>${Number(h120.p_dd_le8).toFixed(1)}%</b></span>
+        </div>`
+      : "");
 
   el.innerHTML = `<div class="card" style="border-top:3px solid ${col};">
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap;">
       <div style="flex:1;min-width:240px;">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <span style="font-size:0.98rem;font-weight:700;color:#f8fafc;">🧭 策略 ⑦（双核 Pro）推荐入市指数</span>
+          <span style="font-size:0.98rem;font-weight:700;color:#f8fafc;">🧭 策略 ⑦（双核 Pro）推荐入市指数 · 持股体验</span>
           <span class="pill-sm" style="background:${col};">${tier.emoji || ""} ${tier.label || tier.short_label || ""}</span>
         </div>
         <div style="font-size:0.76rem;color:var(--muted);margin-top:4px;">
@@ -3468,30 +3477,54 @@ function renderEntryIdxSection() {
   );
 
   const rows = sc[entryIdxWin] || sc.full || [];
-  const winLbl = entryIdxWin === "early" ? "2009–2017 前半段" : (entryIdxWin === "recent" ? "2018–2026 后半样本外" : "2009–2026 全周期 (5偏移中位数)");
+  const winLbl = entryIdxWin === "early" ? "2009–2017 前半段" : (entryIdxWin === "recent" ? "2018–2025 后半样本外" : "2009–2025 全周期 (5偏移中位数)");
   const tierColors = { hot: "#ef4444", neutral_low: "#f59e0b", neutral_high: "#38bdf8", gold: "#22c55e" };
-  tiersEl.innerHTML = `<div style="font-size:0.78rem;color:#93c5fd;margin-bottom:6px;font-weight:600;">${winLbl} · 一把满仓进场后的真实分档体验</div>
-    <table style="font-size:0.79rem;">
+  const uncond = (sc.unconditional_lifetime || {})[entryIdxWin] || null;
+  const uncondRowHtml = uncond ? `<tr style="border-top:2px solid #475569;background:rgba(15,23,42,0.5);color:#cbd5e1;">
+      <td style="white-space:nowrap;"><b>全样本（无择时）</b></td>
+      <td class="num">100.0%</td>
+      <td class="num neg">${Number(uncond.mean_loss).toFixed(2)}% / ${Number(uncond.med_loss).toFixed(2)}%</td>
+      <td class="num neg">${Number(uncond.p10_loss).toFixed(2)}% / ${Number(uncond.worst_loss).toFixed(2)}%</td>
+      <td class="num">${Number(uncond.p_zero_loss).toFixed(1)}% / ${Number(uncond.p_loss_le5).toFixed(1)}% / ${Number(uncond.p_loss_le8).toFixed(1)}%</td>
+      <td class="num"><b>${Number(uncond.rec_med_td).toFixed(0)}</b> / ${Number(uncond.rec_mean_td).toFixed(1)} / ${Number(uncond.rec_p90_td).toFixed(0)}天</td>
+      <td class="num">${Number(uncond.hit_rec_med_td).toFixed(0)} / ${Number(uncond.hit_rec_mean_td).toFixed(1)}天</td>
+      <td class="num ${Number(uncond.ret250_mean) >= 0 ? "pos" : "neg"}">${Number(uncond.ret250_mean) >= 0 ? "+" : ""}${Number(uncond.ret250_mean).toFixed(2)}% (${Number(uncond.ret250_win).toFixed(1)}%)</td>
+    </tr>` : "";
+  tiersEl.innerHTML = `<div style="font-size:0.78rem;color:#93c5fd;margin-bottom:6px;font-weight:600;">${winLbl} · 一把满仓进场后的真实持股体验（入场本金总体最大浮亏 &amp; 被套→彻底回本天数）</div>
+    <table style="font-size:0.78rem;">
       <thead><tr>
         <th>分数档位</th><th class="num">占比</th>
-        <th class="num">3m 均值 (胜率)</th><th class="num">6m 均值 (胜率)</th>
-        <th class="num">前6月均浮亏</th><th class="num">P10 最差10%</th><th class="num">跌超8%概率</th>
+        <th class="num">总体最大浮亏 (均 / 中位)</th><th class="num">P10最差10% / 最惨</th><th class="num">0浮亏 / 破5% / 破8%</th>
+        <th class="num">被套→彻底回本 (中位 / 均 / P90)</th><th class="num">仅看破本金回本 (中位 / 均)</th>
         <th class="num">1y 均值 (胜率)</th>
       </tr></thead>
       <tbody>${rows.map(r => {
         const c = tierColors[r.id] || "#e2e8f0";
         const isCur = ei.tier && ei.tier.id === r.id;
+        const rlt = r.lifetime;
+        if (rlt) {
+          return `<tr${isCur ? ' style="background:rgba(56,189,248,0.10);"' : ""}>
+            <td style="white-space:nowrap;"><b style="color:${c};">${r.zone}</b>${isCur ? ' <span class="tag-inline tag-mid">当前</span>' : ""}</td>
+            <td class="num">${Number(r.share_pct).toFixed(1)}%</td>
+            <td class="num neg"><b>${Number(rlt.mean_loss).toFixed(2)}%</b> / ${Number(rlt.med_loss).toFixed(2)}%</td>
+            <td class="num neg">${Number(rlt.p10_loss).toFixed(2)}% / ${Number(rlt.worst_loss).toFixed(2)}%</td>
+            <td class="num">${Number(rlt.p_zero_loss).toFixed(1)}% / ${Number(rlt.p_loss_le5).toFixed(1)}% / <b>${Number(rlt.p_loss_le8).toFixed(1)}%</b></td>
+            <td class="num"><b>${Number(rlt.rec_med_td).toFixed(0)}</b> / ${Number(rlt.rec_mean_td).toFixed(1)} / ${Number(rlt.rec_p90_td).toFixed(0)}天</td>
+            <td class="num">${Number(rlt.hit_rec_med_td).toFixed(0)} / ${Number(rlt.hit_rec_mean_td).toFixed(1)}天</td>
+            <td class="num ${r.h250.mean_ret >= 0 ? "pos" : "neg"}"><b>${r.h250.mean_ret >= 0 ? "+" : ""}${r.h250.mean_ret.toFixed(2)}% (${r.h250.win_rate.toFixed(1)}%)</b></td>
+          </tr>`;
+        }
         return `<tr${isCur ? ' style="background:rgba(56,189,248,0.10);"' : ""}>
           <td style="white-space:nowrap;"><b style="color:${c};">${r.zone}</b>${isCur ? ' <span class="tag-inline tag-mid">当前</span>' : ""}</td>
           <td class="num">${Number(r.share_pct).toFixed(1)}%</td>
-          <td class="num ${r.h60.mean_ret >= 0 ? "pos" : "neg"}">${r.h60.mean_ret >= 0 ? "+" : ""}${r.h60.mean_ret.toFixed(2)}% (${r.h60.win_rate.toFixed(0)}%)</td>
-          <td class="num ${r.h120.mean_ret >= 0 ? "pos" : "neg"}">${r.h120.mean_ret >= 0 ? "+" : ""}${r.h120.mean_ret.toFixed(2)}% (${r.h120.win_rate.toFixed(0)}%)</td>
           <td class="num neg"><b>${r.h120.mean_dd.toFixed(2)}%</b></td>
           <td class="num neg">${r.h120.p10_dd.toFixed(2)}%</td>
           <td class="num">${r.h120.p_dd_le8.toFixed(1)}%</td>
+          <td class="num">—</td>
+          <td class="num">—</td>
           <td class="num ${r.h250.mean_ret >= 0 ? "pos" : "neg"}"><b>${r.h250.mean_ret >= 0 ? "+" : ""}${r.h250.mean_ret.toFixed(2)}% (${r.h250.win_rate.toFixed(1)}%)</b></td>
         </tr>`;
-      }).join("")}</tbody></table>`;
+      }).join("")}${uncondRowHtml}</tbody></table>`;
 
   const wobj = ref.wait_vs_immediate || {};
   const wrows = wobj.rows || [];
@@ -3516,7 +3549,7 @@ function renderEntryIdxSection() {
   if (noteEl) {
     const m5 = ic.med5_full || {};
     const m5r = ic.med5_recent || {};
-    noteEl.innerHTML = `<b>统计透明说明：</b>5 偏移全周期中位 IC：6m=<b>${m5.r120 >= 0 ? "+" : ""}${Number(m5.r120 || 0).toFixed(3)}</b> / 1y=<b>${m5.r250 >= 0 ? "+" : ""}${Number(m5.r250 || 0).toFixed(3)}</b> / 少浮亏=<b>${m5.dd120 >= 0 ? "+" : ""}${Number(m5.dd120 || 0).toFixed(3)}</b>；后半样本外(2018–2026)：6m=<b>+${Number(m5r.r120 || 0).toFixed(3)}</b> / 1y=<b>+${Number(m5r.r250 || 0).toFixed(3)}</b> / 少浮亏=<b>+${Number(m5r.dd120 || 0).toFixed(3)}</b>（全部 5 个调仓偏移前后半均严格为正）。注：等≥70分(最长120天)的 6m 差为轻微正值仅因均等 114.4 天几乎全是现金息，拉长至 1 年/2 年均显著跑输直接满仓（<b>-3.38pp / -3.97pp</b>）。`;
+    noteEl.innerHTML = `<b>统计与口径说明：</b><b>总体最大浮亏</b> = 入场后一直持有到底相对入场本金出现过的最深浮亏（未破本金记 0.00%）；<b>被套→彻底回本</b> = 从首次跌破本金到最后一次彻底站回本金线跨越的交易日数（未破本金记 0 天；「仅看破本金回本」剔除顺风局）。后验截止 <b>2025-12-21</b> 确保至少 1 年观察期。5 偏移全周期中位 IC：6m=<b>${m5.r120 >= 0 ? "+" : ""}${Number(m5.r120 || 0).toFixed(3)}</b> / 1y=<b>${m5.r250 >= 0 ? "+" : ""}${Number(m5.r250 || 0).toFixed(3)}</b> / 少浮亏=<b>${m5.dd120 >= 0 ? "+" : ""}${Number(m5.dd120 || 0).toFixed(3)}</b>；后半样本外(2018–2026)：6m=<b>+${Number(m5r.r120 || 0).toFixed(3)}</b> / 1y=<b>+${Number(m5r.r250 || 0).toFixed(3)}</b> / 少浮亏=<b>+${Number(m5r.dd120 || 0).toFixed(3)}</b>。注：等≥70分(最长120天)的 6m 差为轻微正值仅因均等 114.4 天几乎全是现金息，拉长至 1 年/2 年均显著跑输直接满仓（<b>-3.38pp / -3.97pp</b>）。`;
   }
 }
 

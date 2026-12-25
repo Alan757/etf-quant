@@ -1836,7 +1836,7 @@ def build_notification_email(
         ei_tier = entry_idx.get("tier") or {}
         ei_sub = entry_idx.get("sub_scores") or {}
         t_lines.append(
-            f"\n[🧭 策略⑦(双核Pro)推荐入市指数：{entry_idx['score']:.1f}/100 ({ei_tier.get('short_label', '')} · 较5日前 {entry_idx.get('delta_5d', 0.0):+.1f})]"
+            f"\n[🧭 策略⑦(双核Pro)推荐入市指数·持股体验：{entry_idx['score']:.1f}/100 ({ei_tier.get('short_label', '')} · 较5日前 {entry_idx.get('delta_5d', 0.0):+.1f})]"
         )
         t_lines.append(
             f"双副分：长期赔率分 {ei_sub.get('val_odds_score', 0.0):.0f} | 短期防坑分 {ei_sub.get('dd_safety_score', 0.0):.0f}"
@@ -2091,8 +2091,19 @@ def build_notification_email(
                 f'<td style="padding:5px 8px;border:1px solid #e2e8f0;font-size:11px;color:#475569;">{html.escape(str(ep.get("plain_note", "")))}</td>'
                 f'</tr>'
             )
+        ei_lt = ei_tf.get("lifetime") or {}
         ei_hist_strip = ""
-        if ei_h250 and ei_h120:
+        if ei_h250 and ei_lt:
+            ei_hist_strip = (
+                f'<div style="background:{ei_bg};border:1px solid {ei_col};border-radius:6px;padding:7px 10px;margin:8px 0;font-size:11.5px;color:#0f172a;">'
+                f'<b>当前档位18年满仓实测：</b>'
+                f'1年胜率 <b style="color:{ei_col};">{ei_h250["win_rate"]:.1f}%</b> · '
+                f'1年均收益 <b>{ei_h250["mean_ret"]:+.1f}%</b> · '
+                f'总体均浮亏 <b>{ei_lt["mean_loss"]:.2f}%</b>（最差10% {ei_lt["p10_loss"]:.2f}% · 破8%概率 <b>{ei_lt["p_loss_le8"]:.1f}%</b>） · '
+                f'被套回本中位 <b>{ei_lt["rec_med_td"]:.0f}天</b>（均 {ei_lt["rec_mean_td"]:.0f}天）'
+                f'</div>'
+            )
+        elif ei_h250 and ei_h120:
             ei_hist_strip = (
                 f'<div style="background:{ei_bg};border:1px solid {ei_col};border-radius:6px;padding:7px 10px;margin:8px 0;font-size:11.5px;color:#0f172a;">'
                 f'<b>当前档位18年满仓实测：</b>'
@@ -2106,7 +2117,7 @@ def build_notification_email(
             f'<div style="border:1px solid #cbd5e1;border-top:3px solid {ei_col};border-radius:8px;padding:11px 13px;margin-top:10px;margin-bottom:0;background:#ffffff;">'
             f'<table style="width:100%;border-collapse:collapse;"><tr>'
             f'<td style="vertical-align:middle;">'
-            f'<div style="font-size:13.5px;font-weight:700;color:#0f172a;">🧭 策略 ⑦（双核 Pro）推荐入市指数 '
+            f'<div style="font-size:13.5px;font-weight:700;color:#0f172a;">🧭 策略 ⑦（双核 Pro）推荐入市指数 · 持股体验 '
             f'<span style="display:inline-block;margin-left:6px;padding:2px 8px;border-radius:999px;background:{ei_col};color:#ffffff;font-size:11px;font-weight:700;">{ei_emoji} {html.escape(ei_lbl)}</span></div>'
             f'<div style="font-size:11px;color:#64748b;margin-top:3px;">数据截至 {html.escape(str(entry_idx.get("as_of_date", "")))} · '
             f'长期赔率分 <b style="color:#0f172a;">{ei_sub.get("val_odds_score", 0.0):.0f}</b> · '

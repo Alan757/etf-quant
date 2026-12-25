@@ -43,11 +43,18 @@ class TestCombo7EntryIndex(unittest.TestCase):
 
         full_rows = base["scorecard"]["full"]
         self.assertEqual(len(full_rows), 4)
-        # Strict monotonicity across all 4 tiers on 1y return, 1y win rate, and 6m avg floating loss
+        # Strict monotonicity across all 4 tiers on 1y return, 1y win rate, 6m avg loss, and lifetime holding experience
         for i in range(3):
             self.assertLess(full_rows[i]["h250"]["mean_ret"], full_rows[i + 1]["h250"]["mean_ret"])
             self.assertLess(full_rows[i]["h250"]["win_rate"], full_rows[i + 1]["h250"]["win_rate"])
             self.assertLess(full_rows[i]["h120"]["mean_dd"], full_rows[i + 1]["h120"]["mean_dd"])
+            self.assertLess(full_rows[i]["lifetime"]["mean_loss"], full_rows[i + 1]["lifetime"]["mean_loss"])
+            self.assertGreater(full_rows[i]["lifetime"]["rec_mean_td"], full_rows[i + 1]["lifetime"]["rec_mean_td"])
+            self.assertGreater(full_rows[i]["lifetime"]["rec_med_td"], full_rows[i + 1]["lifetime"]["rec_med_td"])
+        for wk in ("full", "early", "recent"):
+            self.assertIn(wk, base["scorecard"]["unconditional_lifetime"])
+            for r in base["scorecard"][wk]:
+                self.assertIn("lifetime", r)
 
         # Public ref omits bulky seed_daily & carries full 19y monthly history
         pub = load_entry_index_public_ref()
@@ -88,9 +95,15 @@ class TestCombo7EntryIndex(unittest.TestCase):
         subj, text_b, html_b = build_notification_email(replay, is_heartbeat=True, ah_result=ah, hs300_result=hs)
         self.assertNotIn("推荐入市指数", subj)  # Never alter subject / trigger rules
         self.assertIn("推荐入市指数", text_b)
+        self.assertIn("持股体验", text_b)
+        self.assertIn("总体均浮亏", text_b)
+        self.assertIn("被套至彻底回本", text_b)
         self.assertIn("长期赔率分", text_b)
         self.assertIn("短期防坑分", text_b)
         self.assertIn("推荐入市指数", html_b)
+        self.assertIn("持股体验", html_b)
+        self.assertIn("总体均浮亏", html_b)
+        self.assertIn("被套回本", html_b)
         self.assertIn("满仓行动建议", html_b)
         self.assertIn("当前档位18年满仓实测", html_b)
         self.assertIn("白话状态", html_b)
@@ -116,6 +129,9 @@ class TestCombo7EntryIndex(unittest.TestCase):
             "长期赔率分",
             "短期防坑分",
             "30 秒看懂指数怎么算、怎么用",
+            "推荐入市指数 · 持股体验",
+            "总体最大浮亏",
+            "被套→彻底回本",
         ):
             self.assertIn(needle, idx_html, f"Missing expected content in docs/index.html: {needle}")
         self.assertNotIn('"seed_daily":', idx_html)  # Bulky raw seed must NOT be embedded in HTML
