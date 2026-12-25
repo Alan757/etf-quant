@@ -1628,49 +1628,64 @@ def build_notification_email(
     has_urgent_data_alert = bool(dh_urgent_issues)
 
     moved_sids = [sid for sid, _ in STRATEGY_SPECS if smap.get(sid, {}).get("trades_count", 0) > 0]
-    if all_trades and (ah_has_real_action or hs_has_real_action):
-        short_names = "/".join(smap[sid]["name"].replace("冠军 ", "") for sid in moved_sids)
-        prefix = "[⚠️已过收盘·次日开盘补单]" if delayed else "[七策略调仓指令]"
-        ev_bits = []
-        if ah_has_real_action:
-            ev_bits.append(f"④高股息{len(ah_triggered)}项")
+    focus_sids = ("m4_weekly", "hs300_div20")
+    focus_moved_sids = [sid for sid in focus_sids if sid in moved_sids]
+    other_moved_sids = [sid for sid in moved_sids if sid not in focus_sids]
+    focus_trades_count = sum(int(smap.get(sid, {}).get("trades_count", 0)) for sid in focus_moved_sids)
+    other_trades_count = sum(int(smap.get(sid, {}).get("trades_count", 0)) for sid in other_moved_sids)
+    focus_has_action = bool(focus_moved_sids) or hs_has_real_action
+    other_has_action = bool(other_moved_sids) or ah_has_real_action
+    _subj_name = {
+        "m4_weekly": "②M4",
+        "hs300_div20": "⑥HS300-Pro",
+        "m1_daily": "①M1",
+        "s15_dividend": "③S15",
+        "ah_div20": "④高股息",
+    }
+
+    if focus_has_action:
+        f_bits: list[str] = []
+        if focus_moved_sids:
+            f_names = "/".join(_subj_name.get(sid, smap[sid]["name"]) for sid in focus_moved_sids)
+            f_bits.append(f"{f_names} {focus_trades_count}笔")
         if hs_has_real_action:
-            ev_bits.append(f"⑥HS300-Pro{len(hs_triggered)}项")
-        subject = f"{prefix} {trade_date} | {short_names} {len(all_trades)}笔 + {'/'.join(ev_bits)}"
-    elif all_trades:
-        short_names = "/".join(smap[sid]["name"].replace("冠军 ", "") for sid in moved_sids)
+            hs_hl = "/".join(x["name"] for x in hs_triggered[:3])
+            if "hs300_div20" in focus_moved_sids:
+                f_bits.append(f"⑥{hs_hl}")
+            else:
+                f_bits.append(f"⑥HS300-Pro({hs_hl})")
+        if other_has_action:
+            if other_trades_count > 0:
+                f_bits.append(f"观察池{other_trades_count}笔")
+            elif ah_has_real_action:
+                f_bits.append("④事件")
         if delayed:
-            subject = f"[⚠️已过收盘·次日开盘补单] {trade_date} | {short_names} 共{len(all_trades)}笔操作"
+            prefix = "[⚠️已过收盘·主力次日补单]"
+        elif hs_has_real_action and not focus_moved_sids:
+            if any(x.get("code") == "BREAKER" for x in hs_triggered):
+                prefix = "[🚨主力·⑥急杀熔断]"
+            elif any(x.get("code") == "POOL_RESET" for x in hs_triggered):
+                prefix = "[🔄主力·⑥动态池换血]"
+            elif any(x.get("code") == "DD_BRAKE" for x in hs_triggered):
+                prefix = "[🛡️主力·⑥回撤刹车]"
+            else:
+                prefix = "[🔴主力调仓]"
         else:
-            subject = f"[七策略调仓指令] {trade_date} | {short_names} 共{len(all_trades)}笔操作"
-    elif hs_has_real_action and not ah_has_real_action:
-        hs_hl = "/".join(x["name"] for x in hs_triggered[:3])
-        if delayed:
-            subject = f"[⚠️已过收盘·次日开盘补单] {trade_date} | HS300-Pro({hs_hl})"
-        elif any(x.get("code") == "BREAKER" for x in hs_triggered):
-            subject = f"[🚨HS300-Pro急杀熔断切换] {trade_date} | {hs_hl}"
-        elif any(x.get("code") == "POOL_RESET" for x in hs_triggered):
-            subject = f"[🔄HS300-Pro动态池换血] {trade_date} | {hs_hl}"
-        elif any(x.get("code") == "DD_BRAKE" for x in hs_triggered):
-            subject = f"[🛡️HS300-Pro回撤刹车切换] {trade_date} | {hs_hl}"
-        else:
-            subject = f"[HS300-Pro月度调仓指令] {trade_date} | {hs_hl} 共{len(hs_triggered)}项"
-    elif ah_has_real_action:
-        ah_hl = "/".join(x["name"] for x in ah_triggered[:3])
-        if delayed:
-            subject = f"[⚠️已过收盘·次日开盘补单] {trade_date} | 高股息月度调仓({ah_hl})"
-        elif any("熔断" in x.get("event_type", "") or x.get("code") == "BREAKER" for x in ah_triggered):
-            subject = f"[🚨高股息急杀熔断切换] {trade_date} | {ah_hl}"
-        elif any("排雷" in x.get("event_type", "") for x in ah_triggered):
-            subject = f"[🚫高股息排雷警报] {trade_date} | {ah_hl}"
-        elif any("广度护盾" in x.get("event_type", "") for x in ah_triggered):
-            subject = f"[🛡️高股息市场广度护盾切换] {trade_date} | {ah_hl}"
-        elif any("超涨" in x.get("event_type", "") for x in ah_triggered):
-            subject = f"[✂️高股息超涨减半] {trade_date} | {ah_hl}"
-        else:
-            subject = f"[高股息月度调仓指令] {trade_date} | {ah_hl} 共{len(ah_triggered)}项"
+            prefix = "[🔴主力调仓]"
+        subject = f"{prefix} {trade_date} | {' + '.join(f_bits)}"
+    elif other_has_action:
+        o_bits: list[str] = []
+        if other_moved_sids:
+            o_names = "/".join(_subj_name.get(sid, smap[sid]["name"]) for sid in other_moved_sids)
+            o_bits.append(f"{o_names} 共{other_trades_count}笔")
+        if ah_has_real_action:
+            ah_hl = "/".join(x["name"] for x in ah_triggered[:3])
+            o_bits.append(f"④高股息({ah_hl})")
+        prefix = "[⚠️已过收盘·仅观察池]" if delayed else "[观察池调仓·主力不动]"
+        subject = f"{prefix} {trade_date} | {' + '.join(o_bits)}"
     elif is_heartbeat:
-        subject = f"[七策略周报·系统正常] {trade_date} | 三ETF + 原生双核⑤ + HS300-Pro⑥ + 双核Pro⑦"
+        c7_ret_str = _fmt_pct_signed(float(combo_v2_sum["cum_ret"])) if combo_v2_sum else ""
+        subject = f"[七策略周报·主力不动] {trade_date} | ⑦双核Pro {c7_ret_str} · 系统正常".replace("  ", " ")
     elif inact_warn:
         subject = f"[⏰GitHub 60天续期提醒] {trade_date} | 距停用仅剩 {inact_left} 天，请登录提交一次"
     elif pat_warn:
@@ -1689,7 +1704,7 @@ def build_notification_email(
         top_titles = " / ".join(str(x.get("title", "数据异常")) for x in dh_urgent_issues[:2])
         subject = f"[⚠️数据更新异常] {trade_date} | {top_titles}"
     else:
-        subject = f"[七策略日报] {trade_date} | 今日无调仓 · 实时收益汇总"
+        subject = f"[七策略日报·主力不动] {trade_date} | 今日无调仓"
 
     if has_urgent_data_alert and not subject.startswith("[⚠️数据更新异常]"):
         subject += f" | ⚠️数据更新异常({len(dh_urgent_issues)}项)"
@@ -1760,13 +1775,33 @@ def build_notification_email(
         lines.append(f"  调仓后: {si.get('actual_detail', si.get('actual_holding', '-'))}")
         lines.append(f"  原因: {si.get('reason', '-')}")
 
-    focus_sids = ("m4_weekly", "hs300_div20")
-    focus_moved_sids = [sid for sid in focus_sids if sid in moved_sids]
-    other_moved_sids = [sid for sid in moved_sids if sid not in focus_sids]
-    focus_trades_count = sum(int(smap.get(sid, {}).get("trades_count", 0)) for sid in focus_moved_sids)
-    other_trades_count = sum(int(smap.get(sid, {}).get("trades_count", 0)) for sid in other_moved_sids)
+    t_lines.append("\n=== 一、主力组合专区（3秒速览）：策略 ② + 策略 ⑥ + 策略 ⑦ ===")
+    if focus_has_action:
+        t_timing = "⚠️已过15:00收盘，请于次日 09:30 开盘5分钟内补单" if delayed else "请于 15:00 收盘前按限价单执行"
+        if focus_trades_count > 0:
+            t_lines.append(f"🔴 主力今日需操作（共 {focus_trades_count} 笔）· {t_timing}")
+        else:
+            t_lines.append(f"🚨 主力⑥触发模型事件（{len(hs_triggered)} 项）· {t_timing}")
+        for sid in focus_moved_sids:
+            _append_trade_lines(t_lines, smap[sid])
+        if hs_triggered:
+            for ev in hs_triggered:
+                pw = float(ev.get("prev_weight", 0.0))
+                cw = float(ev.get("target_weight", 0.0))
+                t_lines.append(
+                    f"  * ⑥ {ev.get('name','')}({ev.get('symbol','')}) [{ev.get('sector','')}] {ev.get('event_type', ev.get('tier_cn',''))} "
+                    f"| 权重: {pw*100:.1f}%→{cw*100:.1f}% | {ev.get('reason','')}"
+                )
+    else:
+        t_days = f" · 距⑥调仓 {hs_live.get('days_to_next_rebal', 0)} 天" if hs_live else ""
+        t_other = (
+            f" ｜ 观察池另有 {other_trades_count} 笔变动（见分界线下方）"
+            if other_trades_count > 0
+            else (" ｜ ④观察池有事件（见分界线下方）" if ah_has_real_action else "")
+        )
+        t_delay = " · 定时略延迟，今日无主力指令无需补单" if delayed else ""
+        t_lines.append(f"✅ 今日主力无需动手（② M4 / ⑥ HS300-Pro 稳态持有 · ⑦ 配比 {imb2_w_m4:.0f}/{imb2_w_hs:.0f}{t_days}{t_delay}）{t_other}")
 
-    t_lines.append("\n=== 一、主力组合专区：策略 ② + 策略 ⑥ + 策略 ⑦（数据与操作） ===")
     for sid in focus_sids:
         si = smap.get(sid)
         if not si:
@@ -1789,49 +1824,8 @@ def build_notification_email(
             f"今日 {_fmt_pct_signed(combo_v2_sum['daily_ret'])} | 相对纳指 {_fmt_pct_signed(ex_nq)} | "
             f"回撤 {combo_v2_sum['dd']*100:.2f}% | 双腿 {imb2_tag} ({combo_v2_sum.get('formula', COMBO_V2_SPEC[2])})"
         )
-    if focus_moved_sids:
-        t_lines.append(f"\n[主力今日调仓指令 · 共 {focus_trades_count} 笔]")
-        for sid in focus_moved_sids:
-            _append_trade_lines(t_lines, smap[sid])
-    else:
-        t_lines.append("主力账户（② M4 / ⑥ HS300-Pro）今日均无买卖操作，保持原仓位。")
-    if smap.get("m4_weekly"):
-        t_lines.append(f"② M4 周频当前持仓: {smap['m4_weekly'].get('actual_detail', smap['m4_weekly'].get('actual_holding', '-'))}")
 
-    # Plain-text HS300-Pro block inside Section 1
-    t_lines.append("\n[⑥ 沪深300高股息 Top4(Pro · P1回撤刹车 + 22/16%熔断)]")
-    if hs_status == "ERROR":
-        t_lines.append(f"- ⚠️ 今日沪深300高股息Pro异常，已隔离不影响其他策略: {(hs_res or {}).get('error', '')}")
-    elif hs_live:
-        hs_avg_dy = float(np.mean([s["dy_pct"] for s in hs_top])) if hs_top else 0.0
-        hs_board_txt = " | 🔒仅主板下单模式" if hs_live.get("exclude_star_chinext") else ""
-        t_lines.append(
-            f"信号日: {hs_live.get('signal_date','')} | 动态池期次: {hs_live.get('pool_reset_tag','2026-05')} | "
-            f"250日回撤: {float(hs_live.get('dd_250_pct',0.0)):+.2f}% ({'🛡️P1半仓' if hs_live.get('dd_brake_active') else '🟢满仓'}) | "
-            f"池20日下行波动: {float(hs_live.get('pool_dvol20_pct',0.0)):.2f}% ({'🚨熔断0%' if hs_live.get('dvol_breaker_active') else '🟢正常'}) | "
-            f"Top4均息: {hs_avg_dy:.2f}% | 距下次调仓: {hs_live.get('days_to_next_rebal',0)} 天{hs_board_txt}"
-        )
-        if hs_triggered:
-            for ev in hs_triggered:
-                pw = float(ev.get("prev_weight", 0.0))
-                cw = float(ev.get("target_weight", 0.0))
-                t_lines.append(
-                    f"  * {ev.get('name','')}({ev.get('symbol','')}) [{ev.get('sector','')}] {ev.get('event_type', ev.get('tier_cn',''))} "
-                    f"| 权重: {pw*100:.1f}%→{cw*100:.1f}% | {ev.get('reason','')}"
-                )
-        for s in hs_top:
-            w = float(s["target_weight"])
-            t_lines.append(f"    #{s['rank']} {s['name']}({s['symbol']}) [{s['sector']}] {w*100:.1f}% | 股息 {s['dy_pct']:.2f}% | 90日 {s.get('ret90_pct',0.0):+.1f}%")
-        hs_fb = hs_live.get("mainboard_fallback") or {}
-        if hs_fb.get("has_star_chinext_in_top4"):
-            blk = "、".join(f"{b['name']}({b['symbol']}·{b['board']})" for b in (hs_fb.get("blocked_stocks") or []))
-            t_lines.append(f"  ⚠️ 无双创板权限 · 纯主板替代 Top4 方案（当期含双创: {blk}）：")
-            for a in (hs_fb.get("alt_top4") or []):
-                aw = float(a["target_weight"])
-                t_lines.append(f"    替代 #{a['rank']} {a['name']}({a['symbol']}) [{a['sector']}] {aw*100:.1f}% (10万 {aw*100000:,.0f} / 1万 {aw*10000:,.0f}) | 现价 {a['price']:.2f} | 股息 {a['dy_pct']:.2f}%")
-            t_lines.append("  永久切换仅主板模式: https://github.com/Alan757/etf-quant/settings/variables/actions 新增 HS300_EXCLUDE_STAR_CHINEXT = true")
-
-    # Plain-text Entry Index block inside Section 1
+    # Plain-text Entry Index block immediately under focus KPIs
     if entry_idx:
         ei_tier = entry_idx.get("tier") or {}
         ei_sub = entry_idx.get("sub_scores") or {}
@@ -1845,14 +1839,59 @@ def build_notification_email(
             t_lines.append(f"{entry_idx.get('history_summary', '')}")
         t_lines.append("18年回测显示偏热区持币等高分在1年/2年维度几乎全部跑输直接满仓。")
 
-    t_lines.append("\n=== 二、其他策略今日操作（① M1 / ③ S15 / ④ 原生高股息） ===")
+    if smap.get("m4_weekly"):
+        t_lines.append(f"\n② M4 周频当前持仓: {smap['m4_weekly'].get('actual_detail', smap['m4_weekly'].get('actual_holding', '-'))}")
+
+    # Plain-text HS300-Pro compact block inside Section 1
+    t_lines.append("\n[⑥ 沪深300高股息 Top4(Pro · P1回撤刹车 + 22/16%熔断)]")
+    if hs_status == "ERROR":
+        t_lines.append(f"- ⚠️ 今日沪深300高股息Pro异常，已隔离不影响其他策略: {(hs_res or {}).get('error', '')}")
+    elif hs_live:
+        hs_avg_dy = float(np.mean([s["dy_pct"] for s in hs_top])) if hs_top else 0.0
+        hs_board_txt = " | 🔒仅主板下单模式" if hs_live.get("exclude_star_chinext") else ""
+        t_lines.append(
+            f"动态池 {hs_live.get('pool_reset_tag','2026-05')} | "
+            f"P1回撤 {float(hs_live.get('dd_250_pct',0.0)):+.2f}% ({'🛡️P1半仓' if hs_live.get('dd_brake_active') else '🟢满仓'}) | "
+            f"急杀波动 {float(hs_live.get('pool_dvol20_pct',0.0)):.2f}% ({'🚨熔断0%' if hs_live.get('dvol_breaker_active') else '🟢正常'}) | "
+            f"Top4均息 {hs_avg_dy:.2f}% | 距调仓 {hs_live.get('days_to_next_rebal',0)} 天{hs_board_txt}"
+        )
+        for s in hs_top:
+            w = float(s["target_weight"])
+            t_lines.append(f"  #{s['rank']} {s['name']}({s['symbol']}) [{s['sector']}] {w*100:.1f}% (1万 {w*10000:,.0f}) | 现价 {s['price']:.2f} | 股息 {s['dy_pct']:.2f}%")
+        hs_fb = hs_live.get("mainboard_fallback") or {}
+        if hs_fb.get("has_star_chinext_in_top4"):
+            blk = "、".join(f"{b['name']}({b['symbol']}·{b['board']})" for b in (hs_fb.get("blocked_stocks") or []))
+            t_lines.append(f"  ⚠️ 无双创板权限 · 纯主板替代 Top4 方案（当期含双创: {blk}）：")
+            for a in (hs_fb.get("alt_top4") or []):
+                aw = float(a["target_weight"])
+                t_lines.append(f"    替代 #{a['rank']} {a['name']}({a['symbol']}) [{a['sector']}] {aw*100:.1f}% (10万 {aw*100000:,.0f} / 1万 {aw*10000:,.0f}) | 现价 {a['price']:.2f} | 股息 {a['dy_pct']:.2f}%")
+            t_lines.append("  永久切换仅主板模式: https://github.com/Alan757/etf-quant/settings/variables/actions 新增 HS300_EXCLUDE_STAR_CHINEXT = true")
+
+    t_lines.append("\n================ 以下为非主力观察池 & 完整数据明细（忙时可略过） ================")
+    t_lines.append("\n=== 二、非主力观察池今日操作（① M1 / ③ S15 / ④ 原生高股息） ===")
     if other_moved_sids:
         for sid in other_moved_sids:
             _append_trade_lines(t_lines, smap[sid])
-    else:
-        t_lines.append("其他策略（① M1 / ③ S15 / ④ 原生高股息）今日均无买卖操作。")
+    if ah_status == "ERROR":
+        t_lines.append(f"- ⚠️ 策略④ 原生高股息数据异常，已隔离不影响其他策略: {(ah_result or {}).get('error', '')}")
+    elif ah_has_real_action:
+        for ev in ah_triggered:
+            pw = float(ev.get("prev_weight", 0.0))
+            cw = float(ev.get("target_weight", 0.0))
+            if ev.get("code") in ("SHIELD", "BREAKER"):
+                t_lines.append(
+                    f"  * ④ {ev['name']}({ev['symbol']}) [{ev['sector']}] {ev.get('event_type', ev['tier_cn'])} | "
+                    f"目标权益仓位: {pw*100:.0f}%→{cw*100:.0f}% | {ev.get('reason', '')}"
+                )
+            else:
+                t_lines.append(
+                    f"  * ④ {ev['name']}({ev['symbol']}) [{ev['sector']}] {ev.get('event_type', ev['tier_cn'])} "
+                    f"({pw*100:.1f}%→{cw*100:.1f}%) | 现价 {ev['price']:.2f} | 股息 {ev['dy_pct']:.2f}%(分位{ev.get('dy_pct_rank_3y_pct',50)}%)"
+                )
+    if (not other_moved_sids) and (not ah_has_real_action) and (ah_status != "ERROR"):
+        t_lines.append("✅ 非主力观察池（① M1 / ③ S15 / ④ 原生高股息）今日均无买卖操作，最新持仓见下表。")
 
-    t_lines.append("\n=== 三、七大策略 vs 静态持有纳指 / 沪深300 实时收益率 (同起点100,000元) ===")
+    t_lines.append("\n=== 三、七大策略 & 基准完整收益与当前持仓总表（同起点 100,000 元） ===")
     for sid in ("m4_weekly", "hs300_div20"):
         si = smap.get(sid)
         if not si:
@@ -1907,60 +1946,33 @@ def build_notification_email(
             f"相对沪深300 {_fmt_pct_signed(ex_hs)} | 回撤 {bm['dd']*100:.2f}% | {bhold}"
         )
 
-    # Plain-text Section 4: AH Monthly Model
-    t_lines.append("\n=== 四、第四策略：A股高股息 Top4/Cap2 + 双护盾(广度+急杀熔断 · 20交易日) ===")
-    if ah_status == "ERROR":
-        t_lines.append(f"- ⚠️ 今日高股息数据拉取异常，已隔离不影响ETF策略: {(ah_result or {}).get('error', '')}")
-    elif ah_live:
+    # Compact ④ status line (expand Top4 ONLY when ah_triggered)
+    if ah_live:
         macro = ah_live.get("macro") or {}
         avg_dy = float(np.mean([s["dy_pct"] for s in ah_top])) if ah_top else 0.0
         b_pct = float(ah_live.get("breadth_pct", 100.0))
         b_cnt = int(ah_live.get("breadth_above_count", 20))
-        sh_txt = "🛡️护盾半仓(50%权益)" if ah_live.get("shield_active") else "🟢满仓进攻(100%权益)"
+        sh_txt = "🛡️护盾半仓(50%)" if ah_live.get("shield_active") else "🟢满仓(100%)"
         dv_pct = float(ah_live.get("pool_dvol20_pct", 0.0))
-        brk_txt = "🚨急杀熔断清仓(0%)" if ah_live.get("dvol_breaker_active") else "🟢波动正常"
+        brk_txt = "🚨熔断(0%)" if ah_live.get("dvol_breaker_active") else "🟢正常"
+        traps_t = [s["name"] for s in ah_signals if not s.get("fund_ok", True)]
+        trap_str = f" | 排雷剔除: {'、'.join(traps_t)}" if traps_t else ""
         t_lines.append(
-            f"信号日: {ah_live.get('signal_date', '')} | 中债10Y: {macro.get('cn10y', 0.0):.2f}% | "
-            f"MA120广度: {b_pct:.0f}%({b_cnt}/20) {sh_txt} | 池20日下行波动: {dv_pct:.2f}% {brk_txt} | "
-            f"Top4平均股息: {avg_dy:.2f}% | 上次月度调仓: {ah_live.get('last_rebal_date', '')} "
-            f"(距下次 {ah_live.get('days_to_next_rebal', 0)} 交易日)"
+            f"\n④ 原生高股息风控状态：MA120广度 {b_pct:.0f}%({b_cnt}/20) {sh_txt} | "
+            f"急杀波动 {dv_pct:.2f}% {brk_txt} | Top4均息 {avg_dy:.2f}% | "
+            f"中债10Y {macro.get('cn10y', 0.0):.2f}% | 距调仓 {ah_live.get('days_to_next_rebal', 0)} 天{trap_str}"
         )
         if ah_triggered:
-            for ev in ah_triggered:
-                pw = float(ev.get("prev_weight", 0.0))
-                cw = float(ev.get("target_weight", 0.0))
-                if ev.get("code") in ("SHIELD", "BREAKER"):
-                    t_lines.append(
-                        f"  * {ev['name']}({ev['symbol']}) [{ev['sector']}] {ev.get('event_type', ev['tier_cn'])} | "
-                        f"目标权益仓位: {pw*100:.0f}%→{cw*100:.0f}% | {ev.get('reason', '')}"
-                    )
-                else:
-                    t_lines.append(
-                        f"  * {ev['name']}({ev['symbol']}) [{ev['sector']}] {ev.get('event_type', ev['tier_cn'])} "
-                        f"({pw*100:.1f}%→{cw*100:.1f}%) | 现价 {ev['price']:.2f} | 股息 {ev['dy_pct']:.2f}%(分位{ev.get('dy_pct_rank_3y_pct',50)}%)"
-                    )
-        else:
-            t_lines.append("  * 本月持仓期稳态持有，今日无轮换、双护盾(广度半仓/急杀熔断)切换、超涨减半或基本面排雷。")
-        t_lines.append("  当前 Top4 核心持仓:")
-        for s in ah_top:
-            w = float(s["target_weight"])
-            t_lines.append(
-                f"    #{s['rank']} {s['name']}({s['symbol']}) [{s['sector']}] {w*100:.1f}% "
-                f"(10万参考 {w*100000:,.0f}元 / 1万参考 {w*10000:,.0f}元) | 股息 {s['dy_pct']:.2f}%(分位{s.get('dy_pct_rank_3y_pct',50)}%) | 90日 {s.get('ret90_pct',0.0):+.1f}%"
-            )
-    else:
-        t_lines.append("- 暂未初始化高股息月度模型状态。")
+            t_lines.append("  ④ 当前 Top4 核心持仓明细:")
+            for s in ah_top:
+                w = float(s["target_weight"])
+                t_lines.append(
+                    f"    #{s['rank']} {s['name']}({s['symbol']}) [{s['sector']}] {w*100:.1f}% "
+                    f"(10万 {w*100000:,.0f} / 1万 {w*10000:,.0f}) | 现价 {s['price']:.2f} | 股息 {s['dy_pct']:.2f}%"
+                )
     text_body = "\n".join(t_lines)
 
     # HTML version (clean inline CSS for QQ / 163 / Gmail / Apple Mail)
-    banner_bg = "#fef2f2" if delayed else "#ecfdf5"
-    banner_bd = "#dc2626" if delayed else "#059669"
-    banner_fg = "#991b1b" if delayed else "#065f46"
-    banner_txt = (
-        "⚠️ 已过 15:00 收盘（GitHub 定时延迟）。请于下一交易日 <b>09:30 开盘集合竞价或开盘后 5 分钟内</b>按以下指令补单，切勿盘中追高。"
-        if delayed
-        else "✅ 尾盘信号已准时生成（14:45 BJT）。如实盘跟单，请于 <b>15:00 收盘前</b>按接近卖一/买一限价单执行。"
-    )
     btn_html = ""
     if dash_url:
         d_base = dash_url.rstrip("/")
@@ -2035,28 +2047,6 @@ def build_notification_email(
         f'<tr>{"".join(focus_cells)}</tr></table>'
     )
 
-    other_cells = [_strat_cell(x, "25%") for x in ("m1_daily", "s15_dividend", "ah_div20")]
-    if combo_sum:
-        imb_pill_bg = "#fef2f2" if imb_severe else ("#fffbeb" if (imb_warn or imb_near) else "#fce7f3")
-        imb_pill_fg = "#b91c1c" if imb_severe else ("#b45309" if (imb_warn or imb_near) else "#9d174d")
-        imb_pill_txt = (
-            f"⚖️ 失衡 {imb_short}"
-            if imb_warn
-            else (f"💡 接近60/40 ({imb_short})" if imb_near else f"配比 {imb_w_m4:.0f}/{imb_w_ah:.0f}")
-        )
-        other_cells.append(
-            f'<td style="width:25%;padding:8px 8px;border:1px solid #fbcfe8;border-top:3px solid #ec4899;background:#fdf2f8;vertical-align:top;border-radius:4px;">'
-            f'<div style="font-size:11.5px;font-weight:700;color:#9d174d;white-space:nowrap;">⭐⑤ 双核50/50</div>'
-            f'<div style="font-size:16px;font-weight:800;color:{_pct_color(combo_sum["cum_ret"])};margin-top:3px;">{_fmt_pct_signed(combo_sum["cum_ret"])}</div>'
-            f'<div style="font-size:10.5px;color:#831843;margin-top:1px;">今日 <span style="color:{_pct_color(combo_sum["daily_ret"])};font-weight:600;">{_fmt_pct_signed(combo_sum["daily_ret"])}</span></div>'
-            f'<div style="margin-top:5px;"><span style="display:inline-block;padding:1px 6px;border-radius:4px;background:{imb_pill_bg};color:{imb_pill_fg};font-size:10px;font-weight:600;">{imb_pill_txt}</span></div>'
-            f'</td>'
-        )
-    other_strip_html = (
-        '<table style="width:100%;border-collapse:separate;border-spacing:6px 0;margin:0 -6px 8px -6px;">'
-        f'<tr>{"".join(other_cells)}</tr></table>'
-    )
-
     entry_idx_html = ""
     if entry_idx:
         ei_tier = entry_idx.get("tier") or {}
@@ -2122,14 +2112,16 @@ def build_notification_email(
 
     def _render_trade_card_html(si: dict[str, Any]) -> str:
         tr_rows = []
+        tot_comm = 0.0
+        tot_pnl = 0.0
+        has_sell = False
         for tr in si.get("trades", []):
             act_col = "#dc2626" if tr["action"] == "BUY" else "#16a34a"
             act_lbl = "买入 BUY" if tr["action"] == "BUY" else "卖出 SELL"
-            pnl_cell = (
-                f'<span style="color:{_pct_color(tr["realized_pnl"])};font-weight:700;">{tr["realized_pnl"]:+.2f}</span>'
-                if tr["action"] == "SELL"
-                else "-"
-            )
+            tot_comm += float(tr.get("commission", 0.0))
+            if tr["action"] == "SELL":
+                has_sell = True
+                tot_pnl += float(tr.get("realized_pnl", 0.0))
             tr_rows.append(
                 f"<tr>"
                 f'<td style="padding:6px 8px;border:1px solid #e2e8f0;color:{act_col};font-weight:700;white-space:nowrap;">{act_lbl}</td>'
@@ -2138,8 +2130,6 @@ def build_notification_email(
                 f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;">{tr["exec_price"]:.4f}</td>'
                 f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;">{tr["amount"]:,.2f}</td>'
                 f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;font-weight:700;background:#eff6ff;color:#1e3a8a;">{tr["amount"]/10:,.0f}</td>'
-                f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;">{tr["commission"]:.2f}</td>'
-                f'<td style="padding:6px 8px;border:1px solid #e2e8f0;text-align:right;">{pnl_cell}</td>'
                 f"</tr>"
             )
         skip_html = ""
@@ -2148,6 +2138,11 @@ def build_notification_email(
                 '<div style="margin-top:6px;padding:6px 8px;background:#fffbeb;border:1px solid #fde68a;border-radius:4px;font-size:12px;color:#92400e;">'
                 "⚠️ 涨跌停未成交：" + html.escape("；".join(si["skipped_limits"])) + "</div>"
             )
+        pnl_meta = (
+            f' ｜ 已实现盈亏 <span style="color:{_pct_color(tot_pnl)};font-weight:700;">{tot_pnl:+.2f}元</span>'
+            if has_sell
+            else ""
+        )
         return f"""
         <div style="border:1px solid #cbd5e1;border-top:3px solid #2563eb;border-radius:8px;padding:10px 12px;margin-bottom:10px;background:#ffffff;">
           <div style="font-size:14px;font-weight:700;color:#0f172a;margin-bottom:6px;">
@@ -2164,11 +2159,9 @@ def build_notification_email(
                   <th style="padding:5px 7px;text-align:left;">方向</th>
                   <th style="padding:5px 7px;text-align:left;">标的</th>
                   <th style="padding:5px 7px;text-align:right;">股数(10万)</th>
-                  <th style="padding:5px 7px;text-align:right;">参考盘口价</th>
-                  <th style="padding:5px 7px;text-align:right;">金额(元)</th>
+                  <th style="padding:5px 7px;text-align:right;">盘口价</th>
+                  <th style="padding:5px 7px;text-align:right;">金额(10万)</th>
                   <th style="padding:5px 7px;text-align:right;background:#1d4ed8;">1万参考(元)</th>
-                  <th style="padding:5px 7px;text-align:right;">佣金</th>
-                  <th style="padding:5px 7px;text-align:right;">已实现盈亏</th>
                 </tr>
               </thead>
               <tbody>{''.join(tr_rows)}</tbody>
@@ -2179,53 +2172,135 @@ def build_notification_email(
             <b>操作后仓位：</b>{html.escape(si.get('actual_detail', si.get('actual_holding', '-')))}
           </div>
           <div style="font-size:11px;color:#64748b;margin-top:5px;">
-            <b>触发理由：</b>{html.escape(si.get('reason', '-'))}
+            <b>触发理由：</b>{html.escape(si.get('reason', '-'))} ｜ 佣金总计 {tot_comm:.2f}元{pnl_meta}
           </div>
         </div>"""
 
-    if focus_trades_count > 0:
-        focus_badge = f'<span style="display:inline-block;margin-left:8px;padding:2px 8px;border-radius:999px;background:#fef2f2;border:1px solid #fca5a5;color:#b91c1c;font-size:11px;font-weight:700;vertical-align:middle;">🔴 主力今日需操作（共 {focus_trades_count} 笔）</span>'
-    elif hs_has_real_action:
-        focus_badge = '<span style="display:inline-block;margin-left:8px;padding:2px 8px;border-radius:999px;background:#fff7ed;border:1px solid #fdba74;color:#c2410c;font-size:11px;font-weight:700;vertical-align:middle;">🚨 ⑥触发模型事件</span>'
-    else:
-        focus_badge = '<span style="display:inline-block;margin-left:8px;padding:2px 8px;border-radius:999px;background:#ecfdf5;border:1px solid #6ee7b7;color:#047857;font-size:11px;font-weight:700;vertical-align:middle;">✅ 主力今日无需动手</span>'
+    hs_ev_cards_html = ""
+    if hs_triggered:
+        hs_ev_cards = []
+        for ev in hs_triggered:
+            bd = ev.get("color", "#0284c7")
+            pw = float(ev.get("prev_weight", 0.0))
+            cw = float(ev.get("target_weight", 0.0))
+            hs_ev_cards.append(
+                f'<div style="border:1px solid #e2e8f0;border-left:4px solid {bd};border-radius:6px;padding:8px 10px;margin-bottom:6px;background:#ffffff;font-size:12px;">'
+                f'<div style="font-weight:700;color:#0f172a;">⑥ {html.escape(str(ev.get("name","")))}({html.escape(str(ev.get("symbol","")))}) · {html.escape(str(ev.get("sector","")))} '
+                f'<span style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:4px;font-size:11px;color:#fff;background:{bd};">{html.escape(str(ev.get("event_type", ev.get("tier_cn",""))))}</span></div>'
+                f'<div style="color:#334155;margin-top:3px;">权重: <b>{pw*100:.1f}% → {cw*100:.1f}%</b> · {html.escape(str(ev.get("reason","")))}</div>'
+                f'</div>'
+            )
+        hs_ev_cards_html = "".join(hs_ev_cards)
 
-    if focus_moved_sids:
-        focus_trades_html = "".join(_render_trade_card_html(smap[sid]) for sid in focus_moved_sids)
-    else:
-        focus_trades_html = (
-            '<div style="background:#f0fdf4;border:1px solid #bbf7d0;border-left:4px solid #16a34a;border-radius:6px;padding:7px 11px;margin-bottom:8px;font-size:12px;color:#166534;">'
-            '<b>✅ 主力账户（② M4 周频 / ⑥ 沪深300高股息Pro）今日均无买卖操作，保持原有持仓。</b>'
-            '</div>'
+    if focus_has_action:
+        timing_hint = (
+            "⚠️ 已过15:00收盘，请于次日 09:30 开盘5分钟内按限价单补单"
+            if delayed
+            else "请于 15:00 收盘前按卖一/买一限价单执行"
         )
+        verdict_txt = (
+            f"🔴 主力今日需操作（共 {focus_trades_count} 笔）· {timing_hint}"
+            if focus_trades_count > 0
+            else f"🚨 主力⑥触发模型事件（{len(hs_triggered)} 项）· {timing_hint}"
+        )
+        focus_verdict_html = (
+            f'<div style="background:#fef2f2;border:1px solid #fca5a5;border-left:4px solid #dc2626;border-radius:6px;padding:8px 12px;margin-bottom:10px;font-size:12.5px;color:#991b1b;font-weight:700;">'
+            f'{verdict_txt}</div>'
+        )
+        focus_trades_html = "".join(_render_trade_card_html(smap[sid]) for sid in focus_moved_sids) + hs_ev_cards_html
+    else:
+        days_str = f" · 距⑥调仓 {hs_live.get('days_to_next_rebal', 0)} 天" if hs_live else ""
+        other_hint = (
+            f' <span style="color:#475569;font-weight:400;">｜ 观察池另有 {other_trades_count} 笔变动（见分界线下方）</span>'
+            if other_trades_count > 0
+            else (' <span style="color:#475569;font-weight:400;">｜ ④观察池有事件（见分界线下方）</span>' if ah_has_real_action else "")
+        )
+        delay_hint = " · 定时略延迟，今日无主力指令无需补单" if delayed else ""
+        focus_verdict_html = (
+            f'<div style="background:#ecfdf5;border:1px solid #bbf7d0;border-left:4px solid #16a34a;border-radius:6px;padding:8px 12px;margin-bottom:10px;font-size:12.5px;color:#166534;">'
+            f'<b>✅ 今日主力无需动手</b>（② M4 / ⑥ HS300-Pro 稳态持有 · ⑦ 配比 {imb2_w_m4:.0f}/{imb2_w_hs:.0f}{days_str}{delay_hint}）{other_hint}'
+            f'</div>'
+        )
+        focus_trades_html = ""
 
     m4_pos_html = ""
     if smap.get("m4_weekly"):
         m4_si = smap["m4_weekly"]
         m4_pos_html = (
-            f'<div style="background:#f0f9ff;border:1px solid #bae6fd;border-left:3px solid #0ea5e9;border-radius:6px;padding:7px 11px;margin-bottom:10px;font-size:12px;color:#0c4a6e;">'
+            f'<div style="background:#f0f9ff;border:1px solid #bae6fd;border-left:3px solid #0ea5e9;border-radius:6px;padding:7px 11px;margin-top:10px;margin-bottom:8px;font-size:12px;color:#0c4a6e;">'
             f'<b>🌐 ② M4 周频当前持仓（周频锁仓·2%防碎单）：</b>{html.escape(str(m4_si.get("actual_detail", m4_si.get("actual_holding", "-"))))}'
             f'</div>'
         )
 
+    ah_ev_cards_html = ""
+    if ah_has_real_action:
+        ev_cards = []
+        for ev in ah_triggered:
+            bd = ev.get("color", "#2563eb")
+            pw = float(ev.get("prev_weight", 0.0))
+            cw = float(ev.get("target_weight", 0.0))
+            if ev.get("code") in ("SHIELD", "BREAKER"):
+                ev_bg = "#fef2f2" if ev.get("code") == "BREAKER" else "#f0f9ff"
+                ev_cards.append(
+                    f'<div style="border:1px solid #e2e8f0;border-left:4px solid {bd};border-radius:6px;padding:8px 10px;margin-bottom:6px;background:{ev_bg};font-size:12px;">'
+                    f'<div style="font-weight:700;color:#0f172a;">④ {html.escape(ev["name"])}({html.escape(ev["symbol"])}) · {html.escape(ev["sector"])} '
+                    f'<span style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:4px;font-size:11px;color:#fff;background:{bd};">{html.escape(ev.get("event_type", ev["tier_cn"]))}</span></div>'
+                    f'<div style="color:#334155;margin-top:3px;">目标权益仓位: <b>{pw*100:.0f}% → {cw*100:.0f}%</b> · {html.escape(str(ev.get("reason", "")))}</div>'
+                    f'</div>'
+                )
+            else:
+                ev_cards.append(
+                    f'<div style="border:1px solid #e2e8f0;border-left:4px solid {bd};border-radius:6px;padding:8px 10px;margin-bottom:6px;background:#ffffff;font-size:12px;">'
+                    f'<div style="font-weight:700;color:#0f172a;">④ #{ev["rank"]} {html.escape(ev["name"])}({html.escape(ev["symbol"])}) · {html.escape(ev["sector"])} '
+                    f'<span style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:4px;font-size:11px;color:#fff;background:{bd};">{html.escape(ev.get("event_type", ev["tier_cn"]))}</span></div>'
+                    f'<div style="color:#334155;margin-top:3px;">权重变化: <b>{pw*100:.1f}% → {cw*100:.1f}%</b> · 现价 {ev["price"]:.2f} ({ev["chg_pct"]:+.2f}%) · 股息 {ev["dy_pct"]:.2f}%(3年分位{ev.get("dy_pct_rank_3y_pct",50)}%)</div>'
+                    f'</div>'
+                )
+        ah_ev_cards_html = "".join(ev_cards)
+
+    ah_err_html = ""
+    if ah_status == "ERROR":
+        ah_err_html = (
+            '<div style="padding:8px 10px;background:#fffbeb;border:1px solid #fde68a;border-left:4px solid #d97706;border-radius:6px;font-size:12px;color:#92400e;margin-bottom:8px;">'
+            f'⚠️ 策略④ 原生高股息数据异常，已做故障隔离不影响其他策略。详情: {html.escape(str((ah_result or {}).get("error", "")))[:200]}'
+            '</div>'
+        )
+
+    other_body_parts = []
+    if other_moved_sids:
+        other_body_parts.append("".join(_render_trade_card_html(smap[sid]) for sid in other_moved_sids))
+    if ah_ev_cards_html:
+        other_body_parts.append(ah_ev_cards_html)
+    if ah_err_html:
+        other_body_parts.append(ah_err_html)
     other_trades_html = (
-        "".join(_render_trade_card_html(smap[sid]) for sid in other_moved_sids)
-        if other_moved_sids
+        "".join(other_body_parts)
+        if other_body_parts
         else (
-            '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-left:3px solid #94a3b8;border-radius:6px;padding:7px 11px;margin-bottom:12px;font-size:12px;color:#475569;">'
-            '✅ 其他三账户（① M1 / ③ S15 / ④ 原生高股息）今日均无买卖，保持原仓位。'
+            '<div style="background:#f8fafc;border:1px solid #e2e8f0;border-left:3px solid #94a3b8;border-radius:6px;padding:7px 11px;margin-bottom:10px;font-size:12px;color:#475569;">'
+            '✅ 非主力观察池（① M1 / ③ S15 / ④ 原生高股息）今日均无买卖操作，最新持仓见下表。'
             '</div>'
         )
     )
     other_badge = (
-        f'<span style="display:inline-block;margin-left:8px;padding:2px 8px;border-radius:999px;background:#fef2f2;border:1px solid #fca5a5;color:#b91c1c;font-size:11px;font-weight:700;vertical-align:middle;">🔴 今日需操作（共 {other_trades_count} 笔）</span>'
+        f'<span style="display:inline-block;margin-left:8px;padding:2px 8px;border-radius:999px;background:#fef2f2;border:1px solid #fca5a5;color:#b91c1c;font-size:11px;font-weight:700;vertical-align:middle;">共 {other_trades_count} 笔变动</span>'
         if other_trades_count > 0
-        else '<span style="display:inline-block;margin-left:8px;padding:2px 8px;border-radius:999px;background:#f1f5f9;border:1px solid #cbd5e1;color:#475569;font-size:11px;font-weight:600;vertical-align:middle;">无买卖操作</span>'
+        else (
+            '<span style="display:inline-block;margin-left:8px;padding:2px 8px;border-radius:999px;background:#fff7ed;border:1px solid #fdba74;color:#c2410c;font-size:11px;font-weight:700;vertical-align:middle;">④有模型事件</span>'
+            if ah_has_real_action
+            else '<span style="display:inline-block;margin-left:8px;padding:2px 8px;border-radius:999px;background:#f1f5f9;border:1px solid #cbd5e1;color:#475569;font-size:11px;font-weight:600;vertical-align:middle;">无买卖操作</span>'
+        )
+    )
+    divider_html = (
+        '<table style="width:100%;border-collapse:collapse;margin:18px 0 14px 0;"><tr>'
+        '<td style="border-bottom:1.5px dashed #cbd5e1;width:28%;"></td>'
+        '<td style="padding:0 10px;text-align:center;font-size:11px;font-weight:700;color:#64748b;white-space:nowrap;letter-spacing:0.4px;">▼ 以下为非主力观察池 &amp; 完整数据明细（忙时可略过） ▼</td>'
+        '<td style="border-bottom:1.5px dashed #cbd5e1;width:28%;"></td>'
+        '</tr></table>'
     )
     sec2_other_html = (
-        f'<div style="font-size:14px;font-weight:700;color:#0f172a;margin:14px 0 8px 0;">'
-        f'二、其他策略速览与今日操作（① M1 / ③ S15 / ④ 原生高股息 / ⭐⑤ 双核）{other_badge}</div>'
-        f'{other_strip_html}'
+        f'<div style="font-size:14px;font-weight:700;color:#0f172a;margin:0 0 8px 0;">'
+        f'二、非主力观察池今日操作（① M1 / ③ S15 / ④ 原生高股息）{other_badge}</div>'
         f'{other_trades_html}'
     )
 
@@ -2322,16 +2397,9 @@ def build_notification_email(
             f"</tr>"
         )
 
-    # HTML Section 3: 4th Strategy — A-Share High-Dividend 20-Leader Monthly Model (V5+Gator2-20d)
+    # Compact ④ 原生高股息 status line (expand slim 5-col Top4 ONLY when ah_triggered)
     ah_section_html = ""
-    if ah_status == "ERROR":
-        ah_section_html = (
-            '<div style="font-size:14px;font-weight:700;color:#0f172a;margin:16px 0 6px 0;">四、第四策略：A股高股息 20 龙头月度选股（V5 + 鳄鱼两精华 · 20交易日）</div>'
-            '<div style="padding:10px 12px;background:#fffbeb;border:1px solid #fde68a;border-left:4px solid #d97706;border-radius:6px;font-size:12px;color:#92400e;">'
-            f'⚠️ 今日高股息数据接口临时异常，已做故障隔离，不影响前三大 ETF 策略正常记账与发信。详情: {html.escape(str((ah_result or {}).get("error", "")))[:200]}'
-            '</div>'
-        )
-    elif ah_live:
+    if ah_live:
         macro = ah_live.get("macro") or {}
         avg_dy = float(np.mean([s["dy_pct"] for s in ah_top])) if ah_top else 0.0
         b_pct = float(ah_live.get("breadth_pct", 100.0))
@@ -2340,113 +2408,57 @@ def build_notification_email(
         dv_pct = float(ah_live.get("pool_dvol20_pct", 0.0))
         brk_on = bool(ah_live.get("dvol_breaker_active", False))
         shield_pill = (
-            '<span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#0284c7;color:#fff;font-weight:700;">🛡️ 护盾半仓(50%)</span>'
+            '<span style="display:inline-block;padding:0px 5px;border-radius:4px;background:#0284c7;color:#fff;font-weight:700;font-size:10.5px;">🛡️护盾半仓</span>'
             if shield_on
-            else '<span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#059669;color:#fff;font-weight:700;">🟢 满仓进攻(100%)</span>'
+            else '<span style="display:inline-block;padding:0px 5px;border-radius:4px;background:#059669;color:#fff;font-weight:700;font-size:10.5px;">🟢满仓</span>'
         )
         brk_pill = (
-            '<span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#dc2626;color:#fff;font-weight:700;">🚨 急杀熔断(0%)</span>'
+            '<span style="display:inline-block;padding:0px 5px;border-radius:4px;background:#dc2626;color:#fff;font-weight:700;font-size:10.5px;">🚨熔断0%</span>'
             if brk_on
-            else '<span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#059669;color:#fff;font-weight:700;">🟢 波动正常</span>'
+            else '<span style="display:inline-block;padding:0px 5px;border-radius:4px;background:#059669;color:#fff;font-weight:700;font-size:10.5px;">🟢正常</span>'
         )
-        ah_action_html = ""
-        if ah_triggered:
-            ev_cards = []
-            for ev in ah_triggered:
-                bd = ev.get("color", "#2563eb")
-                pw = float(ev.get("prev_weight", 0.0))
-                cw = float(ev.get("target_weight", 0.0))
-                if ev.get("code") in ("SHIELD", "BREAKER"):
-                    ev_bg = "#fef2f2" if ev.get("code") == "BREAKER" else "#f0f9ff"
-                    ev_cards.append(
-                        f'<div style="border:1px solid #e2e8f0;border-left:4px solid {bd};border-radius:6px;padding:8px 10px;margin-bottom:6px;background:{ev_bg};font-size:12px;">'
-                        f'<div style="font-weight:700;color:#0f172a;">{html.escape(ev["name"])}({html.escape(ev["symbol"])}) · {html.escape(ev["sector"])} '
-                        f'<span style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:4px;font-size:11px;color:#fff;background:{bd};">{html.escape(ev.get("event_type", ev["tier_cn"]))}</span></div>'
-                        f'<div style="color:#334155;margin-top:3px;">目标权益仓位: <b>{pw*100:.0f}% → {cw*100:.0f}%</b> · {html.escape(str(ev.get("reason", "")))}</div>'
-                        f'</div>'
-                    )
-                else:
-                    ev_cards.append(
-                        f'<div style="border:1px solid #e2e8f0;border-left:4px solid {bd};border-radius:6px;padding:8px 10px;margin-bottom:6px;background:#ffffff;font-size:12px;">'
-                        f'<div style="font-weight:700;color:#0f172a;">#{ev["rank"]} {html.escape(ev["name"])}({html.escape(ev["symbol"])}) · {html.escape(ev["sector"])} '
-                        f'<span style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:4px;font-size:11px;color:#fff;background:{bd};">{html.escape(ev.get("event_type", ev["tier_cn"]))}</span></div>'
-                        f'<div style="color:#334155;margin-top:3px;">权重变化: <b>{pw*100:.1f}% → {cw*100:.1f}%</b> · 现价 {ev["price"]:.2f} ({ev["chg_pct"]:+.2f}%) · 股息 {ev["dy_pct"]:.2f}%(3年分位{ev.get("dy_pct_rank_3y_pct",50)}%) · 90日 {ev.get("ret90_pct",0.0):+.1f}%</div>'
-                        f'</div>'
-                    )
-            ah_action_html = "".join(ev_cards)
-        else:
-            ah_action_html = (
-                f'<div style="padding:8px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;font-size:12px;color:#334155;margin-bottom:8px;">'
-                f'本日无月度换股、双护盾(广度半仓/急杀熔断)切换、超涨减半或基本面排雷事件（稳态持有期）；距下次月度调仓还有 <b>{ah_live.get("days_to_next_rebal", 0)}</b> 个交易日。</div>'
-            )
-        ah_rows = []
-        for s in ah_top:
-            w = float(s["target_weight"])
-            ah_rows.append(
-                f'<tr>'
-                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:center;font-weight:700;">#{s["rank"]}</td>'
-                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;font-weight:700;white-space:nowrap;">{html.escape(s["name"])}({html.escape(s["symbol"])}) <span style="font-weight:400;color:#64748b;">{html.escape(s["sector"])}</span></td>'
-                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:center;color:{s.get("color","#0f172a")};font-weight:700;white-space:nowrap;">{html.escape(s["tier_cn"])}</td>'
-                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:right;font-weight:700;">{w*100:.1f}%</td>'
-                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:right;">{w*100000:,.0f} / {w*10000:,.0f}</td>'
-                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:right;">{s["price"]:.2f}</td>'
-                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:right;">{s["dy_pct"]:.2f}% ({s.get("dy_pct_rank_3y_pct",50)}%)</td>'
-                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:right;">{s.get("ret90_pct",0.0):+.1f}%</td>'
-                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:center;">{s["p_value_pct"]}/{s["p_qual_pct"]}/{s["p_trend_pct"]}</td>'
-                f'</tr>'
-            )
         traps = [s["name"] for s in ah_signals if not s.get("fund_ok", True)]
         hots = [s["name"] for s in ah_signals if s.get("overheated", False) and s.get("fund_ok", True)]
         note_bits = []
         if traps:
             note_bits.append("排雷剔除: " + "、".join(traps))
         if hots:
-            note_bits.append("过热预警(不追高): " + "、".join(hots))
-        pool_note = f'<div style="font-size:11px;color:#64748b;margin-top:5px;">池内风控提示：{" ｜ ".join(note_bits)}</div>' if note_bits else ""
-        ah_section_html = f"""
-        <div style="font-size:14px;font-weight:700;color:#0f172a;margin:16px 0 8px 0;">四、第四策略：A股高股息 Top4/Cap2 + 双护盾（广度+急杀熔断 · 20交易日）</div>
-        <table style="width:100%;border-collapse:separate;border-spacing:5px 0;margin:0 -5px 8px -5px;">
-          <tr>
-            <td style="width:22%;padding:6px 8px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">
-              <div style="font-size:10px;color:#64748b;">中债 10Y · 信号日</div>
-              <div style="font-size:12.5px;font-weight:700;color:#0f172a;">{macro.get('cn10y', 0.0):.2f}% <span style="font-size:10.5px;font-weight:400;color:#64748b;">({html.escape(str(ah_live.get('signal_date', '')))})</span></div>
-            </td>
-            <td style="width:26%;padding:6px 8px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">
-              <div style="font-size:10px;color:#64748b;">MA120 慢熊广度</div>
-              <div style="font-size:12.5px;font-weight:700;color:#0f172a;">{b_pct:.0f}%({b_cnt}/20) {shield_pill}</div>
-            </td>
-            <td style="width:26%;padding:6px 8px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">
-              <div style="font-size:10px;color:#64748b;">池 20 日下行波动</div>
-              <div style="font-size:12.5px;font-weight:700;color:#0f172a;">{dv_pct:.2f}% {brk_pill}</div>
-            </td>
-            <td style="width:26%;padding:6px 8px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;">
-              <div style="font-size:10px;color:#64748b;">Top4 均息 · 调仓倒计时</div>
-              <div style="font-size:12.5px;font-weight:700;color:#0f172a;">{avg_dy:.2f}% · 距下次 {ah_live.get('days_to_next_rebal', 0)} 天</div>
-            </td>
-          </tr>
-        </table>
-        {ah_action_html}
-        <div style="overflow-x:auto;">
-          <table style="width:100%;border-collapse:collapse;font-size:11.5px;">
-            <thead>
-              <tr style="background:#334155;color:#ffffff;">
-                <th style="padding:5px 7px;text-align:center;">排名</th>
-                <th style="padding:5px 7px;text-align:left;">标的 &amp; 行业</th>
-                <th style="padding:5px 7px;text-align:center;">状态</th>
-                <th style="padding:5px 7px;text-align:right;">目标权重</th>
-                <th style="padding:5px 7px;text-align:right;">10万/1万参考</th>
-                <th style="padding:5px 7px;text-align:right;">现价</th>
-                <th style="padding:5px 7px;text-align:right;">股息(3年分位)</th>
-                <th style="padding:5px 7px;text-align:right;">90日涨跌</th>
-                <th style="padding:5px 7px;text-align:center;">价/质/趋</th>
-              </tr>
-            </thead>
-            <tbody>{''.join(ah_rows)}</tbody>
-          </table>
-        </div>
-        {pool_note}"""
+            note_bits.append("过热预警: " + "、".join(hots))
+        note_inline = f' ｜ {" · ".join(note_bits)}' if note_bits else ""
+        ah_expand_html = ""
+        if ah_triggered and ah_top:
+            ah_rows = []
+            for s in ah_top:
+                w = float(s["target_weight"])
+                ah_rows.append(
+                    f'<tr>'
+                    f'<td style="padding:5px 7px;border:1px solid #e2e8f0;font-weight:700;white-space:nowrap;">#{s["rank"]} {html.escape(s["name"])}({html.escape(s["symbol"])}) <span style="font-weight:400;color:#64748b;">{html.escape(s["sector"])}</span></td>'
+                    f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:right;font-weight:700;">{w*100:.1f}%</td>'
+                    f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:right;">{w*100000:,.0f} / {w*10000:,.0f}</td>'
+                    f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:right;">{s["price"]:.2f}</td>'
+                    f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:right;">{s["dy_pct"]:.2f}% ({s.get("dy_pct_rank_3y_pct",50)}%)</td>'
+                    f'</tr>'
+                )
+            ah_expand_html = (
+                f'<div style="overflow-x:auto;margin-top:6px;">'
+                f'<table style="width:100%;border-collapse:collapse;font-size:11.5px;">'
+                f'<thead><tr style="background:#334155;color:#ffffff;">'
+                f'<th style="padding:5px 7px;text-align:left;">④ 标的 &amp; 行业</th>'
+                f'<th style="padding:5px 7px;text-align:right;">权重</th>'
+                f'<th style="padding:5px 7px;text-align:right;">10万 / 1万参考</th>'
+                f'<th style="padding:5px 7px;text-align:right;">现价</th>'
+                f'<th style="padding:5px 7px;text-align:right;">股息(3年分位)</th>'
+                f'</tr></thead><tbody>{"".join(ah_rows)}</tbody></table></div>'
+            )
+        ah_section_html = (
+            f'<div style="margin-top:8px;padding:7px 10px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;font-size:11.5px;color:#334155;line-height:1.55;">'
+            f'<b>④ 原生高股息风控状态：</b>MA120广度 {b_pct:.0f}%({b_cnt}/20) {shield_pill} · '
+            f'急杀波动 {dv_pct:.2f}% {brk_pill} · Top4均息 {avg_dy:.2f}% · '
+            f'中债10Y {macro.get("cn10y", 0.0):.2f}% · 距调仓 {ah_live.get("days_to_next_rebal", 0)} 天{html.escape(note_inline)}'
+            f'{ah_expand_html}</div>'
+        )
 
-    # HTML Section 1 inner block: 6th Strategy — HS300 Dynamic 20 High-Dividend Top4 (Pro)
+    # HTML Section 1 inner block: 6th Strategy — HS300 Dynamic 20 High-Dividend Top4 (Pro), slim 5-col
     hs_inner_html = ""
     if hs_status == "ERROR":
         hs_inner_html = (
@@ -2456,59 +2468,35 @@ def build_notification_email(
             '</div>'
         )
     elif hs_live:
-        hs_macro = hs_live.get("macro") or {}
         hs_avg_dy = float(np.mean([s["dy_pct"] for s in hs_top])) if hs_top else 0.0
         hs_dd = float(hs_live.get("dd_250_pct", 0.0))
         hs_dd_on = bool(hs_live.get("dd_brake_active", False))
         hs_dv = float(hs_live.get("pool_dvol20_pct", 0.0))
         hs_dv_on = bool(hs_live.get("dvol_breaker_active", False))
         hs_dd_pill = (
-            '<span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#0284c7;color:#fff;font-weight:700;">🛡️ P1半仓</span>'
+            '<span style="display:inline-block;padding:0px 5px;border-radius:4px;background:#0284c7;color:#fff;font-weight:700;font-size:10.5px;">🛡️P1半仓</span>'
             if hs_dd_on
-            else '<span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#059669;color:#fff;font-weight:700;">🟢 满仓</span>'
+            else '<span style="display:inline-block;padding:0px 5px;border-radius:4px;background:#059669;color:#fff;font-weight:700;font-size:10.5px;">🟢满仓</span>'
         )
         hs_dv_pill = (
-            '<span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#dc2626;color:#fff;font-weight:700;">🚨 熔断0%</span>'
+            '<span style="display:inline-block;padding:0px 5px;border-radius:4px;background:#dc2626;color:#fff;font-weight:700;font-size:10.5px;">🚨熔断0%</span>'
             if hs_dv_on
-            else '<span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#059669;color:#fff;font-weight:700;">🟢 正常</span>'
+            else '<span style="display:inline-block;padding:0px 5px;border-radius:4px;background:#059669;color:#fff;font-weight:700;font-size:10.5px;">🟢正常</span>'
         )
-        if hs_triggered:
-            hs_ev_cards = []
-            for ev in hs_triggered:
-                bd = ev.get("color", "#0284c7")
-                pw = float(ev.get("prev_weight", 0.0))
-                cw = float(ev.get("target_weight", 0.0))
-                hs_ev_cards.append(
-                    f'<div style="border:1px solid #e2e8f0;border-left:4px solid {bd};border-radius:6px;padding:8px 10px;margin-bottom:6px;background:#f8fafc;font-size:12px;">'
-                    f'<div style="font-weight:700;color:#0f172a;">{html.escape(str(ev.get("name","")))}({html.escape(str(ev.get("symbol","")))}) · {html.escape(str(ev.get("sector","")))} '
-                    f'<span style="display:inline-block;margin-left:6px;padding:1px 6px;border-radius:4px;font-size:11px;color:#fff;background:{bd};">{html.escape(str(ev.get("event_type", ev.get("tier_cn",""))))}</span></div>'
-                    f'<div style="color:#334155;margin-top:3px;">权重: <b>{pw*100:.1f}% → {cw*100:.1f}%</b> · {html.escape(str(ev.get("reason","")))}</div>'
-                    f'</div>'
-                )
-            hs_action_html = "".join(hs_ev_cards)
-        else:
-            hs_action_html = (
-                f'<div style="padding:8px 10px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:6px;font-size:12px;color:#0c4a6e;margin-bottom:8px;">'
-                f'本日无动态池换血、回撤刹车、22/16%急杀熔断、月度换股或排雷事件（稳态持有期）；距下次月度调仓还有 <b>{hs_live.get("days_to_next_rebal", 0)}</b> 个交易日。</div>'
-            )
         hs_rows = []
         for s in hs_top:
             w = float(s["target_weight"])
             hs_rows.append(
                 f'<tr>'
-                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:center;font-weight:700;">#{s["rank"]}</td>'
-                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;font-weight:700;white-space:nowrap;">{html.escape(s["name"])}({html.escape(s["symbol"])}) <span style="font-weight:400;color:#64748b;">{html.escape(s["sector"])}</span></td>'
-                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:center;color:{s.get("color","#0f172a")};font-weight:700;white-space:nowrap;">{html.escape(s["tier_cn"])}</td>'
+                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;font-weight:700;white-space:nowrap;">#{s["rank"]} {html.escape(s["name"])}({html.escape(s["symbol"])}) <span style="font-weight:400;color:#64748b;">{html.escape(s["sector"])}</span></td>'
                 f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:right;font-weight:700;">{w*100:.1f}%</td>'
                 f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:right;">{w*100000:,.0f} / {w*10000:,.0f}</td>'
                 f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:right;">{s["price"]:.2f}</td>'
                 f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:right;">{s["dy_pct"]:.2f}% ({s.get("dy_pct_rank_3y_pct",50)}%)</td>'
-                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:right;">{s.get("ret90_pct",0.0):+.1f}%</td>'
-                f'<td style="padding:5px 7px;border:1px solid #e2e8f0;text-align:center;">{s["p_value_pct"]}/{s["p_qual_pct"]}/{s["p_trend_pct"]}</td>'
                 f'</tr>'
             )
         hs_board_pill = (
-            ' · <span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#475569;color:#fff;font-size:11px;font-weight:700;">🔒仅主板下单模式</span>'
+            ' · <span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#475569;color:#fff;font-size:10.5px;font-weight:700;">🔒仅主板下单模式</span>'
             if hs_live.get("exclude_star_chinext")
             else ""
         )
@@ -2547,41 +2535,23 @@ def build_notification_email(
                 f'</div>'
             )
         hs_inner_html = f"""
-        <div style="font-size:12.5px;font-weight:700;color:#0c4a6e;margin:10px 0 6px 0;">⑥ 沪深300高股息 Top4(Pro · 动态20池 + P1回撤刹车 + 22/16%急杀熔断){hs_board_pill}</div>
-        <table style="width:100%;border-collapse:separate;border-spacing:5px 0;margin:0 -5px 8px -5px;">
-          <tr>
-            <td style="width:22%;padding:6px 8px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:6px;">
-              <div style="font-size:10px;color:#0369a1;">动态池期次 · 10Y</div>
-              <div style="font-size:12.5px;font-weight:700;color:#0f172a;">{html.escape(str(hs_live.get('pool_reset_tag','2026-05')))} · {hs_macro.get('cn10y',0.0):.2f}%</div>
-            </td>
-            <td style="width:26%;padding:6px 8px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:6px;">
-              <div style="font-size:10px;color:#0369a1;">P1 250日回撤 (-12/-6%)</div>
-              <div style="font-size:12.5px;font-weight:700;color:#0f172a;">{hs_dd:+.2f}% {hs_dd_pill}</div>
-            </td>
-            <td style="width:26%;padding:6px 8px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:6px;">
-              <div style="font-size:10px;color:#0369a1;">F2 20日下行波动 (22/16%)</div>
-              <div style="font-size:12.5px;font-weight:700;color:#0f172a;">{hs_dv:.2f}% {hs_dv_pill}</div>
-            </td>
-            <td style="width:26%;padding:6px 8px;background:#f0f9ff;border:1px solid #bae6fd;border-radius:6px;">
-              <div style="font-size:10px;color:#0369a1;">Top4 均息 · 调仓倒计时</div>
-              <div style="font-size:12.5px;font-weight:700;color:#0f172a;">{hs_avg_dy:.2f}% · 距下次 {hs_live.get('days_to_next_rebal', 0)} 天</div>
-            </td>
-          </tr>
-        </table>
-        {hs_action_html}
+        <div style="font-size:12.5px;font-weight:700;color:#0c4a6e;margin:8px 0 4px 0;">⑥ 沪深300高股息 Top4(Pro){hs_board_pill}</div>
+        <div style="font-size:11px;color:#334155;margin-bottom:6px;line-height:1.5;">
+          动态池 <b>{html.escape(str(hs_live.get('pool_reset_tag','2026-05')))}</b> ·
+          P1回撤 <b>{hs_dd:+.2f}%</b> {hs_dd_pill} ·
+          急杀波动 <b>{hs_dv:.2f}%</b> {hs_dv_pill} ·
+          Top4均息 <b>{hs_avg_dy:.2f}%</b> ·
+          距调仓 <b>{hs_live.get('days_to_next_rebal', 0)}</b>天
+        </div>
         <div style="overflow-x:auto;">
           <table style="width:100%;border-collapse:collapse;font-size:11.5px;">
             <thead>
               <tr style="background:#0c4a6e;color:#ffffff;">
-                <th style="padding:5px 7px;text-align:center;">排名</th>
                 <th style="padding:5px 7px;text-align:left;">标的 &amp; 行业</th>
-                <th style="padding:5px 7px;text-align:center;">状态</th>
-                <th style="padding:5px 7px;text-align:right;">目标权重</th>
-                <th style="padding:5px 7px;text-align:right;">10万/1万参考</th>
+                <th style="padding:5px 7px;text-align:right;">权重</th>
+                <th style="padding:5px 7px;text-align:right;">10万 / 1万参考</th>
                 <th style="padding:5px 7px;text-align:right;">现价</th>
                 <th style="padding:5px 7px;text-align:right;">股息(3年分位)</th>
-                <th style="padding:5px 7px;text-align:right;">90日涨跌</th>
-                <th style="padding:5px 7px;text-align:center;">价/质/趋</th>
               </tr>
             </thead>
             <tbody>{''.join(hs_rows)}</tbody>
@@ -2643,31 +2613,6 @@ def build_notification_email(
     else:
         hb_pat_txt = ""
     combo_imb_banner_html = ""
-    if imb_warn:
-        ib_bg = "#fef2f2" if imb_severe else "#fffbeb"
-        ib_bd = "#dc2626" if imb_severe else "#d97706"
-        ib_fg = "#991b1b" if imb_severe else "#92400e"
-        ib_tag = "严重失衡(≥65/35)" if imb_severe else "已达失衡阈值(≥60/40)"
-        combo_imb_banner_html = (
-            f'<div style="background:{ib_bg};border:1px solid {ib_bd};border-left:4px solid {ib_bd};'
-            f'border-radius:6px;padding:9px 12px;font-size:12.5px;color:{ib_fg};margin-bottom:14px;">'
-            f'<b>⚖️ 双核 50/50 仓位失衡提醒（{ib_tag}）：</b>当前模拟盘实时配比为 '
-            f'<b>② 周频冠军 M4 {imb_w_m4:.1f}% / ④ 高股息 Top4(双护盾) {imb_w_ah:.1f}%</b>。'
-            f'建议将超配的 <b>{html.escape(c_bal["heavy_side"])}</b> 约 <b>{c_bal["transfer_pct"]:.1f}%</b> 总资金划转至 '
-            f'<b>{html.escape(c_bal["light_side"])}</b>（或用新增资金优先补仓 <b>{html.escape(c_bal["light_side"])}</b>），恢复 50/50 平衡。'
-            f'<span style="font-size:11.5px;display:block;margin-top:3px;">回测依据（已扣严格FIFO红利税 · 含②周频锁仓2%防碎单）：12.5 年（2014–2026）⑤仅触发 2 次（+23.26% / -13.09% / 修复83天），⑦触发 3 次（+25.22% / -12.74% / 修复201天）；触发后模拟盘自动按 50/50 复位，避免重复刷屏。</span>'
-            f'</div>'
-        )
-
-    elif imb_near:
-        combo_imb_banner_html = (
-            f'<div style="background:#fffbeb;border:1px solid #f59e0b;border-left:4px solid #f59e0b;'
-            f'border-radius:6px;padding:9px 12px;font-size:12.5px;color:#92400e;margin-bottom:14px;">'
-            f'<b>💡 双核 50/50 接近 60/40（当前 ② M4 {imb_w_m4:.1f}% / ④ 高股息 {imb_w_ah:.1f}%）：</b>'
-            f'暂未超线、无需硬调仓；<b>如有新资金可优先补弱腿（{html.escape(c_bal["light_side"])}）</b>，零摩擦顺手拉回 50/50。'
-            f'</div>'
-        )
-
     if imb2_warn:
         ib2_bg = "#fef2f2" if imb2_severe else "#fffbeb"
         ib2_bd = "#dc2626" if imb2_severe else "#d97706"
@@ -2687,6 +2632,30 @@ def build_notification_email(
             f'border-radius:6px;padding:9px 12px;font-size:12.5px;color:#581c87;margin-bottom:14px;">'
             f'<b>💡 ⑦ 双核Pro 50/50 接近 60/40（当前 ② M4 {imb2_w_m4:.1f}% / ⑥ HS300-Pro {imb2_w_hs:.1f}%）：</b>'
             f'暂未超线；如有新资金可优先补弱腿（{html.escape(c2_bal["light_side"])}）。'
+            f'</div>'
+        )
+
+    if imb_warn:
+        ib_bg = "#fef2f2" if imb_severe else "#fffbeb"
+        ib_bd = "#dc2626" if imb_severe else "#d97706"
+        ib_fg = "#991b1b" if imb_severe else "#92400e"
+        ib_tag = "严重失衡(≥65/35)" if imb_severe else "已达失衡阈值(≥60/40)"
+        combo_imb_banner_html += (
+            f'<div style="background:{ib_bg};border:1px solid {ib_bd};border-left:4px solid {ib_bd};'
+            f'border-radius:6px;padding:9px 12px;font-size:12.5px;color:{ib_fg};margin-bottom:14px;">'
+            f'<b>⚖️ ⑤ 原生双核 50/50 仓位失衡提醒（{ib_tag}）：</b>当前模拟盘实时配比为 '
+            f'<b>② 周频冠军 M4 {imb_w_m4:.1f}% / ④ 高股息 Top4(双护盾) {imb_w_ah:.1f}%</b>。'
+            f'建议将超配的 <b>{html.escape(c_bal["heavy_side"])}</b> 约 <b>{c_bal["transfer_pct"]:.1f}%</b> 总资金划转至 '
+            f'<b>{html.escape(c_bal["light_side"])}</b>（或用新增资金优先补仓 <b>{html.escape(c_bal["light_side"])}</b>），恢复 50/50 平衡。'
+            f'<span style="font-size:11.5px;display:block;margin-top:3px;">回测依据（已扣严格FIFO红利税 · 含②周频锁仓2%防碎单）：12.5 年（2014–2026）⑤仅触发 2 次（+23.26% / -13.09% / 修复83天），⑦触发 3 次（+25.22% / -12.74% / 修复201天）；触发后模拟盘自动按 50/50 复位，避免重复刷屏。</span>'
+            f'</div>'
+        )
+    elif imb_near:
+        combo_imb_banner_html += (
+            f'<div style="background:#fffbeb;border:1px solid #f59e0b;border-left:4px solid #f59e0b;'
+            f'border-radius:6px;padding:9px 12px;font-size:12.5px;color:#92400e;margin-bottom:14px;">'
+            f'<b>💡 ⑤ 原生双核 50/50 接近 60/40（当前 ② M4 {imb_w_m4:.1f}% / ④ 高股息 {imb_w_ah:.1f}%）：</b>'
+            f'暂未超线、无需硬调仓；<b>如有新资金可优先补弱腿（{html.escape(c_bal["light_side"])}）</b>，零摩擦顺手拉回 50/50。'
             f'</div>'
         )
 
@@ -2756,15 +2725,16 @@ def build_notification_email(
         )
 
     focus_section_html = f"""
-    <div style="border:1.5px solid #c084fc;border-top:4px solid #7c3aed;border-radius:10px;padding:13px 15px;margin-bottom:16px;background:#fcfaff;">
-      <div style="font-size:15px;font-weight:800;color:#3b0764;margin-bottom:10px;">
-        一、主力组合专区：策略 ② + 策略 ⑥ + 策略 ⑦（数据与操作）{focus_badge}
+    <div style="border:1.5px solid #c084fc;border-top:4px solid #7c3aed;border-radius:10px;padding:13px 15px;margin-bottom:4px;background:#fcfaff;">
+      <div style="font-size:15px;font-weight:800;color:#3b0764;margin-bottom:8px;">
+        一、主力组合专区（3秒速览）：策略 ② + 策略 ⑥ + 策略 ⑦
       </div>
-      {focus_strip_html}
+      {focus_verdict_html}
       {focus_trades_html}
+      {focus_strip_html}
+      {entry_idx_html}
       {m4_pos_html}
       {hs_inner_html}
-      {entry_idx_html}
     </div>"""
 
     html_body = f"""<!DOCTYPE html>
@@ -2782,18 +2752,15 @@ def build_notification_email(
       </tr>
     </table>
     <div style="padding:16px 20px;">
-
-    <div style="background:{banner_bg};border:1px solid {banner_bd};border-left:4px solid {banner_bd};border-radius:6px;padding:8px 12px;font-size:12.5px;color:{banner_fg};margin-bottom:12px;">
-      {banner_txt}
-    </div>
     {data_health_banner_html}
     {combo_imb_banner_html}
     {inact_banner_html}
     {pat_banner_html}
     {focus_section_html}
+    {divider_html}
     {sec2_other_html}
 
-    <div style="font-size:14px;font-weight:700;color:#0f172a;margin:14px 0 8px 0;">三、七大策略 vs 静态持有纳指 / 沪深300 实时收益率对比（同起点 100,000 元）</div>
+    <div style="font-size:14px;font-weight:700;color:#0f172a;margin:14px 0 8px 0;">三、七大策略 &amp; 基准完整收益与当前持仓总表（同起点 100,000 元）</div>
     <div style="overflow-x:auto;">
       <table style="width:100%;border-collapse:collapse;font-size:12px;">
         <thead>
