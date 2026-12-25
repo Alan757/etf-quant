@@ -1447,7 +1447,18 @@ function drawSvgChart(svgEl, tipEl, wrapEl, cfg) {
     xhair.setAttribute("x1", cx); xhair.setAttribute("x2", cx); xhair.setAttribute("visibility", "visible");
 
     let rows = `<div><b>${dates[idx]}</b></div>`;
-    series.forEach(s => {
+    const tipY = (s) => {
+      const rv = s.values[idx];
+      if (rv === null || rv === undefined) return Infinity;
+      const nv = Number(rv);
+      if (!Number.isFinite(nv)) return Infinity;
+      const py = yAt(nv);
+      return Number.isFinite(py) ? py : Infinity;
+    };
+    const orderedSeries = cfg.sortTip === false
+      ? series
+      : series.slice().sort((a, b) => tipY(a) - tipY(b));
+    orderedSeries.forEach(s => {
       rows += `<div style="color:${s.color}">${s.name}: ${yFmt(s.values[idx])}</div>`;
     });
     if (cfg.extraTip) rows += cfg.extraTip(idx);
