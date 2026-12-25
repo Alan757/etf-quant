@@ -40,7 +40,12 @@ from etf_quant.data_fetcher import (
     merge_kline_with_hfq_seam,
     safe_read_csv,
 )
-from etf_quant.data_health import is_date_stale, record_data_issue
+from etf_quant.data_health import (
+    clear_data_issue,
+    is_date_stale,
+    list_failed_item_keys,
+    record_data_issue,
+)
 
 BJT = timezone(timedelta(hours=8))
 AH_CACHE_DIR = DATA_CACHE_DIR / "ah"
@@ -483,6 +488,7 @@ def fetch_bond_yields(use_cache: bool = True, start_date: str = "2015-01-01") ->
         cn_tail = pd.to_numeric(df["cn10y"].iloc[-1], errors="coerce") if not df.empty else np.nan
         if np.isfinite(cn_tail) and float(cn_tail) > 0.0:
             atomic_to_csv(df, cache_path)
+            clear_data_issue("bond_yields", "")
             return df[df["date"] >= start_date].reset_index(drop=True)
         errors.append("tail_validation: invalid cn10y")
 
@@ -760,6 +766,7 @@ def fetch_stock_kline(
             if _is_valid_kline_tail(df) and ((not cached_last) or str(df["date"].iloc[-1])[:10] >= cached_last):
                 df = df[df["date"] >= start_date].reset_index(drop=True)
                 atomic_to_csv(df, cache_path)
+                clear_data_issue("ah_kline", code)
                 return df
         except ValueError as exc_ov:
             errors.append(f"merge: {exc_ov}")
@@ -942,6 +949,7 @@ def fetch_a_dividends(symbol: str, use_cache: bool = True, *, is_held: bool = Fa
             df = df_new.drop_duplicates(subset=["report_date", "ex_date"]).sort_values("ex_date").reset_index(drop=True)
         atomic_to_csv(df, cache_path)
         _save_fund_meta(meta_key)
+        clear_data_issue("ah_div", symbol)
         return df
 
     if cached_df is not None:
@@ -1161,6 +1169,7 @@ def fetch_a_financials(symbol: str, use_cache: bool = True, *, is_held: bool = F
             df = df_new.drop_duplicates(subset=["report_date"]).sort_values("notice_date").reset_index(drop=True)
         atomic_to_csv(df, cache_path)
         _save_fund_meta(meta_key)
+        clear_data_issue("ah_fin", symbol)
         return df
 
     if cached_df is not None:
@@ -1424,6 +1433,8 @@ def fetch_ah_live_quotes(
 def load_all_ah_datasets(
     use_cache: bool = True,
     priority_codes: Iterable[str] | None = None,
+    *,
+    sweep_budget_sec: float = 45.0,
 ) -> dict[str, Any]:
     """Load complete cached/refreshed datasets needed for the 20-stock A-share high-dividend model (held stocks first)."""
     ensure_ah_dirs()
@@ -1431,6 +1442,12 @@ def load_all_ah_datasets(
     bonds = fetch_bond_yields(use_cache=use_cache)
     prio_set = {str(c) for c in (priority_codes or []) if c}
     ordered_specs = sorted(A_DIV_UNIVERSE, key=lambda sp: 0 if sp.code in prio_set else 1)
+    spec_by_code = {sp.code: sp for sp in ordered_specs}
+    spec_by_sym = {sp.symbol: sp for sp in ordered_specs}
+
+    pre_kl = set(list_failed_item_keys("ah_kline"))
+    pre_div = set(list_failed_item_keys("ah_div"))
+    pre_fin = set(list_failed_item_keys("ah_fin"))
 
     assets: dict[str, dict[str, Any]] = {}
     for spec in ordered_specs:
@@ -1441,6 +1458,34 @@ def load_all_ah_datasets(
             "dividends": fetch_a_dividends(spec.symbol, use_cache=use_cache, is_held=held_flag),
             "financials": fetch_a_financials(spec.symbol, use_cache=use_cache, is_held=held_flag),
         }
+
+    retry_items: list[tuple[str, AssetSpec]] = []
+    for c in list_failed_item_keys("ah_kline"):
+        if c in spec_by_code and c not in pre_kl:
+            retry_items.append(("kline", spec_by_code[c]))
+    for s in list_failed_item_keys("ah_div"):
+        if s in spec_by_sym and s not in pre_div:
+            retry_items.append(("div", spec_by_sym[s]))
+    for s in list_failed_item_keys("ah_fin"):
+        if s in spec_by_sym and s not in pre_fin:
+            retry_items.append(("fin", spec_by_sym[s]))
+
+    if retry_items and sweep_budget_sec > 0:
+        retry_items.sort(key=lambda x: 0 if x[1].code in prio_set else 1)
+        print(f"Info: [ah] round-2 sweep (<= {sweep_budget_sec:.0f}s) for {len(retry_items)} failed item(s).")
+        time.sleep(0.8)
+        reset_circuit_breakers()
+        t_sw = time.monotonic()
+        for kind, sp in retry_items:
+            if (time.monotonic() - t_sw) >= sweep_budget_sec:
+                break
+            held_flag = sp.code in prio_set
+            if kind == "kline":
+                assets[sp.code]["kline"] = fetch_stock_kline(sp.code, use_cache=True, is_held=held_flag)
+            elif kind == "div":
+                assets[sp.code]["dividends"] = fetch_a_dividends(sp.symbol, use_cache=True, is_held=held_flag)
+            elif kind == "fin":
+                assets[sp.code]["financials"] = fetch_a_financials(sp.symbol, use_cache=True, is_held=held_flag)
 
     return {
         "bonds": bonds,

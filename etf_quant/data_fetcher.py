@@ -25,7 +25,12 @@ from etf_quant.config import (
     QDII_CODES,
     ensure_dirs,
 )
-from etf_quant.data_health import is_date_stale, record_data_issue
+from etf_quant.data_health import (
+    clear_data_issue,
+    is_date_stale,
+    list_failed_item_keys,
+    record_data_issue,
+)
 
 BJT = timezone(timedelta(hours=8))
 
@@ -260,6 +265,7 @@ def fetch_fund_nav_history(symbol: str, use_cache: bool = True) -> pd.DataFrame:
         if not _is_valid_nav_tail(df, cached_last):
             raise ValueError(f"Invalid pingzhongdata NAV tail for {symbol}")
         atomic_to_csv(df, cache_path)
+        clear_data_issue("etf_nav", symbol)
         return df
     except Exception as exc:
         errors.append(f"pingzhongdata:{str(exc)[:80]}")
@@ -276,6 +282,7 @@ def fetch_fund_nav_history(symbol: str, use_cache: bool = True) -> pd.DataFrame:
         if not _is_valid_nav_tail(comb, cached_last):
             raise ValueError(f"Invalid lsjz NAV tail for {symbol}")
         atomic_to_csv(comb, cache_path)
+        clear_data_issue("etf_nav", symbol)
         print(f"Info: NAV for {symbol} fetched via backup lsjz API.")
         return comb
     except Exception as exc:
@@ -685,6 +692,7 @@ def fetch_etf_history(
                 print(f"Info: [VIP held ETF] {code} recovered via 2nd-chance pass.")
         if res_df is not None:
             atomic_to_csv(res_df, cache_path)
+            clear_data_issue("etf_kline", code)
             return res_df
     else:
         for src in ("tx", "sina", "yf", "em"):
@@ -723,6 +731,7 @@ def fetch_etf_history(
                     if src != "tx":
                         print(f"Info: ETF {code} bootstrapped via backup {src.upper()} API.")
                     atomic_to_csv(valid_df, cache_path)
+                    clear_data_issue("etf_kline", code)
                     return valid_df
                 errors.append(f"{src.upper()}:invalid")
             except Exception as exc:
@@ -1023,11 +1032,13 @@ def load_market_panel(
     use_cache: bool = True,
     refresh_tail: bool = False,
     priority_codes: Iterable[str] | None = None,
+    *,
+    sweep_budget_sec: float = 45.0,
 ) -> dict[str, pd.DataFrame]:
     """Load aligned historical panel (close, open, high, low, raw_close, turnover, premium) for all ETFs.
 
     Fetches calendar anchor sh510300 and priority_codes (currently held ETFs) first,
-    while keeping final panel column order identical to ETF_UNIVERSE.
+    then runs an optional <=45s round-2 sweep over any newly failed ETF/NAV items (0 cost on healthy days).
     """
     reset_etf_circuit_breakers()
     all_codes = [e.code for e in ETF_UNIVERSE]
@@ -1036,6 +1047,7 @@ def load_market_panel(
         all_codes,
         key=lambda c: 0 if c == "sh510300" else (1 if c in prio_set else 2),
     )
+    pre_failed_kl = set(list_failed_item_keys("etf_kline"))
     hist_map: dict[str, pd.DataFrame] = {}
     for code in fetch_order:
         hist_map[code] = fetch_etf_history(
@@ -1044,6 +1056,27 @@ def load_market_panel(
             refresh_tail=refresh_tail,
             is_held=(code in prio_set),
         )
+
+    t_sw: float | None = None
+    newly_failed_kl = [
+        c for c in list_failed_item_keys("etf_kline")
+        if c in hist_map and c not in pre_failed_kl
+    ]
+    if newly_failed_kl and sweep_budget_sec > 0:
+        newly_failed_kl.sort(key=lambda c: 0 if c == "sh510300" else (1 if c in prio_set else 2))
+        print(f"Info: [etf] round-2 sweep (<= {sweep_budget_sec:.0f}s) for {len(newly_failed_kl)} failed ETF(s): {','.join(newly_failed_kl)}")
+        time.sleep(0.8)
+        reset_etf_circuit_breakers()
+        t_sw = time.monotonic()
+        for code in newly_failed_kl:
+            if (time.monotonic() - t_sw) >= sweep_budget_sec:
+                break
+            hist_map[code] = fetch_etf_history(
+                code,
+                use_cache=True,
+                refresh_tail=refresh_tail,
+                is_held=(code in prio_set),
+            )
 
     cal_dates = pd.Index(hist_map["sh510300"]["date"].unique(), name="date").sort_values()
 
@@ -1057,19 +1090,41 @@ def load_market_panel(
         panel[f] = mat.ffill().bfill()
 
     nav_codes = sorted(set(QDII_CODES + NT_PROXY_CODES))
+    sym_to_nav_code = {ETF_MAP[c].symbol: c for c in nav_codes}
+    pre_failed_nav = set(list_failed_item_keys("etf_nav"))
     prem_df = pd.DataFrame(0.0, index=cal_dates, columns=all_codes)
+
+    def _apply_nav(code_n: str) -> None:
+        sym = ETF_MAP[code_n].symbol
+        nav_df = fetch_fund_nav_history(sym, use_cache=use_cache)
+        nav_s = nav_df.set_index("date")["dwjz"].reindex(cal_dates).ffill()
+        raw_c = panel["raw_close"][code_n]
+        valid_mask = nav_s > 0
+        raw_prem = pd.Series(0.0, index=cal_dates)
+        raw_prem.loc[valid_mask] = (raw_c[valid_mask] / nav_s[valid_mask]) - 1.0
+        prem_df[code_n] = raw_prem.where(raw_prem.abs() <= 0.35, 0.0)
+
     for code in nav_codes:
-        sym = ETF_MAP[code].symbol
         try:
-            nav_df = fetch_fund_nav_history(sym, use_cache=use_cache)
-            nav_s = nav_df.set_index("date")["dwjz"].reindex(cal_dates).ffill()
-            raw_c = panel["raw_close"][code]
-            valid_mask = nav_s > 0
-            raw_prem = pd.Series(0.0, index=cal_dates)
-            raw_prem.loc[valid_mask] = (raw_c[valid_mask] / nav_s[valid_mask]) - 1.0
-            prem_df[code] = raw_prem.where(raw_prem.abs() <= 0.35, 0.0)
+            _apply_nav(code)
         except Exception:
             pass
+
+    newly_failed_nav_syms = [
+        s for s in list_failed_item_keys("etf_nav")
+        if s in sym_to_nav_code and s not in pre_failed_nav
+    ]
+    if newly_failed_nav_syms and sweep_budget_sec > 0:
+        if t_sw is None:
+            time.sleep(0.8)
+            t_sw = time.monotonic()
+        for sym in newly_failed_nav_syms:
+            if (time.monotonic() - t_sw) >= sweep_budget_sec:
+                break
+            try:
+                _apply_nav(sym_to_nav_code[sym])
+            except Exception:
+                pass
     panel["premium"] = prem_df.fillna(0.0)
     return panel
 
@@ -1418,6 +1473,7 @@ def fetch_nasdaq_index_history(
             comb = comb.drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
             if _is_valid_kline_tail(comb) and str(comb["date"].iloc[-1])[:10] >= last_dt_s:
                 atomic_to_csv(comb, cache_path)
+                clear_data_issue("us_ixic", "")
                 return comb[comb["date"] >= start_date].reset_index(drop=True)
 
         # Suppress false alarms on US holidays / 3-day weekends (only warn when genuinely stale)
@@ -1441,6 +1497,7 @@ def fetch_nasdaq_index_history(
         merged = merged[merged["date"] >= start_date].reset_index(drop=True)
         if _is_valid_kline_tail(merged):
             atomic_to_csv(merged, cache_path)
+            clear_data_issue("us_ixic", "")
             return merged
     except Exception as exc:
         errors_full.append(f"TX:{str(exc)[:80]}")
@@ -1450,6 +1507,7 @@ def fetch_nasdaq_index_history(
             merged = y_full[y_full["date"] >= start_date].reset_index(drop=True)
             if _is_valid_kline_tail(merged):
                 atomic_to_csv(merged, cache_path)
+                clear_data_issue("us_ixic", "")
                 print("Info: us.IXIC bootstrapped via backup Yahoo Finance API.")
                 return merged
     except Exception as exc:
@@ -1462,6 +1520,7 @@ def fetch_nasdaq_index_history(
             merged = merged[merged["date"] >= start_date].reset_index(drop=True)
             if _is_valid_kline_tail(merged):
                 atomic_to_csv(merged, cache_path)
+                clear_data_issue("us_ixic", "")
                 return merged
     except Exception as exc:
         errors_full.append(f"EM:{str(exc)[:80]}")

@@ -502,6 +502,102 @@ class TestAhAndHs300Resilience(unittest.TestCase):
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_round2_sweep_recovers_and_clears_alerts_and_respects_budget(self) -> None:
+        # 1. Direct data_health helpers
+        dh.reset_data_health()
+        dh.record_data_issue("WARN", "etf_kline", "fail A", "d", item_key="sh510880")
+        dh.record_data_issue("WARN", "etf_kline", "fail B", "d", item_key="sh512880")
+        self.assertEqual(dh.list_failed_item_keys("etf_kline"), ["sh510880", "sh512880"])
+        self.assertTrue(dh.clear_data_issue("etf_kline", "sh510880"))
+        self.assertEqual(dh.list_failed_item_keys("etf_kline"), ["sh512880"])
+        self.assertFalse(dh.clear_data_issue("etf_kline", "missing"))
+
+        dates = pd.date_range("2025-12-01", periods=5, freq="B").strftime("%Y-%m-%d").tolist()
+        good_df = _make_kline_df(dates, base=3.0, include_raw=True)
+
+        # 2. ETF load_market_panel: healthy day = 0 round-2 calls; 1 transient fail = recovered & alert cleared
+        dh.reset_data_health()
+        seen_etf: dict[str, int] = {}
+
+        def fake_etf(code: str, **kw):
+            n = seen_etf.get(code, 0) + 1
+            seen_etf[code] = n
+            if code == "sh512880" and n == 1:
+                dh.record_data_issue("WARN", "etf_kline", "fail", "transient", item_key=code)
+                return good_df
+            if code == "sh512880" and n == 2:
+                dh.clear_data_issue("etf_kline", code)
+            return good_df
+
+        with mock.patch.object(dfet, "fetch_etf_history", side_effect=fake_etf), \
+             mock.patch.object(dfet, "fetch_fund_nav_history", side_effect=RuntimeError("skip")), \
+             mock.patch.object(dfet.time, "sleep"):
+            dfet.load_market_panel(use_cache=True, priority_codes=["sh513500"], sweep_budget_sec=45.0)
+        self.assertEqual(seen_etf["sh512880"], 2)
+        self.assertEqual(seen_etf["sh513500"], 1)  # healthy item NOT retried
+        self.assertEqual(dh.summarize_data_health()["warn_count"], 0)
+
+        # sweep_budget_sec=0.0 strictly skips round-2
+        dh.reset_data_health()
+        seen_etf.clear()
+        with mock.patch.object(dfet, "fetch_etf_history", side_effect=fake_etf), \
+             mock.patch.object(dfet, "fetch_fund_nav_history", side_effect=RuntimeError("skip")), \
+             mock.patch.object(dfet.time, "sleep"):
+            dfet.load_market_panel(use_cache=True, sweep_budget_sec=0.0)
+        self.assertEqual(seen_etf["sh512880"], 1)
+        self.assertEqual(dh.summarize_data_health()["warn_count"], 1)
+
+        # 3. Strategy 4 load_all_ah_datasets round-2 sweep recovers & clears ah_kline alert
+        dh.reset_data_health()
+        seen_ah: dict[str, int] = {}
+
+        def fake_ah_kl(code: str, **kw):
+            n = seen_ah.get(code, 0) + 1
+            seen_ah[code] = n
+            if code == "sh600036" and n == 1:
+                dh.record_data_issue("WARN", "ah_kline", "fail", "transient", item_key=code)
+                return good_df
+            if code == "sh600036" and n == 2:
+                dh.clear_data_issue("ah_kline", code)
+            return good_df
+
+        with mock.patch.object(ahf, "fetch_bond_yields", return_value=pd.DataFrame()), \
+             mock.patch.object(ahf, "fetch_stock_kline", side_effect=fake_ah_kl), \
+             mock.patch.object(ahf, "fetch_a_dividends", return_value=pd.DataFrame()), \
+             mock.patch.object(ahf, "fetch_a_financials", return_value=pd.DataFrame()), \
+             mock.patch.object(ahf.time, "sleep"):
+            ahf.load_all_ah_datasets(use_cache=True, sweep_budget_sec=45.0)
+        self.assertEqual(seen_ah["sh600036"], 2)
+        self.assertEqual(dh.summarize_data_health()["warn_count"], 0)
+
+        # 4. Strategy 6 load_hs300_active_dataset round-2 sweep recovers & clears hs300_kline alert
+        dh.reset_data_health()
+        seen_hs: dict[str, int] = {}
+        specs = [
+            ahf.AssetSpec("sz000651", "000651", "格力", "HS300_DIV", "家电"),
+            ahf.AssetSpec("sh601838", "601838", "成都银行", "HS300_DIV", "银行", is_bank=True),
+        ]
+
+        def fake_hs_kl(code: str, **kw):
+            n = seen_hs.get(code, 0) + 1
+            seen_hs[code] = n
+            if code == "sz000651" and n == 1:
+                dh.record_data_issue("WARN", "hs300_kline", "fail", "transient", item_key=code)
+                return good_df
+            if code == "sz000651" and n == 2:
+                dh.clear_data_issue("hs300_kline", code)
+            return good_df
+
+        with mock.patch.object(hsf, "fetch_bond_yields", return_value=pd.DataFrame()), \
+             mock.patch.object(hsf, "fetch_hs300_kline", side_effect=fake_hs_kl), \
+             mock.patch.object(hsf, "fetch_hs300_dividends", return_value=pd.DataFrame()), \
+             mock.patch.object(hsf, "fetch_hs300_financials", return_value=pd.DataFrame()), \
+             mock.patch.object(hsf.time, "sleep"):
+            hsf.load_hs300_active_dataset(specs, refresh_quotes=False, sweep_budget_sec=45.0)
+        self.assertEqual(seen_hs["sz000651"], 2)
+        self.assertEqual(seen_hs["sh601838"], 1)
+        self.assertEqual(dh.summarize_data_health()["warn_count"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,9 +1,11 @@
-name: Evening Selective Data Backfill (21:30 BJT)
+name: Evening Selective Data Backfill (16:17 / 20:43 BJT)
 
 on:
   schedule:
-    # UTC 13:30 Mon-Fri = 21:30 BJT (off-peak selective cache self-healing)
-    - cron: "30 13 * * 1-5"
+    # UTC 08:17 Mon-Fri = 16:17 BJT (right after market close & 15:24 daily fallback; ~16.7h delay cushion through 08:59 next morning)
+    - cron: "17 8 * * 1-5"
+    # UTC 12:43 Mon-Fri = 20:43 BJT (evening backup after NAV/ChinaBond settle; skips in <1s with 0 emails if 16:17 already healed)
+    - cron: "43 12 * * 1-5"
   workflow_dispatch:
     inputs:
       force:

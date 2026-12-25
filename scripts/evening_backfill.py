@@ -1,4 +1,4 @@
-"""Selective 21:30 BJT evening data-cache self-healing check (zero ledger mutations).
+"""Selective 16:17 / 20:43 BJT post-close & evening data-cache self-healing check (zero ledger mutations).
 
 Fast-exit gate on normal days (~<1s, 0 HTTP calls, 0 commits, 0 emails):
   1. Non-trading day or afternoon run not recorded yet -> [SKIP_NON_TRADING_DAY]
@@ -241,6 +241,7 @@ def _build_receipt_email(
     plan: dict[str, Any],
     actions_done: list[str],
     health: dict[str, Any],
+    now_hhmm: str = "",
 ) -> tuple[str, str, str]:
     ok_all = (
         bool(health.get("ok"))
@@ -260,8 +261,9 @@ def _build_receipt_email(
         f"  - [{it.get('severity')}] {it.get('title')}: {it.get('detail')}"
         for it in (health.get("issues") or [])
     )
+    when_lbl = f"{today_s} {now_hhmm} BJT" if now_hhmm else today_s
     text_body = (
-        f"晚间数据自愈回执 ({today_s} 21:30 BJT)\n"
+        f"晚间数据自愈回执 ({when_lbl})\n"
         f"状态: {badge_txt}\n"
         f"触发原因: {reasons_txt}\n"
         f"执行动作:\n{done_lines}\n"
@@ -513,7 +515,13 @@ def run_evening_backfill(
 
     email_sent = False
     if send_email:
-        subj, text_b, html_b = _build_receipt_email(plan["today_bjt"], plan, actions_done, health_record)
+        subj, text_b, html_b = _build_receipt_email(
+            plan["today_bjt"],
+            plan,
+            actions_done,
+            health_record,
+            now_hhmm=now.strftime("%H:%M"),
+        )
         email_sent = bool(send_smtp_email(subj, text_b, html_b))
         print(f"[EVENING_EMAIL] sent={email_sent} | subject={subj}")
 
@@ -528,7 +536,7 @@ def run_evening_backfill(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Selective 21:30 BJT evening cache backfill (zero ledger mutation).")
+    parser = argparse.ArgumentParser(description="Selective 16:17 / 20:43 BJT cache backfill (zero ledger mutation).")
     parser.add_argument("--dry-run", action="store_true", help="Inspect triggers only without network or writes.")
     parser.add_argument("--force", action="store_true", help="Run inspection/backfill even if already healthy.")
     parser.add_argument("--no-email", action="store_true", help="Skip sending SMTP receipt email.")

@@ -33,7 +33,7 @@ from etf_quant.data_fetcher import (
     load_market_panel,
     safe_read_csv,
 )
-from etf_quant.data_health import is_date_stale, record_data_issue
+from etf_quant.data_health import clear_data_issue, is_date_stale, record_data_issue
 from etf_quant.strategies import run_strategy
 
 BJT = timezone(timedelta(hours=8))
@@ -150,6 +150,7 @@ def _fetch_csi_index(code: str, use_cache: bool = True) -> pd.DataFrame:
         raise RuntimeError(f"Failed to fetch CSI index {code}") from last_err
 
     atomic_to_csv(df_out, cache_path)
+    clear_data_issue("csi_index", code)
     return df_out
 
 

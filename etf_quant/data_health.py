@@ -27,6 +27,28 @@ def reset_data_health() -> None:
         _RAW_ISSUES.clear()
 
 
+def clear_data_issue(component: str, item_key: str | None = None) -> bool:
+    """Remove recorded issue(s) for (component, item_key) after successful recovery."""
+    comp_s = str(component)
+    key_s = None if item_key is None else str(item_key)
+    with _LOCK:
+        before = len(_RAW_ISSUES)
+        _RAW_ISSUES[:] = [
+            it
+            for it in _RAW_ISSUES
+            if not (it["component"] == comp_s and (key_s is None or it["item_key"] == key_s))
+        ]
+        return len(_RAW_ISSUES) < before
+
+
+def list_failed_item_keys(component: str) -> list[str]:
+    """Return deduplicated item_keys currently recorded under component (preserving order)."""
+    comp_s = str(component)
+    with _LOCK:
+        keys = [it["item_key"] for it in _RAW_ISSUES if it["component"] == comp_s and it["item_key"]]
+    return list(dict.fromkeys(keys))
+
+
 def is_date_stale(last_date_str: str, expected_date_str: str, max_lag_days: int = 3) -> bool:
     """Return True when last_date_str lags expected_date_str by more than max_lag_days calendar days."""
     s_last = str(last_date_str or "")[:10]

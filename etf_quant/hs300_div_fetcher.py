@@ -65,7 +65,7 @@ from etf_quant.data_fetcher import (
     fetch_yahoo_stock_kline,
     merge_kline_with_hfq_seam,
 )
-from etf_quant.data_health import record_data_issue
+from etf_quant.data_health import clear_data_issue, list_failed_item_keys, record_data_issue
 
 BJT = timezone(timedelta(hours=8))
 
@@ -1000,6 +1000,7 @@ def fetch_hs300_kline(
                             continue
                         atomic_to_csv(comb, hs_path)
                         _cb_ok("tx_kline")
+                        clear_data_issue("hs300_kline", code)
                         return comb
                     errors.append("TX:empty")
                 except Exception as exc:
@@ -1019,6 +1020,7 @@ def fetch_hs300_kline(
                             continue
                         atomic_to_csv(comb, hs_path)
                         _cb_ok("em_kline")
+                        clear_data_issue("hs300_kline", code)
                         if not prefer_em:
                             print(f"Info: [hs300_div] kline for {code} fetched via backup Eastmoney push2his API.")
                         return comb
@@ -1040,6 +1042,7 @@ def fetch_hs300_kline(
                             continue
                         atomic_to_csv(comb, hs_path)
                         _cb_ok("yf_kline")
+                        clear_data_issue("hs300_kline", code)
                         if not prefer_em and source_order is None:
                             print(f"Info: [hs300_div] kline for {code} fetched via backup Yahoo Finance API.")
                         return comb
@@ -1179,6 +1182,7 @@ def fetch_hs300_dividends(
             df = df_new.drop_duplicates(subset=["report_date", "ex_date"]).sort_values("ex_date").reset_index(drop=True)
         atomic_to_csv(df, dst)
         _save_fund_meta(meta_key)
+        clear_data_issue("hs300_div", symbol)
         return df
 
     if cached_df is not None:
@@ -1297,6 +1301,7 @@ def fetch_hs300_financials(
             df = df_new.drop_duplicates(subset=["report_date"]).sort_values("notice_date").reset_index(drop=True)
         atomic_to_csv(df, dst)
         _save_fund_meta(meta_key)
+        clear_data_issue("hs300_fin", symbol)
         return df
 
     if cached_df is not None:
@@ -1328,13 +1333,21 @@ def load_hs300_active_dataset(
     use_cache: bool = True,
     refresh_quotes: bool = True,
     priority_codes: Iterable[str] | None = None,
+    sweep_budget_sec: float = 45.0,
 ) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
-    """Fast daily path: load/refresh ONLY the 20 active HS300 pool stocks (held stocks first) + live quotes."""
+    """Fast daily path: load/refresh ONLY the 20 active HS300 pool stocks (held stocks first) + <=45s round-2 sweep + live quotes."""
     ensure_hs300_dirs()
     reset_hs300_circuit_breakers()
     bonds = fetch_bond_yields(use_cache=use_cache)
     prio_set = {str(c) for c in (priority_codes or []) if c}
     ordered_specs = sorted(pool_specs, key=lambda sp: 0 if sp.code in prio_set else 1)
+    spec_by_code = {sp.code: sp for sp in ordered_specs}
+    spec_by_sym = {sp.symbol: sp for sp in ordered_specs}
+
+    pre_kl = set(list_failed_item_keys("hs300_kline"))
+    pre_div = set(list_failed_item_keys("hs300_div"))
+    pre_fin = set(list_failed_item_keys("hs300_fin"))
+
     assets: dict[str, dict[str, Any]] = {}
     for spec in ordered_specs:
         bucket = _stable_stagger_bucket(spec.symbol)
@@ -1345,6 +1358,36 @@ def load_hs300_active_dataset(
             "dividends": fetch_hs300_dividends(spec.symbol, use_cache=use_cache, stagger_bucket=bucket, is_held=held_flag),
             "financials": fetch_hs300_financials(spec.symbol, use_cache=use_cache, stagger_bucket=bucket, is_held=held_flag),
         }
+
+    retry_items: list[tuple[str, AssetSpec]] = []
+    for c in list_failed_item_keys("hs300_kline"):
+        if c in spec_by_code and c not in pre_kl:
+            retry_items.append(("kline", spec_by_code[c]))
+    for s in list_failed_item_keys("hs300_div"):
+        if s in spec_by_sym and s not in pre_div:
+            retry_items.append(("div", spec_by_sym[s]))
+    for s in list_failed_item_keys("hs300_fin"):
+        if s in spec_by_sym and s not in pre_fin:
+            retry_items.append(("fin", spec_by_sym[s]))
+
+    if retry_items and sweep_budget_sec > 0:
+        retry_items.sort(key=lambda x: 0 if x[1].code in prio_set else 1)
+        print(f"Info: [hs300_div] round-2 sweep (<= {sweep_budget_sec:.0f}s) for {len(retry_items)} failed item(s).")
+        time.sleep(0.8)
+        reset_hs300_circuit_breakers()
+        t_sw = time.monotonic()
+        for kind, sp in retry_items:
+            if (time.monotonic() - t_sw) >= sweep_budget_sec:
+                break
+            bkt = _stable_stagger_bucket(sp.symbol)
+            held_flag = sp.code in prio_set
+            if kind == "kline":
+                assets[sp.code]["kline"] = fetch_hs300_kline(sp.code, use_cache=True, is_held=held_flag)
+            elif kind == "div":
+                assets[sp.code]["dividends"] = fetch_hs300_dividends(sp.symbol, use_cache=True, stagger_bucket=bkt, is_held=held_flag)
+            elif kind == "fin":
+                assets[sp.code]["financials"] = fetch_hs300_financials(sp.symbol, use_cache=True, stagger_bucket=bkt, is_held=held_flag)
+
     live_quotes: dict[str, dict[str, Any]] = {}
     if refresh_quotes and pool_specs:
         live_quotes = fetch_tencent_batch_quotes([s.code for s in ordered_specs], priority_codes=prio_set)
