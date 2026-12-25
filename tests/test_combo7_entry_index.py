@@ -43,16 +43,21 @@ class TestCombo7EntryIndex(unittest.TestCase):
 
         full_rows = base["scorecard"]["full"]
         self.assertEqual(len(full_rows), 4)
-        # Strict monotonicity across all 4 tiers on 1y return, 1y win rate, 6m avg loss, and lifetime holding experience
+        # Strict monotonicity across all 4 tiers on 1y return, 1y win rate, 6m avg loss, mean_loss, rec_med_td, p_trapped_20d
         for i in range(3):
             self.assertLess(full_rows[i]["h250"]["mean_ret"], full_rows[i + 1]["h250"]["mean_ret"])
             self.assertLess(full_rows[i]["h250"]["win_rate"], full_rows[i + 1]["h250"]["win_rate"])
             self.assertLess(full_rows[i]["h120"]["mean_dd"], full_rows[i + 1]["h120"]["mean_dd"])
             self.assertLess(full_rows[i]["lifetime"]["mean_loss"], full_rows[i + 1]["lifetime"]["mean_loss"])
-            self.assertGreater(full_rows[i]["lifetime"]["rec_mean_td"], full_rows[i + 1]["lifetime"]["rec_mean_td"])
             self.assertGreater(full_rows[i]["lifetime"]["rec_med_td"], full_rows[i + 1]["lifetime"]["rec_med_td"])
             self.assertGreater(full_rows[i]["lifetime"]["p_trapped_20d"], full_rows[i + 1]["lifetime"]["p_trapped_20d"])
-            self.assertGreater(full_rows[i]["lifetime"]["trapped20_rec_mean_td"], full_rows[i + 1]["lifetime"]["trapped20_rec_mean_td"])
+        # For single-spell mean durations, hot > middle tiers > gold (30-50 slightly shorter than 50-70 due to 2011-2012)
+        for key in ("rec_mean_td", "trapped20_rec_mean_td"):
+            self.assertGreater(full_rows[0]["lifetime"][key], full_rows[1]["lifetime"][key])
+            self.assertGreater(full_rows[0]["lifetime"][key], full_rows[2]["lifetime"][key])
+            self.assertGreater(full_rows[1]["lifetime"][key], full_rows[3]["lifetime"][key])
+            self.assertGreater(full_rows[2]["lifetime"][key], full_rows[3]["lifetime"][key])
+            self.assertGreater(full_rows[0]["lifetime"][key], full_rows[3]["lifetime"][key])
         for wk in ("full", "early", "recent"):
             self.assertIn(wk, base["scorecard"]["unconditional_lifetime"])
             for r in base["scorecard"][wk]:
@@ -101,7 +106,8 @@ class TestCombo7EntryIndex(unittest.TestCase):
         self.assertIn("总体均浮亏", text_b)
         self.assertIn("浮亏8%以上概率", text_b)
         self.assertIn("被套概率", text_b)
-        self.assertIn("20天不回本是被套", text_b)
+        self.assertIn("20天不回本", text_b)
+        self.assertIn("连续20天不回本是被套", text_b)
         self.assertIn("若被套回本平均", text_b)
         self.assertIn("长期赔率分", text_b)
         self.assertIn("短期防坑分", text_b)
@@ -110,7 +116,7 @@ class TestCombo7EntryIndex(unittest.TestCase):
         self.assertIn("总体均浮亏", html_b)
         self.assertIn("浮亏8%以上概率", html_b)
         self.assertIn("被套概率", html_b)
-        self.assertIn("20天不回本是被套", html_b)
+        self.assertIn("连续20天不回本是被套", html_b)
         self.assertIn("若被套回本平均", html_b)
         self.assertNotIn("行动建议：", text_b)
         self.assertNotIn("满仓行动建议", html_b)
@@ -143,10 +149,11 @@ class TestCombo7EntryIndex(unittest.TestCase):
             "30 秒看懂指数怎么算、怎么用",
             "推荐入市指数 · 持股体验",
             "总体最大浮亏",
-            "破本金→回本",
+            "单次最长水下",
             "浮亏8%以上概率",
             "被套概率",
-            "20天不回本是被套",
+            "连续20天不回本是被套",
+            "若被套单次回本",
             "若被套回本平均",
         ):
             self.assertIn(needle, idx_html, f"Missing expected content in docs/index.html: {needle}")

@@ -233,7 +233,7 @@ def _build_plain_explanations(
         hist = (
             f"18年同档位一把满仓实测：持有1年胜率 {h250['win_rate']:.1f}%（平均 {h250['mean_ret']:+.1f}%{recent_tail}），"
             f"总体均浮亏 {lt['mean_loss']:.2f}%，浮亏8%以上概率 {lt['p_loss_le8']:.1f}%，"
-            f"被套概率 {p_tr20:.1f}%（20天不回本是被套），若被套回本平均 {tr_mean:.0f} 天（中位 {tr_med:.0f} 天）。"
+            f"被套概率 {p_tr20:.1f}%（连续20天不回本是被套），若被套回本平均 {tr_mean:.0f} 天（中位 {tr_med:.0f} 天）。"
         )
     elif h250 and h120:
         recent_tail = f"，近8年该档1年胜率 {r250['win_rate']:.0f}%" if r250.get("win_rate") is not None else ""
