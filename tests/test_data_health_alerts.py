@@ -288,11 +288,12 @@ class TestDataHealthAlerts(unittest.TestCase):
                 "date": [nxt_d], "open": [25100.0], "close": [25187.15],
                 "high": [25250.0], "low": [25050.0], "volume": [5e9], "turnover": [0.0],
             })
-            # TX fails -> EM 100.NDX succeeds cleanly (0 warnings)
+            # TX + Yahoo fail -> EM 100.NDX succeeds cleanly (0 warnings)
             with (
                 patch.object(dfm, "DATA_CACHE_DIR", cdir),
                 patch.object(dfm, "_expected_latest_hist_date", return_value=nxt_d),
                 patch.object(dfm, "_fetch_tencent_kline_chunk", side_effect=RuntimeError("TX fail")),
+                patch.object(dfm, "_fetch_yahoo_ixic_tail", side_effect=RuntimeError("Yahoo fail")),
                 patch.object(dfm, "_fetch_eastmoney_kline_raw", return_value=em_tail) as m_em,
             ):
                 out = dfm.fetch_nasdaq_index_history(use_cache=True)

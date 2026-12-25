@@ -52,12 +52,14 @@ from etf_quant.ah_data_fetcher import (
     _safe_float,
     _symbol_to_em_secucode,
     fetch_bond_yields,
+    reset_circuit_breakers as reset_ah_circuit_breakers,
 )
 from etf_quant.config import DATA_CACHE_DIR, PAPER_DIR, ensure_dirs
 from etf_quant.data_fetcher import (
     _fetch_tencent_kline_chunk,
     _is_valid_kline_tail,
     _stitch_chunks,
+    atomic_to_csv,
     fetch_eastmoney_realtime_quotes,
     fetch_eastmoney_stock_kline,
     fetch_yahoo_stock_kline,
@@ -127,6 +129,14 @@ def reset_hs300_circuit_breakers() -> None:
     with _CB_LOCK:
         _HOST_FAILS.clear()
         _HOST_COOLDOWN_UNTIL.clear()
+    reset_ah_circuit_breakers()
+
+
+def _atomic_write_json(path: Path, data: Any, *, sort_keys: bool = False) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp_path.write_text(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=sort_keys), encoding="utf-8")
+    os.replace(tmp_path, path)
 
 
 def _cb_open(host: str, threshold: int | None = None) -> bool:
@@ -220,10 +230,7 @@ def load_hs300_stock_meta(force_reload: bool = False) -> dict[str, dict[str, Any
 def save_hs300_stock_meta(meta: dict[str, dict[str, Any]]) -> None:
     global _META_MEM_CACHE
     ensure_hs300_dirs()
-    HS300_STOCK_META_PATH.write_text(
-        json.dumps(meta, ensure_ascii=False, indent=2, sort_keys=True),
-        encoding="utf-8",
-    )
+    _atomic_write_json(HS300_STOCK_META_PATH, meta, sort_keys=True)
     _META_MEM_CACHE = dict(meta)
 
 
@@ -294,7 +301,7 @@ def save_active_pool_specs(
             for s in specs
         ],
     }
-    HS300_POOL_STATE_PATH.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    _atomic_write_json(HS300_POOL_STATE_PATH, payload)
 
 
 _FUND_META_LOCK = threading.RLock()
@@ -367,6 +374,54 @@ def _seed_from_ah_cache_if_missing(filename: str) -> Path:
         except Exception:
             return src
     return dst
+
+
+def _fetch_hs300_constituents_sina(cached_sec: dict[str, str]) -> list[dict[str, Any]]:
+    """Source 3 (zero xlrd, non-Eastmoney): Sina Finance vII_NewestComponent paginated HTML table."""
+    rows: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    max_page = 9
+    for page in range(1, 10):
+        if page > max_page:
+            break
+        url = (
+            "https://vip.stock.finance.sina.com.cn/corp/go.php/vII_NewestComponent/indexid/000300.phtml"
+            if page == 1
+            else f"https://vip.stock.finance.sina.com.cn/corp/go.php/vII_NewestComponent/indexid/000300.phtml?page={page}"
+        )
+        r = requests.get(url, headers=SINA_HEADERS, timeout=12)
+        r.raise_for_status()
+        r.encoding = "gbk"
+        if page == 1:
+            pnums = [int(x) for x in re.findall(r"page=(\d+)", r.text) if x.isdigit()]
+            if pnums:
+                max_page = min(12, max(pnums))
+        m = re.search(r'id="NewStockTable".*?</table>', r.text, re.S)
+        if not m:
+            break
+        added = 0
+        for tr in re.findall(r"<tr[^>]*>(.*?)</tr>", m.group(0), re.S):
+            tds = [re.sub(r"<[^>]+>", "", x).strip() for x in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", tr, re.S)]
+            if len(tds) < 2:
+                continue
+            sym_raw = tds[0].strip()
+            if not re.match(r"^\d{6}$", sym_raw):
+                continue
+            sym = sym_raw.zfill(6)
+            if (not _is_valid_ashare_constituent_symbol(sym)) or sym in seen:
+                continue
+            seen.add(sym)
+            rows.append({
+                "symbol": sym,
+                "code": symbol_to_code(sym),
+                "name": tds[1].strip(),
+                "sector_raw": cached_sec.get(sym, ""),
+            })
+            added += 1
+        if added == 0:
+            break
+        time.sleep(0.15)
+    return rows
 
 
 def fetch_hs300_constituents(use_cache: bool = True, max_age_days: int = 30) -> list[dict[str, Any]]:
@@ -486,7 +541,21 @@ def fetch_hs300_constituents(use_cache: bool = True, max_age_days: int = 30) -> 
             errors.append(f"em_rpt_index_con: {str(exc)[:80]}")
             print(f"Warning: [hs300_div] EM RPT_INDEX_CONSTITUENT failed: {exc}")
 
-    # Source 3: Official CSI 000300cons.xls (ONLY when optional xlrd is installed)
+    # Source 3: Sina Finance vII_NewestComponent (non-Eastmoney domain, zero xlrd)
+    if not live:
+        try:
+            cached_sec = {str(x.get("symbol", "")).zfill(6): str(x.get("sector_raw") or "") for x in cached}
+            rows = _fetch_hs300_constituents_sina(cached_sec)
+            if len(rows) >= 250:
+                live = rows
+                source_used = "sina_newest_comp"
+            else:
+                errors.append(f"sina_comp: 仅{len(rows)}只")
+        except Exception as exc:
+            errors.append(f"sina_comp: {str(exc)[:80]}")
+            print(f"Warning: [hs300_div] Sina constituents failed: {exc}")
+
+    # Source 4: Official CSI 000300cons.xls (ONLY when optional xlrd is installed)
     if not live:
         try:
             import io
@@ -539,7 +608,7 @@ def fetch_hs300_constituents(use_cache: bool = True, max_age_days: int = 30) -> 
                 "count": len(uniq),
                 "constituents": uniq,
             }
-            HS300_CONSTITUENTS_PATH.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+            _atomic_write_json(HS300_CONSTITUENTS_PATH, payload)
             # Update sector/name meta if missing
             meta = load_hs300_stock_meta()
             changed = False
@@ -587,8 +656,20 @@ def _fetch_sina_batch_quotes(codes: list[str]) -> dict[str, dict[str, Any]]:
         chunk = codes[i : i + 80]
         try:
             url = "https://hq.sinajs.cn/list=" + ",".join(chunk)
-            r = requests.get(url, headers=SINA_HEADERS, timeout=10)
-            r.raise_for_status()
+            r = None
+            last_exc: Exception | None = None
+            for attempt in range(2):
+                try:
+                    r = requests.get(url, headers=SINA_HEADERS, timeout=10)
+                    r.raise_for_status()
+                    last_exc = None
+                    break
+                except Exception as exc_req:
+                    last_exc = exc_req
+                    if attempt == 0:
+                        time.sleep(0.6)
+            if r is None or last_exc is not None:
+                raise last_exc or RuntimeError("Sina chunk failed")
             r.encoding = "gbk"
             for line in r.text.strip().splitlines():
                 m = re.match(r'var hq_str_([a-z]{2}\d{5,6})="(.*)";?', line.strip())
@@ -636,6 +717,7 @@ def fetch_tencent_batch_quotes(
     codes: list[str],
     *,
     priority_codes: Iterable[str] | None = None,
+    min_missing_urgent: int = 2,
 ) -> dict[str, dict[str, Any]]:
     """Fetch batch live quotes (TX -> Sina -> EM push2) with single-stock urgent alert on held misses."""
     if not codes:
@@ -645,8 +727,20 @@ def fetch_tencent_batch_quotes(
         chunk = codes[i : i + 80]
         try:
             url = "https://qt.gtimg.cn/q=" + ",".join(chunk)
-            r = requests.get(url, headers=TX_HEADERS, timeout=10)
-            r.raise_for_status()
+            r = None
+            last_exc: Exception | None = None
+            for attempt in range(2):
+                try:
+                    r = requests.get(url, headers=TX_HEADERS, timeout=10)
+                    r.raise_for_status()
+                    last_exc = None
+                    break
+                except Exception as exc_req:
+                    last_exc = exc_req
+                    if attempt == 0:
+                        time.sleep(0.6)
+            if r is None or last_exc is not None:
+                raise last_exc or RuntimeError("Tencent chunk failed")
             r.encoding = "gbk"
             for line in r.text.strip().splitlines():
                 if "~" not in line or '=""' in line:
@@ -714,7 +808,7 @@ def fetch_tencent_batch_quotes(
             f"TX+Sina+EM三源均未返回主力持仓有效价格: {','.join(held_missing)}",
             urgent=True,
         )
-    elif len(still_missing) >= 2:
+    elif len(still_missing) >= min_missing_urgent:
         record_data_issue(
             "ERROR",
             "hs300_live_quotes",
@@ -722,7 +816,7 @@ def fetch_tencent_batch_quotes(
             f"TX+Sina+EM均未返回有效价格: {','.join(still_missing[:8])}",
             urgent=True,
         )
-    elif len(still_missing) == 1:
+    elif len(still_missing) >= 1 and min_missing_urgent <= 2:
         record_data_issue(
             "WARN",
             "hs300_live_quotes",
@@ -808,7 +902,7 @@ def fetch_hs300_kline(
             if ah_last >= prev_biz and ah_last > hs_last:
                 merged_ah = merge_kline_with_hfq_seam(cached_df, ah_df) if cached_df is not None else ah_df
                 merged_ah = normalize_kline_turnover(merged_ah)
-                merged_ah.to_csv(hs_path, index=False)
+                atomic_to_csv(merged_ah, hs_path)
                 return merged_ah
             if cached_df is None or len(cached_df) < 200:
                 cached_df = ah_df
@@ -862,7 +956,7 @@ def fetch_hs300_kline(
                         if not _is_valid_kline_tail(comb) or (hs_last and str(comb["date"].iloc[-1])[:10] < hs_last):
                             errors.append("TX:bad_tail")
                             continue
-                        comb.to_csv(hs_path, index=False)
+                        atomic_to_csv(comb, hs_path)
                         _cb_ok("tx_kline")
                         return comb
                     errors.append("TX:empty")
@@ -881,7 +975,7 @@ def fetch_hs300_kline(
                         if not _is_valid_kline_tail(comb) or (hs_last and str(comb["date"].iloc[-1])[:10] < hs_last):
                             errors.append("EM:bad_tail")
                             continue
-                        comb.to_csv(hs_path, index=False)
+                        atomic_to_csv(comb, hs_path)
                         _cb_ok("em_kline")
                         if not prefer_em:
                             print(f"Info: [hs300_div] kline for {code} fetched via backup Eastmoney push2his API.")
@@ -902,7 +996,7 @@ def fetch_hs300_kline(
                         if not _is_valid_kline_tail(comb) or (hs_last and str(comb["date"].iloc[-1])[:10] < hs_last):
                             errors.append("YF:bad_tail")
                             continue
-                        comb.to_csv(hs_path, index=False)
+                        atomic_to_csv(comb, hs_path)
                         _cb_ok("yf_kline")
                         if not prefer_em and source_order is None:
                             print(f"Info: [hs300_div] kline for {code} fetched via backup Yahoo Finance API.")
@@ -960,6 +1054,7 @@ def fetch_hs300_dividends(
     stagger_bucket: int | None = None,
     *,
     is_held: bool = False,
+    record_health: bool = True,
 ) -> pd.DataFrame:
     """Fetch cash dividends into HS300 cache (EM datacenter -> Sina -> Yahoo -> local cache)."""
     ensure_hs300_dirs()
@@ -1017,7 +1112,7 @@ def fetch_hs300_dividends(
 
         if (df_new is None or df_new.empty) and (is_held or not _cb_open("sina")):
             try:
-                df_new = _fetch_a_dividends_sina(symbol, bypass_cb=is_held)
+                df_new = _fetch_a_dividends_sina(symbol, bypass_cb=True)
                 preserve_rep = True
                 _cb_ok("sina")
             except Exception:
@@ -1025,7 +1120,7 @@ def fetch_hs300_dividends(
 
         if (df_new is None or df_new.empty) and (is_held or not _cb_open("yahoo")):
             try:
-                df_new = _fetch_a_dividends_yahoo(symbol, bypass_cb=is_held)
+                df_new = _fetch_a_dividends_yahoo(symbol, bypass_cb=True)
                 preserve_rep = True
                 _cb_ok("yahoo")
             except Exception:
@@ -1040,28 +1135,30 @@ def fetch_hs300_dividends(
             df = df.drop_duplicates(subset=["ex_date"], keep="first").sort_values("ex_date").reset_index(drop=True)
         else:
             df = df_new.drop_duplicates(subset=["report_date", "ex_date"]).sort_values("ex_date").reset_index(drop=True)
-        df.to_csv(dst, index=False)
+        atomic_to_csv(df, dst)
         _save_fund_meta(meta_key)
         return df
 
     if cached_df is not None:
+        if record_health:
+            record_data_issue(
+                "ERROR" if is_held else "WARN",
+                "hs300_div",
+                "🚨策略⑥ 主力持仓分红更新失败" if is_held else "策略⑥ 个股分红记录更新失败",
+                f"{symbol} 三大源(EM/Sina/Yahoo)均失败，已回退本地旧缓存",
+                urgent=bool(is_held),
+                item_key=symbol,
+            )
+        return cached_df
+    if record_health:
         record_data_issue(
             "ERROR" if is_held else "WARN",
             "hs300_div",
-            "🚨策略⑥ 主力持仓分红更新失败" if is_held else "策略⑥ 个股分红记录更新失败",
-            f"{symbol} 三大源(EM/Sina/Yahoo)均失败，已回退本地旧缓存",
+            "🚨策略⑥ 主力持仓分红缺失" if is_held else "策略⑥ 个股分红记录更新失败",
+            f"{symbol} 三大源均失败且无本地缓存",
             urgent=bool(is_held),
             item_key=symbol,
         )
-        return cached_df
-    record_data_issue(
-        "ERROR" if is_held else "WARN",
-        "hs300_div",
-        "🚨策略⑥ 主力持仓分红缺失" if is_held else "策略⑥ 个股分红记录更新失败",
-        f"{symbol} 三大源均失败且无本地缓存",
-        urgent=bool(is_held),
-        item_key=symbol,
-    )
     return pd.DataFrame(columns=cols)
 
 
@@ -1071,6 +1168,7 @@ def fetch_hs300_financials(
     stagger_bucket: int | None = None,
     *,
     is_held: bool = False,
+    record_health: bool = True,
 ) -> pd.DataFrame:
     """Fetch quarterly A-share financials (EM datacenter -> EM F10 -> Sina -> cache)."""
     ensure_hs300_dirs()
@@ -1132,7 +1230,7 @@ def fetch_hs300_financials(
 
         if (df_new is None or df_new.empty) and (is_held or not _cb_open("em_f10")):
             try:
-                df_new = _fetch_a_financials_em_f10(symbol, bypass_cb=is_held)
+                df_new = _fetch_a_financials_em_f10(symbol, bypass_cb=True)
                 preserve_notc = True
                 _cb_ok("em_f10")
             except Exception:
@@ -1140,7 +1238,7 @@ def fetch_hs300_financials(
 
         if (df_new is None or df_new.empty) and (is_held or not _cb_open("sina")):
             try:
-                df_new = _fetch_a_financials_sina(symbol, bypass_cb=is_held)
+                df_new = _fetch_a_financials_sina(symbol, bypass_cb=True)
                 preserve_notc = True
                 _cb_ok("sina")
             except Exception:
@@ -1155,28 +1253,30 @@ def fetch_hs300_financials(
             df = df.drop_duplicates(subset=["report_date"], keep="first").sort_values("notice_date").reset_index(drop=True)
         else:
             df = df_new.drop_duplicates(subset=["report_date"]).sort_values("notice_date").reset_index(drop=True)
-        df.to_csv(dst, index=False)
+        atomic_to_csv(df, dst)
         _save_fund_meta(meta_key)
         return df
 
     if cached_df is not None:
+        if record_health:
+            record_data_issue(
+                "ERROR" if is_held else "WARN",
+                "hs300_fin",
+                "🚨策略⑥ 主力持仓财报更新失败" if is_held else "策略⑥ 个股财报更新失败",
+                f"{symbol} 三大源(EM/F10/Sina)均失败，已回退本地旧缓存",
+                urgent=bool(is_held),
+                item_key=symbol,
+            )
+        return cached_df
+    if record_health:
         record_data_issue(
             "ERROR" if is_held else "WARN",
             "hs300_fin",
-            "🚨策略⑥ 主力持仓财报更新失败" if is_held else "策略⑥ 个股财报更新失败",
-            f"{symbol} 三大源(EM/F10/Sina)均失败，已回退本地旧缓存",
+            "🚨策略⑥ 主力持仓财报缺失" if is_held else "策略⑥ 个股财报更新失败",
+            f"{symbol} 三大源均失败且无本地缓存",
             urgent=bool(is_held),
             item_key=symbol,
         )
-        return cached_df
-    record_data_issue(
-        "ERROR" if is_held else "WARN",
-        "hs300_fin",
-        "🚨策略⑥ 主力持仓财报缺失" if is_held else "策略⑥ 个股财报更新失败",
-        f"{symbol} 三大源均失败且无本地缓存",
-        urgent=bool(is_held),
-        item_key=symbol,
-    )
     return pd.DataFrame(columns=cols)
 
 
@@ -1227,7 +1327,7 @@ def fetch_hs300_reset_candidates(
     prio_set = {str(c) for c in (priority_codes or []) if c}
 
     all_codes = [c["code"] for c in constituents if _is_valid_ashare_constituent_symbol(c.get("symbol", ""))]
-    live_quotes = fetch_tencent_batch_quotes(all_codes)
+    live_quotes = fetch_tencent_batch_quotes(all_codes, priority_codes=prio_set, min_missing_urgent=15)
 
     def _has_local_kline(code: str) -> bool:
         return (HS300_DIV_CACHE_DIR / f"kline_{code}.csv").exists() or (AH_CACHE_DIR / f"kline_{code}.csv").exists()
@@ -1279,15 +1379,23 @@ def fetch_hs300_reset_candidates(
     def _fetch_one(spec: AssetSpec, *, prefer_em: bool = False, record_health: bool = False) -> tuple[str, dict[str, Any] | None]:
         if (time.time() - t0) > time_budget_sec:
             return spec.code, None
+        held_flag = spec.code in prio_set
         has_local_kl = _has_local_kline(spec.code)
         # Cold uncached candidates during bulk 140-stock reset use Yahoo 1-call 5y history FIRST (avoids 6-chunk TX/EM burst limits);
         # existing cached stocks keep authoritative TX->EM->YF incremental order.
         s_ord = ("em", "yf", "tx") if prefer_em else (("tx", "em", "yf") if has_local_kl else ("yf", "tx", "em"))
-        kl = fetch_hs300_kline(spec.code, use_cache=True, prefer_em=prefer_em, record_health=record_health, source_order=s_ord)
+        kl = fetch_hs300_kline(
+            spec.code,
+            use_cache=True,
+            prefer_em=prefer_em,
+            record_health=record_health,
+            source_order=s_ord,
+            is_held=held_flag,
+        )
         if kl is None or len(kl) < 120:
             return spec.code, None
-        dv = fetch_hs300_dividends(spec.symbol, use_cache=True)
-        fn = fetch_hs300_financials(spec.symbol, use_cache=True)
+        dv = fetch_hs300_dividends(spec.symbol, use_cache=True, is_held=held_flag, record_health=record_health)
+        fn = fetch_hs300_financials(spec.symbol, use_cache=True, is_held=held_flag, record_health=record_health)
         return spec.code, {"spec": spec, "kline": kl, "dividends": dv, "financials": fn}
 
     assets: dict[str, dict[str, Any]] = {}

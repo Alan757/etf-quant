@@ -22,6 +22,7 @@ import json
 import os
 import smtplib
 import subprocess
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from email.header import Header
@@ -721,13 +722,11 @@ def _rebalance_account(
 
 def _fetch_latest_ixic_close() -> float:
     try:
-        q_ix = fetch_nasdaq_index_history(start_date="2024-01-01", use_cache=False)
-        if not q_ix.empty:
-            return float(q_ix["close"].iloc[-1])
+        q_ix = fetch_nasdaq_index_history(start_date="2024-01-01", use_cache=True)
+        return float(q_ix["close"].iloc[-1]) if not q_ix.empty else 0.0
     except Exception as exc:
-        print(f"Warning: IXIC live refresh failed, using cache: {exc}")
-    q_ix = fetch_nasdaq_index_history(start_date="2024-01-01", use_cache=True)
-    return float(q_ix["close"].iloc[-1]) if not q_ix.empty else 0.0
+        print(f"Warning: IXIC live refresh failed: {exc}")
+        return 0.0
 
 
 def _update_bench_metric(
@@ -765,9 +764,20 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
     state = _load_or_init_multi_state()
     aw_cfg, csi_cfg = _load_strategy_configs()
 
+    # Collect held ETF codes upfront so quote fallback & validation protect all active positions
+    etf_priority_codes: list[str] = []
+    for sid_p in ("m1_daily", "m4_weekly", "s15_dividend"):
+        pos_p = (state["accounts"].get(sid_p) or {}).get("positions") or {}
+        etf_priority_codes.extend(str(c) for c in pos_p.keys())
+
     all_quote_codes = [e.code for e in ETF_UNIVERSE] + [CSI_DIV_ETF_CODE]
-    quotes = fetch_realtime_quotes(all_quote_codes)
-    validate_live_quotes(quotes)
+    quotes = fetch_realtime_quotes(all_quote_codes, priority_codes=etf_priority_codes)
+    req_quote_codes = list(
+        dict.fromkeys(
+            ["sh510300", "sh513100", "sh513500", "sh518880", "sh511360", "sh515180"] + etf_priority_codes
+        )
+    )
+    validate_live_quotes(quotes, required_codes=req_quote_codes)
 
     trade_date = quotes["sh510300"]["quote_date"]
     quote_source = quotes["sh510300"].get("source", "tencent")
@@ -791,10 +801,6 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         }
 
     # Build live market panel covering the 14 universe ETFs (prioritize currently held ETFs)
-    etf_priority_codes: list[str] = []
-    for sid_p in ("m1_daily", "m4_weekly", "s15_dividend"):
-        pos_p = (state["accounts"].get(sid_p) or {}).get("positions") or {}
-        etf_priority_codes.extend(str(c) for c in pos_p.keys())
     panel_quotes = {c: q for c, q in quotes.items() if c in ETF_MAP}
     panel = build_live_panel(panel_quotes, use_cache=True, priority_codes=etf_priority_codes)
 
@@ -1302,7 +1308,9 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
     state["last_run_date"] = trade_date
     state["updated_at_bjt"] = time_str
     state["last_quote_source"] = quote_source
-    MULTI_STATE_PATH.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    _tmp_state = MULTI_STATE_PATH.with_name(f".{MULTI_STATE_PATH.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    _tmp_state.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(_tmp_state, MULTI_STATE_PATH)
 
     return {
         "status": "EXECUTED",

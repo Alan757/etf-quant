@@ -33,6 +33,7 @@ from etf_quant.data_fetcher import (
     _fetch_tencent_kline_chunk,
     _is_valid_kline_tail,
     _stitch_chunks,
+    atomic_to_csv,
     fetch_eastmoney_realtime_quotes,
     fetch_eastmoney_stock_kline,
     fetch_yahoo_stock_kline,
@@ -284,8 +285,8 @@ def _expected_prev_biz_date(now_dt: datetime | None = None) -> str:
     return d.strftime("%Y-%m-%d")
 
 
-def _em_get_json(url: str, timeout: int = 8, retries: int = 2) -> dict[str, Any]:
-    if _circuit_open("em_datacenter"):
+def _em_get_json(url: str, timeout: int = 8, retries: int = 2, *, bypass_cb: bool = False) -> dict[str, Any]:
+    if (not bypass_cb) and _circuit_open("em_datacenter"):
         raise RuntimeError("Circuit open for em_datacenter")
     last_err: Exception | None = None
     for attempt in range(retries):
@@ -314,6 +315,7 @@ def _em_paginate(
     max_pages: int = 15,
     stop_before_date: str = "",
     date_field: str = "",
+    bypass_cb: bool = False,
 ) -> list[dict[str, Any]]:
     """Fetch paginated records from Eastmoney datacenter-web safely."""
     rows: list[dict[str, Any]] = []
@@ -330,7 +332,7 @@ def _em_paginate(
             params.append(f"sortColumns={sort_col}")
             params.append(f"sortTypes={sort_type}")
         url = "https://datacenter-web.eastmoney.com/api/data/v1/get?" + "&".join(params)
-        payload = _em_get_json(url)
+        payload = _em_get_json(url, bypass_cb=bypass_cb)
         if not payload.get("success") or not payload.get("result"):
             break
         res = payload["result"]
@@ -477,8 +479,11 @@ def fetch_bond_yields(use_cache: bool = True, start_date: str = "2015-01-01") ->
             df = new_df.drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
         df["cn10y"] = df["cn10y"].ffill().bfill()
         df["us10y"] = df["us10y"].ffill().bfill()
-        df.to_csv(cache_path, index=False)
-        return df[df["date"] >= start_date].reset_index(drop=True)
+        cn_tail = pd.to_numeric(df["cn10y"].iloc[-1], errors="coerce") if not df.empty else np.nan
+        if np.isfinite(cn_tail) and float(cn_tail) > 0.0:
+            atomic_to_csv(df, cache_path)
+            return df[df["date"] >= start_date].reset_index(drop=True)
+        errors.append("tail_validation: invalid cn10y")
 
     if cached_df is not None:
         print(f"Warning: all bond yield sources failed ({' | '.join(errors)}), using cache.")
@@ -551,7 +556,7 @@ def fetch_southbound_daily(use_cache: bool = True, start_date: str = "2016-01-01
             raise ValueError("Empty southbound daily response")
 
         df = df.drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
-        df.to_csv(cache_path, index=False)
+        atomic_to_csv(df, cache_path)
         return df[df["date"] >= start_date].reset_index(drop=True)
     except Exception as exc:
         if cached_df is not None:
@@ -606,7 +611,7 @@ def fetch_hk_stock_southbound_hold(symbol: str, use_cache: bool = True) -> pd.Da
         if cached_df is not None:
             agg = pd.concat([cached_df, agg], ignore_index=True)
         agg = agg.drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
-        agg.to_csv(cache_path, index=False)
+        atomic_to_csv(agg, cache_path)
         return agg
     except Exception as exc:
         if cached_df is not None:
@@ -746,7 +751,7 @@ def fetch_stock_kline(
         )
         if _is_valid_kline_tail(df) and ((not cached_last) or str(df["date"].iloc[-1])[:10] >= cached_last):
             df = df[df["date"] >= start_date].reset_index(drop=True)
-            df.to_csv(cache_path, index=False)
+            atomic_to_csv(df, cache_path)
             return df
 
     if cached_df is not None:
@@ -854,60 +859,67 @@ def fetch_a_dividends(symbol: str, use_cache: bool = True, *, is_held: bool = Fa
     df_new: pd.DataFrame | None = None
     preserve_cached_report_date = False
 
-    # Primary: Eastmoney datacenter-web
-    try:
-        raw = _em_paginate(
-            "RPT_SHAREBONUS_DET",
-            "REPORT_DATE,PLAN_NOTICE_DATE,EX_DIVIDEND_DATE,PRETAX_BONUS_RMB",
-            filter_expr=f'(SECURITY_CODE="{symbol}")',
-            sort_col="REPORT_DATE",
-            sort_type="-1",
-            page_size=100,
-            max_pages=2,
-        )
-        rows = []
-        for item in raw:
-            bonus10_f = _safe_float(item.get("PRETAX_BONUS_RMB"), 0.0)
-            ex_dt = str(item.get("EX_DIVIDEND_DATE") or "")[:10]
-            notice_dt = str(item.get("PLAN_NOTICE_DATE") or "")[:10]
-            rep_dt = str(item.get("REPORT_DATE") or "")[:10]
-            if (not np.isfinite(bonus10_f)) or bonus10_f <= 0:
-                continue
-            eff_dt = ex_dt if len(ex_dt) == 10 else notice_dt
-            if len(eff_dt) != 10:
-                continue
-            rows.append(
-                {
-                    "report_date": rep_dt,
-                    "notice_date": notice_dt,
-                    "ex_date": eff_dt,
-                    "dps_rmb": bonus10_f / 10.0,
-                }
+    for _attempt in range(2 if is_held else 1):
+        if _attempt > 0:
+            time.sleep(1.0)
+        # Primary: Eastmoney datacenter-web
+        try:
+            raw = _em_paginate(
+                "RPT_SHAREBONUS_DET",
+                "REPORT_DATE,PLAN_NOTICE_DATE,EX_DIVIDEND_DATE,PRETAX_BONUS_RMB",
+                filter_expr=f'(SECURITY_CODE="{symbol}")',
+                sort_col="REPORT_DATE",
+                sort_type="-1",
+                page_size=100,
+                max_pages=2,
+                bypass_cb=is_held,
             )
-        if rows:
-            df_new = pd.DataFrame(rows, columns=["report_date", "notice_date", "ex_date", "dps_rmb"])
-        else:
-            errors.append("EM_datacenter: empty")
-    except Exception as exc:
-        errors.append(f"EM_datacenter: {exc}")
-
-    # Backup 1: Sina Finance ShareBonus
-    if df_new is None or df_new.empty:
-        try:
-            df_new = _fetch_a_dividends_sina(symbol, bypass_cb=is_held)
-            preserve_cached_report_date = True
-            print(f"Info: dividends for {symbol} fetched via backup Sina API.")
+            rows = []
+            for item in raw:
+                bonus10_f = _safe_float(item.get("PRETAX_BONUS_RMB"), 0.0)
+                ex_dt = str(item.get("EX_DIVIDEND_DATE") or "")[:10]
+                notice_dt = str(item.get("PLAN_NOTICE_DATE") or "")[:10]
+                rep_dt = str(item.get("REPORT_DATE") or "")[:10]
+                if (not np.isfinite(bonus10_f)) or bonus10_f <= 0:
+                    continue
+                eff_dt = ex_dt if len(ex_dt) == 10 else notice_dt
+                if len(eff_dt) != 10:
+                    continue
+                rows.append(
+                    {
+                        "report_date": rep_dt,
+                        "notice_date": notice_dt,
+                        "ex_date": eff_dt,
+                        "dps_rmb": bonus10_f / 10.0,
+                    }
+                )
+            if rows:
+                df_new = pd.DataFrame(rows, columns=["report_date", "notice_date", "ex_date", "dps_rmb"])
+            else:
+                errors.append("EM_datacenter: empty")
         except Exception as exc:
-            errors.append(f"Sina: {exc}")
+            errors.append(f"EM_datacenter: {exc}")
 
-    # Backup 2: Yahoo Finance US-hosted API
-    if df_new is None or df_new.empty:
-        try:
-            df_new = _fetch_a_dividends_yahoo(symbol, bypass_cb=is_held)
-            preserve_cached_report_date = True
-            print(f"Info: dividends for {symbol} fetched via backup Yahoo API.")
-        except Exception as exc:
-            errors.append(f"Yahoo: {exc}")
+        # Backup 1: Sina Finance ShareBonus
+        if df_new is None or df_new.empty:
+            try:
+                df_new = _fetch_a_dividends_sina(symbol, bypass_cb=is_held)
+                preserve_cached_report_date = True
+                print(f"Info: dividends for {symbol} fetched via backup Sina API.")
+            except Exception as exc:
+                errors.append(f"Sina: {exc}")
+
+        # Backup 2: Yahoo Finance US-hosted API
+        if df_new is None or df_new.empty:
+            try:
+                df_new = _fetch_a_dividends_yahoo(symbol, bypass_cb=is_held)
+                preserve_cached_report_date = True
+                print(f"Info: dividends for {symbol} fetched via backup Yahoo API.")
+            except Exception as exc:
+                errors.append(f"Yahoo: {exc}")
+
+        if df_new is not None and not df_new.empty:
+            break
 
     if df_new is not None and not df_new.empty:
         if preserve_cached_report_date and cached_df is not None and not cached_df.empty:
@@ -916,7 +928,7 @@ def fetch_a_dividends(symbol: str, use_cache: bool = True, *, is_held: bool = Fa
             df = df.drop_duplicates(subset=["ex_date"], keep="first").sort_values("ex_date").reset_index(drop=True)
         else:
             df = df_new.drop_duplicates(subset=["report_date", "ex_date"]).sort_values("ex_date").reset_index(drop=True)
-        df.to_csv(cache_path, index=False)
+        atomic_to_csv(df, cache_path)
         _save_fund_meta(meta_key)
         return df
 
@@ -1066,60 +1078,67 @@ def fetch_a_financials(symbol: str, use_cache: bool = True, *, is_held: bool = F
     df_new: pd.DataFrame | None = None
     preserve_cached_notice = False
 
-    # Primary: Eastmoney datacenter-web
-    try:
-        raw = _em_paginate(
-            "RPT_F10_FINANCE_MAINFINADATA",
-            "REPORT_DATE,NOTICE_DATE,EPSJB,BPS,ROEJQ,PARENTNETPROFITTZ,NCO_NETPROFIT",
-            filter_expr=f'(SECURITY_CODE="{symbol}")',
-            sort_col="REPORT_DATE",
-            sort_type="-1",
-            page_size=50,
-            max_pages=2,
-        )
-        rows = []
-        for item in raw:
-            rep = str(item.get("REPORT_DATE") or "")[:10]
-            notc = str(item.get("NOTICE_DATE") or "")[:10]
-            if len(rep) != 10:
-                continue
-            if len(notc) != 10:
-                notc = (pd.to_datetime(rep) + timedelta(days=60)).strftime("%Y-%m-%d")
-            rows.append(
-                {
-                    "report_date": rep,
-                    "notice_date": notc,
-                    "eps": _safe_float(item.get("EPSJB")),
-                    "bps": _safe_float(item.get("BPS")),
-                    "roe": _safe_float(item.get("ROEJQ")),
-                    "profit_yoy": _safe_float(item.get("PARENTNETPROFITTZ")),
-                    "ocf_to_np": _safe_float(item.get("NCO_NETPROFIT")),
-                }
+    for _attempt in range(2 if is_held else 1):
+        if _attempt > 0:
+            time.sleep(1.0)
+        # Primary: Eastmoney datacenter-web
+        try:
+            raw = _em_paginate(
+                "RPT_F10_FINANCE_MAINFINADATA",
+                "REPORT_DATE,NOTICE_DATE,EPSJB,BPS,ROEJQ,PARENTNETPROFITTZ,NCO_NETPROFIT",
+                filter_expr=f'(SECURITY_CODE="{symbol}")',
+                sort_col="REPORT_DATE",
+                sort_type="-1",
+                page_size=50,
+                max_pages=2,
+                bypass_cb=is_held,
             )
-        if rows:
-            df_new = pd.DataFrame(rows, columns=cols)
-        else:
-            errors.append("EM_datacenter: empty")
-    except Exception as exc:
-        errors.append(f"EM_datacenter: {exc}")
-
-    # Backup 1: Eastmoney F10 alternate host
-    if df_new is None or df_new.empty:
-        try:
-            df_new = _fetch_a_financials_em_f10(symbol, bypass_cb=is_held)
-            preserve_cached_notice = True
-            print(f"Info: financials for {symbol} fetched via backup EM F10 API.")
+            rows = []
+            for item in raw:
+                rep = str(item.get("REPORT_DATE") or "")[:10]
+                notc = str(item.get("NOTICE_DATE") or "")[:10]
+                if len(rep) != 10:
+                    continue
+                if len(notc) != 10:
+                    notc = (pd.to_datetime(rep) + timedelta(days=60)).strftime("%Y-%m-%d")
+                rows.append(
+                    {
+                        "report_date": rep,
+                        "notice_date": notc,
+                        "eps": _safe_float(item.get("EPSJB")),
+                        "bps": _safe_float(item.get("BPS")),
+                        "roe": _safe_float(item.get("ROEJQ")),
+                        "profit_yoy": _safe_float(item.get("PARENTNETPROFITTZ")),
+                        "ocf_to_np": _safe_float(item.get("NCO_NETPROFIT")),
+                    }
+                )
+            if rows:
+                df_new = pd.DataFrame(rows, columns=cols)
+            else:
+                errors.append("EM_datacenter: empty")
         except Exception as exc:
-            errors.append(f"EM_F10: {exc}")
+            errors.append(f"EM_datacenter: {exc}")
 
-    # Backup 2: Sina Finance FinancialGuideLine
-    if df_new is None or df_new.empty:
-        try:
-            df_new = _fetch_a_financials_sina(symbol, bypass_cb=is_held)
-            preserve_cached_notice = True
-            print(f"Info: financials for {symbol} fetched via backup Sina API.")
-        except Exception as exc:
-            errors.append(f"Sina: {exc}")
+        # Backup 1: Eastmoney F10 alternate host
+        if df_new is None or df_new.empty:
+            try:
+                df_new = _fetch_a_financials_em_f10(symbol, bypass_cb=is_held)
+                preserve_cached_notice = True
+                print(f"Info: financials for {symbol} fetched via backup EM F10 API.")
+            except Exception as exc:
+                errors.append(f"EM_F10: {exc}")
+
+        # Backup 2: Sina Finance FinancialGuideLine
+        if df_new is None or df_new.empty:
+            try:
+                df_new = _fetch_a_financials_sina(symbol, bypass_cb=is_held)
+                preserve_cached_notice = True
+                print(f"Info: financials for {symbol} fetched via backup Sina API.")
+            except Exception as exc:
+                errors.append(f"Sina: {exc}")
+
+        if df_new is not None and not df_new.empty:
+            break
 
     if df_new is not None and not df_new.empty:
         if preserve_cached_notice and cached_df is not None and not cached_df.empty:
@@ -1128,7 +1147,7 @@ def fetch_a_financials(symbol: str, use_cache: bool = True, *, is_held: bool = F
             df = df.drop_duplicates(subset=["report_date"], keep="first").sort_values("notice_date").reset_index(drop=True)
         else:
             df = df_new.drop_duplicates(subset=["report_date"]).sort_values("notice_date").reset_index(drop=True)
-        df.to_csv(cache_path, index=False)
+        atomic_to_csv(df, cache_path)
         _save_fund_meta(meta_key)
         return df
 
@@ -1189,7 +1208,7 @@ def fetch_hk_financials(symbol: str, use_cache: bool = True) -> pd.DataFrame:
         df = pd.DataFrame(rows)
         if not df.empty:
             df = df.drop_duplicates(subset=["report_date"]).sort_values("effective_date").reset_index(drop=True)
-        df.to_csv(cache_path, index=False)
+        atomic_to_csv(df, cache_path)
         _save_fund_meta(meta_key)
         return df
     except Exception as exc:
@@ -1204,8 +1223,20 @@ def fetch_hk_financials(symbol: str, use_cache: bool = True) -> pd.DataFrame:
 def _fetch_ah_live_quotes_sina(codes: list[str]) -> dict[str, dict[str, Any]]:
     """Backup 1: Sina hq.sinajs.cn batch live quotes for A-share stocks."""
     url = "https://hq.sinajs.cn/list=" + ",".join(codes)
-    r = requests.get(url, headers=SINA_HEADERS, timeout=10)
-    r.raise_for_status()
+    r = None
+    last_exc: Exception | None = None
+    for attempt in range(2):
+        try:
+            r = requests.get(url, headers=SINA_HEADERS, timeout=10)
+            r.raise_for_status()
+            last_exc = None
+            break
+        except Exception as exc:
+            last_exc = exc
+            if attempt == 0:
+                time.sleep(0.6)
+    if r is None or last_exc is not None:
+        raise RuntimeError(f"Sina live quotes failed: {last_exc}") from last_exc
     r.encoding = "gbk"
     quotes: dict[str, dict[str, Any]] = {}
     for line in r.text.strip().splitlines():
@@ -1260,8 +1291,20 @@ def fetch_ah_live_quotes(
     quotes: dict[str, dict[str, Any]] = {}
     try:
         url = "https://qt.gtimg.cn/q=" + ",".join(target)
-        r = requests.get(url, headers=TX_HEADERS, timeout=10)
-        r.raise_for_status()
+        r = None
+        last_exc: Exception | None = None
+        for attempt in range(2):
+            try:
+                r = requests.get(url, headers=TX_HEADERS, timeout=10)
+                r.raise_for_status()
+                last_exc = None
+                break
+            except Exception as exc_req:
+                last_exc = exc_req
+                if attempt == 0:
+                    time.sleep(0.6)
+        if r is None or last_exc is not None:
+            raise RuntimeError(f"Tencent live quotes failed: {last_exc}") from last_exc
         r.encoding = "gbk"
 
         for line in r.text.strip().splitlines():

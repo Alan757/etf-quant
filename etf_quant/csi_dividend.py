@@ -24,7 +24,14 @@ from etf_quant.config import (
     TRAIN_START_DATE,
     ensure_dirs,
 )
-from etf_quant.data_fetcher import align_benchmark_nav, fetch_nasdaq_index_history, load_market_panel
+from etf_quant.data_fetcher import (
+    _is_valid_kline_tail,
+    _throttle_host,
+    align_benchmark_nav,
+    atomic_to_csv,
+    fetch_nasdaq_index_history,
+    load_market_panel,
+)
 from etf_quant.data_health import is_date_stale, record_data_issue
 from etf_quant.strategies import run_strategy
 
@@ -43,7 +50,7 @@ CSI_DIV_REPORT_PATH = REPORTS_DIR / "csi_dividend_report.md"
 
 
 def _fetch_csi_index(code: str, use_cache: bool = True) -> pd.DataFrame:
-    """Fetch official daily index performance from China Securities Index Co."""
+    """Fetch official daily index performance from China Securities Index Co. (incremental tail + atomic write)."""
     ensure_dirs()
     cache_path = DATA_CACHE_DIR / f"csi_{code}.csv"
     d_exp = datetime.now(BJT).date() - timedelta(days=1)
@@ -55,14 +62,22 @@ def _fetch_csi_index(code: str, use_cache: bool = True) -> pd.DataFrame:
     if cache_path.exists():
         tmp = pd.read_csv(cache_path)
         if not tmp.empty:
+            tmp["date"] = tmp["date"].astype(str).str[:10]
             cached_df = tmp
             if use_cache and str(cached_df["date"].iloc[-1])[:10] >= expected_dt:
                 return cached_df
 
+    cached_last = str(cached_df["date"].iloc[-1])[:10] if (cached_df is not None and not cached_df.empty) else ""
+    is_incremental = (cached_df is not None) and (len(cached_df) >= 200) and (len(cached_last) == 10)
+    if is_incremental:
+        req_start = (datetime.strptime(cached_last, "%Y-%m-%d").date() - timedelta(days=45)).strftime("%Y%m%d")
+    else:
+        req_start = CSI_START_DATE
+
     end_str = datetime.now(BJT).strftime("%Y%m%d")
     url = (
         f"https://www.csindex.com.cn/csindex-home/perf/index-perf"
-        f"?indexCode={code}&startDate={CSI_START_DATE}&endDate={end_str}"
+        f"?indexCode={code}&startDate={req_start}&endDate={end_str}"
     )
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
@@ -72,14 +87,52 @@ def _fetch_csi_index(code: str, use_cache: bool = True) -> pd.DataFrame:
     payload = None
     for attempt in range(3):
         try:
+            _throttle_host("csindex", 0.25)
             r = requests.get(url, headers=headers, timeout=15)
             r.raise_for_status()
             payload = r.json()
             break
         except Exception as exc:
             last_err = exc
-            time.sleep(1.5 * (attempt + 1))
-    if payload is None or not payload.get("data"):
+            if attempt < 2:
+                time.sleep(1.5 * (attempt + 1))
+
+    df_out: pd.DataFrame | None = None
+    if payload is not None and payload.get("data"):
+        try:
+            rows = []
+            for item in payload["data"]:
+                td = str(item["tradeDate"])
+                dt = f"{td[:4]}-{td[4:6]}-{td[6:8]}"
+                close_v = float(item["close"])
+                if not (np.isfinite(close_v) and close_v > 0.0):
+                    continue
+                rows.append(
+                    {
+                        "date": dt,
+                        "open": float(item["open"]) if item.get("open") is not None else close_v,
+                        "high": float(item["high"]) if item.get("high") is not None else close_v,
+                        "low": float(item["low"]) if item.get("low") is not None else close_v,
+                        "close": close_v,
+                        "turnover": float(item.get("tradingValue") or 0.0),
+                        "pe": float(item["peg"]) if item.get("peg") is not None else np.nan,
+                    }
+                )
+            if rows:
+                df_new = pd.DataFrame(rows).drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
+                if is_incremental:
+                    comb = pd.concat([cached_df, df_new], ignore_index=True)
+                    comb = comb.drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
+                else:
+                    comb = df_new
+                if _is_valid_kline_tail(comb) and ((not cached_last) or str(comb["date"].iloc[-1])[:10] >= cached_last):
+                    df_out = comb
+                else:
+                    last_err = ValueError(f"Invalid CSI index tail for {code}")
+        except Exception as exc:
+            last_err = exc
+
+    if df_out is None:
         if cached_df is not None:
             print(f"Warning: CSI index {code} refresh failed, falling back to cached CSV: {last_err}")
             last_dt = str(cached_df["date"].iloc[-1])[:10]
@@ -95,25 +148,8 @@ def _fetch_csi_index(code: str, use_cache: bool = True) -> pd.DataFrame:
             return cached_df
         raise RuntimeError(f"Failed to fetch CSI index {code}") from last_err
 
-    rows = []
-    for item in payload["data"]:
-        td = str(item["tradeDate"])
-        dt = f"{td[:4]}-{td[4:6]}-{td[6:8]}"
-        close_v = float(item["close"])
-        rows.append(
-            {
-                "date": dt,
-                "open": float(item["open"]) if item.get("open") is not None else close_v,
-                "high": float(item["high"]) if item.get("high") is not None else close_v,
-                "low": float(item["low"]) if item.get("low") is not None else close_v,
-                "close": close_v,
-                "turnover": float(item.get("tradingValue") or 0.0),
-                "pe": float(item["peg"]) if item.get("peg") is not None else np.nan,
-            }
-        )
-    df = pd.DataFrame(rows).drop_duplicates(subset=["date"]).sort_values("date").reset_index(drop=True)
-    df.to_csv(cache_path, index=False)
-    return df
+    atomic_to_csv(df_out, cache_path)
+    return df_out
 
 
 def _calc_rsi(series: pd.Series, window: int) -> pd.Series:

@@ -21,7 +21,10 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import os
 import sys
+import threading
+import traceback
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -38,7 +41,7 @@ import etf_quant.data_fetcher as dfet
 import etf_quant.data_health as dh
 import etf_quant.hs300_div_fetcher as hsf
 import etf_quant.hs300_div_model as hsm
-from etf_quant.paper_trader import MULTI_STATE_PATH, send_smtp_email
+from etf_quant.paper_trader import MULTI_STATE_PATH, send_error_alert, send_smtp_email
 
 BJT = timezone(timedelta(hours=8))
 
@@ -455,7 +458,9 @@ def run_evening_backfill(
 
     # ONLY update last_data_health; NEVER mutate accounts/positions/cash/trades/equity
     state["last_data_health"] = health_record
-    MULTI_STATE_PATH.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    _tmp_state = MULTI_STATE_PATH.with_name(f".{MULTI_STATE_PATH.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    _tmp_state.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(_tmp_state, MULTI_STATE_PATH)
 
     email_sent = False
     if send_email:
@@ -479,7 +484,13 @@ def main() -> None:
     parser.add_argument("--force", action="store_true", help="Run inspection/backfill even if already healthy.")
     parser.add_argument("--no-email", action="store_true", help="Skip sending SMTP receipt email.")
     args = parser.parse_args()
-    run_evening_backfill(dry_run=args.dry_run, force=args.force, send_email=(not args.no_email))
+    try:
+        run_evening_backfill(dry_run=args.dry_run, force=args.force, send_email=(not args.no_email))
+    except Exception:
+        tb = traceback.format_exc()
+        print(tb, file=sys.stderr)
+        send_error_alert(tb, context="scripts/evening_backfill.py")
+        raise
 
 
 if __name__ == "__main__":

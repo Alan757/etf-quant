@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import threading
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Iterable
 
 import numpy as np
@@ -165,8 +167,52 @@ def _stitch_chunks(chunks: list[pd.DataFrame], adj: str) -> pd.DataFrame:
     return merged
 
 
+def _fetch_fund_nav_lsjz(symbol: str, page_size: int = 30) -> pd.DataFrame:
+    """Backup Source 2 for official daily NAV via Eastmoney api.fund.eastmoney.com/f10/lsjz."""
+    _throttle_host("fund_em", 0.08)
+    url = (
+        f"https://api.fund.eastmoney.com/f10/lsjz"
+        f"?fundCode={symbol}&pageIndex=1&pageSize={page_size}"
+    )
+    payload = _request_with_retry(
+        url,
+        headers={"Referer": "https://fundf10.eastmoney.com/"},
+        timeout=12,
+        retries=2,
+    ).json()
+    items = ((payload.get("Data") or {}).get("LSJZList")) or []
+    rows = []
+    for item in items:
+        dt = str(item.get("FSRQ") or "")[:10]
+        if len(dt) != 10 or dt < DATA_START_DATE:
+            continue
+        dwjz = pd.to_numeric(item.get("DWJZ"), errors="coerce")
+        if not (np.isfinite(dwjz) and float(dwjz) > 0.0):
+            continue
+        jzzzl = pd.to_numeric(item.get("JZZZL"), errors="coerce")
+        eq_ret = float(jzzzl) / 100.0 if np.isfinite(jzzzl) else 0.0
+        rows.append({"date": dt, "dwjz": float(dwjz), "eq_ret": eq_ret})
+    if not rows:
+        raise ValueError(f"Empty lsjz NAV response for {symbol}")
+    return pd.DataFrame(rows).drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
+
+
+def _is_valid_nav_tail(df: pd.DataFrame | None, cached_last: str = "") -> bool:
+    if df is None or df.empty or "dwjz" not in df.columns or "date" not in df.columns:
+        return False
+    dwjz_last = pd.to_numeric(df["dwjz"].iloc[-1], errors="coerce")
+    if not (np.isfinite(dwjz_last) and float(dwjz_last) > 0.0):
+        return False
+    last_dt = str(df["date"].iloc[-1])[:10]
+    if len(last_dt) != 10:
+        return False
+    if cached_last and last_dt < cached_last:
+        return False
+    return True
+
+
 def fetch_fund_nav_history(symbol: str, use_cache: bool = True) -> pd.DataFrame:
-    """Fetch complete daily official NAV (DWJZ + equity_ret) from Eastmoney pingzhongdata."""
+    """Fetch complete daily official NAV (DWJZ + equity_ret) with pingzhongdata -> lsjz failover."""
     ensure_dirs()
     cache_path = DATA_CACHE_DIR / f"nav_{symbol}.csv"
     cached_df: pd.DataFrame | None = None
@@ -174,11 +220,17 @@ def fetch_fund_nav_history(symbol: str, use_cache: bool = True) -> pd.DataFrame:
     if use_cache and cache_path.exists():
         tmp = pd.read_csv(cache_path)
         if not tmp.empty and "eq_ret" in tmp.columns:
+            tmp["date"] = tmp["date"].astype(str).str[:10]
             cached_df = tmp
             if str(cached_df["date"].iloc[-1])[:10] >= expected_dt:
                 return cached_df
 
+    cached_last = str(cached_df["date"].iloc[-1])[:10] if (cached_df is not None and not cached_df.empty) else ""
+    errors: list[str] = []
+
+    # Primary: Eastmoney pingzhongdata JS
     try:
+        _throttle_host("fund_em", 0.08)
         url = f"https://fund.eastmoney.com/pingzhongdata/{symbol}.js"
         txt = _request_with_retry(
             url,
@@ -193,31 +245,56 @@ def fetch_fund_nav_history(symbol: str, use_cache: bool = True) -> pd.DataFrame:
         for item in arr:
             dt = datetime.fromtimestamp(item["x"] / 1000.0, BJT).strftime("%Y-%m-%d")
             if dt >= DATA_START_DATE:
+                dwjz_v = pd.to_numeric(item.get("y"), errors="coerce")
+                if not (np.isfinite(dwjz_v) and float(dwjz_v) > 0.0):
+                    continue
                 rows.append(
                     {
                         "date": dt,
-                        "dwjz": float(item["y"]),
+                        "dwjz": float(dwjz_v),
                         "eq_ret": float(item.get("equityReturn") or 0.0) / 100.0,
                     }
                 )
         df = pd.DataFrame(rows).drop_duplicates(subset=["date"]).sort_values("date").reset_index(drop=True)
-        df.to_csv(cache_path, index=False)
+        if not _is_valid_nav_tail(df, cached_last):
+            raise ValueError(f"Invalid pingzhongdata NAV tail for {symbol}")
+        atomic_to_csv(df, cache_path)
         return df
     except Exception as exc:
-        if cached_df is not None:
-            print(f"Warning: NAV refresh failed for {symbol}, falling back to cached CSV: {exc}")
-            last_dt = str(cached_df["date"].iloc[-1])[:10]
-            stale = is_date_stale(last_dt, expected_dt, max_lag_days=3)
-            record_data_issue(
-                "ERROR" if stale else "WARN",
-                "etf_nav",
-                "ETF 净值更新失败" + ("（缓存已陈旧）" if stale else ""),
-                f"{symbol} 净值刷新失败({str(exc)[:100]})；已回退缓存({last_dt})",
-                urgent=stale,
-                item_key=symbol,
-            )
-            return cached_df
-        raise
+        errors.append(f"pingzhongdata:{str(exc)[:80]}")
+
+    # Backup Source 2: Eastmoney api.fund.eastmoney.com/f10/lsjz
+    try:
+        tail_df = _fetch_fund_nav_lsjz(symbol, page_size=30)
+        if cached_df is not None and not cached_df.empty:
+            comb = pd.concat([cached_df, tail_df], ignore_index=True)
+            comb["date"] = comb["date"].astype(str).str[:10]
+            comb = comb.drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
+        else:
+            comb = tail_df
+        if not _is_valid_nav_tail(comb, cached_last):
+            raise ValueError(f"Invalid lsjz NAV tail for {symbol}")
+        atomic_to_csv(comb, cache_path)
+        print(f"Info: NAV for {symbol} fetched via backup lsjz API.")
+        return comb
+    except Exception as exc:
+        errors.append(f"lsjz:{str(exc)[:80]}")
+
+    err_txt = "; ".join(errors)
+    if cached_df is not None:
+        print(f"Warning: NAV refresh failed for {symbol}, falling back to cached CSV: {err_txt}")
+        last_dt = str(cached_df["date"].iloc[-1])[:10]
+        stale = is_date_stale(last_dt, expected_dt, max_lag_days=3)
+        record_data_issue(
+            "ERROR" if stale else "WARN",
+            "etf_nav",
+            "ETF 净值更新失败" + ("（缓存已陈旧）" if stale else ""),
+            f"{symbol} 净值双源刷新失败({err_txt[:100]})；已回退缓存({last_dt})",
+            urgent=stale,
+            item_key=symbol,
+        )
+        return cached_df
+    raise RuntimeError(f"NAV fetch failed for {symbol}: {err_txt}")
 
 
 def _fetch_sina_plus_eastmoney_history(code: str, symbol: str | None = None) -> pd.DataFrame:
@@ -273,6 +350,14 @@ def _fetch_sina_plus_eastmoney_history(code: str, symbol: str | None = None) -> 
         }
     )
     return out
+
+
+def atomic_to_csv(df: pd.DataFrame, path: Path) -> None:
+    """Atomically write DataFrame to CSV via thread/pid-unique temp file + os.replace."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    df.to_csv(tmp_path, index=False)
+    os.replace(tmp_path, path)
 
 
 def _is_valid_kline_tail(df: pd.DataFrame | None) -> bool:
@@ -388,7 +473,14 @@ def fetch_etf_history(
     *,
     is_held: bool = False,
 ) -> pd.DataFrame:
-    """Fetch complete daily unadjusted + backward-adjusted (hfq) history for one ETF."""
+    """Fetch daily unadjusted + backward-adjusted (hfq) history with incremental tail & 4-source failover.
+
+    Incremental path (cache >= 200 rows and not refresh_tail):
+      TX (2 tail chunks) -> Yahoo v8 -> EM push2his -> Sina+NAV
+      Held ETFs get a 2nd-chance reversed pass (Yahoo -> Sina+NAV -> EM -> TX).
+    Full bootstrap path (no long cache or refresh_tail=True):
+      TX chunks -> Sina+NAV -> Yahoo 10y -> EM push2his.
+    """
     ensure_dirs()
     cache_path = DATA_CACHE_DIR / f"{code}.csv"
     expected_dt = _expected_latest_hist_date()
@@ -397,94 +489,170 @@ def fetch_etf_history(
     if use_cache and cache_path.exists() and not refresh_tail:
         tmp = pd.read_csv(cache_path)
         if not tmp.empty:
+            tmp["date"] = tmp["date"].astype(str).str[:10]
             cached_df = tmp
             if str(cached_df["date"].iloc[-1])[:10] >= expected_dt:
                 return cached_df
 
-    df: pd.DataFrame | None = None
-    try:
-        try:
-            unadj_chunks = []
-            hfq_chunks = []
-            for s_date, e_date in CHUNK_RANGES:
-                unadj_chunks.append(_fetch_tencent_kline_chunk(code, s_date, e_date, ""))
-                hfq_chunks.append(_fetch_tencent_kline_chunk(code, s_date, e_date, "hfq"))
-                time.sleep(0.06)
+    cached_last = str(cached_df["date"].iloc[-1])[:10] if (cached_df is not None and not cached_df.empty) else ""
+    is_incremental = (cached_df is not None) and (len(cached_df) >= 200) and (not refresh_tail) and (len(cached_last) == 10)
+    end_s = (datetime.now(BJT).date() + timedelta(days=3)).strftime("%Y-%m-%d")
 
-            df_raw = _stitch_chunks(unadj_chunks, adj="")
-            df_hfq = _stitch_chunks(hfq_chunks, adj="hfq")
-            df = pd.merge(
-                df_raw.rename(
-                    columns={
-                        "open": "raw_open",
-                        "close": "raw_close",
-                        "high": "raw_high",
-                        "low": "raw_low",
-                        "volume": "volume",
-                    }
-                ),
-                df_hfq[["date", "open", "close", "high", "low"]],
-                on="date",
-                how="inner",
-            )
-        except Exception:
-            df = _fetch_sina_plus_eastmoney_history(code)
+    def _validate_etf_df(cand_df: pd.DataFrame | None) -> pd.DataFrame | None:
+        if cand_df is None or cand_df.empty:
+            return None
+        out = cand_df.copy()
+        out["date"] = out["date"].astype(str).str[:10]
+        out = out[out["date"] >= DATA_START_DATE].drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
+        if out.empty or not _is_valid_kline_tail(out):
+            return None
+        last_dt = str(out["date"].iloc[-1])[:10]
+        if cached_last and last_dt < cached_last:
+            return None
+        rets = pd.to_numeric(out["close"], errors="coerce").pct_change().dropna()
+        if not rets.empty and not rets[(rets > 0.40) | (rets < -0.30)].empty:
+            return None
+        out["turnover"] = pd.to_numeric(out["raw_close"], errors="coerce") * pd.to_numeric(out["volume"], errors="coerce") * 100.0
+        return out
 
-        df = df[df["date"] >= DATA_START_DATE].sort_values("date").reset_index(drop=True)
+    errors: list[str] = []
 
-        rets = df["close"].pct_change().dropna()
-        if not rets.empty:
-            bad = rets[(rets > 0.40) | (rets < -0.30)]
-            if not bad.empty:
-                # Fallback to Sina+Eastmoney if Tencent chunk stitching showed an anomaly
-                df = _fetch_sina_plus_eastmoney_history(code)
-                df = df[df["date"] >= DATA_START_DATE].sort_values("date").reset_index(drop=True)
-                rets2 = df["close"].pct_change().dropna()
-                bad2 = rets2[(rets2 > 0.40) | (rets2 < -0.30)]
-                if not bad2.empty:
-                    raise ValueError(
-                        f"Sanity check failed for {code}: suspicious daily returns at {df.loc[bad2.index, 'date'].tolist()}"
-                    )
+    if is_incremental:
+        tail_start = (datetime.strptime(cached_last, "%Y-%m-%d").date() - timedelta(days=20)).strftime("%Y-%m-%d")
 
-        df["turnover"] = df["raw_close"] * df["volume"] * 100.0
-        if not _is_valid_kline_tail(df):
-            raise ValueError(f"Sanity check failed for {code}: invalid tail close/raw_close")
-        df.to_csv(cache_path, index=False)
-        return df
-    except Exception as exc:
-        if is_held:
-            # VIP 2nd-chance retry via Sina+Eastmoney after brief cooldown
+        def _try_inc_pass(src_seq: tuple[str, ...]) -> pd.DataFrame | None:
+            for src in src_seq:
+                try:
+                    if src == "tx":
+                        raw_t = _fetch_tencent_kline_chunk(code, tail_start, end_s, "")
+                        hfq_t = _fetch_tencent_kline_chunk(code, tail_start, end_s, "hfq")
+                        if raw_t.empty or hfq_t.empty:
+                            errors.append("TX:empty")
+                            continue
+                        tail_m = pd.merge(
+                            raw_t.rename(
+                                columns={
+                                    "open": "raw_open",
+                                    "close": "raw_close",
+                                    "high": "raw_high",
+                                    "low": "raw_low",
+                                    "volume": "volume",
+                                }
+                            ),
+                            hfq_t[["date", "open", "close", "high", "low"]],
+                            on="date",
+                            how="inner",
+                        )
+                        if not _is_valid_kline_tail(tail_m) or str(tail_m["date"].iloc[-1])[:10] < cached_last:
+                            errors.append("TX:bad_or_regressed_tail")
+                            continue
+                        cand = _validate_etf_df(merge_kline_with_hfq_seam(cached_df, tail_m))
+                        if cand is not None:
+                            return cand
+                        errors.append("TX:invalid")
+                    elif src == "yf":
+                        yf_df = fetch_yahoo_stock_kline(code, tail_start, end_s)
+                        if not _is_valid_kline_tail(yf_df) or str(yf_df["date"].iloc[-1])[:10] < cached_last:
+                            errors.append("YF:bad_or_regressed_tail")
+                            continue
+                        cand = _validate_etf_df(merge_kline_with_hfq_seam(cached_df, yf_df))
+                        if cand is not None:
+                            print(f"Info: ETF {code} fetched via backup Yahoo Finance API.")
+                            return cand
+                        errors.append("YF:invalid")
+                    elif src == "em":
+                        em_df = fetch_eastmoney_stock_kline(code, tail_start, end_s)
+                        if not _is_valid_kline_tail(em_df) or str(em_df["date"].iloc[-1])[:10] < cached_last:
+                            errors.append("EM:bad_or_regressed_tail")
+                            continue
+                        cand = _validate_etf_df(merge_kline_with_hfq_seam(cached_df, em_df))
+                        if cand is not None:
+                            print(f"Info: ETF {code} fetched via backup Eastmoney push2his API.")
+                            return cand
+                        errors.append("EM:invalid")
+                    elif src == "sina":
+                        s_df = _fetch_sina_plus_eastmoney_history(code)
+                        cand = _validate_etf_df(s_df)
+                        if cand is not None:
+                            print(f"Info: ETF {code} fetched via backup Sina+NAV API.")
+                            return cand
+                        errors.append("Sina:invalid")
+                except Exception as exc:
+                    errors.append(f"{src.upper()}:{str(exc)[:70]}")
+            return None
+
+        res_df = _try_inc_pass(("tx", "yf", "em", "sina"))
+        if res_df is None and is_held:
+            time.sleep(1.5)
+            res_df = _try_inc_pass(("yf", "sina", "em", "tx"))
+            if res_df is not None:
+                print(f"Info: [VIP held ETF] {code} recovered via 2nd-chance pass.")
+        if res_df is not None:
+            atomic_to_csv(res_df, cache_path)
+            return res_df
+    else:
+        for src in ("tx", "sina", "yf", "em"):
             try:
-                time.sleep(1.5)
-                df2 = _fetch_sina_plus_eastmoney_history(code)
-                df2 = df2[df2["date"] >= DATA_START_DATE].sort_values("date").reset_index(drop=True)
-                df2["turnover"] = df2["raw_close"] * df2["volume"] * 100.0
-                if _is_valid_kline_tail(df2):
-                    df2.to_csv(cache_path, index=False)
-                    print(f"Info: [VIP held ETF] {code} recovered via 2nd-chance Sina+EM fetch.")
-                    return df2
-            except Exception as exc2:
-                exc = exc2
-        if cached_df is not None:
-            print(f"Warning: refresh failed for {code}, falling back to cached CSV: {exc}")
-            last_dt = str(cached_df["date"].iloc[-1])[:10]
-            stale = is_date_stale(last_dt, expected_dt, max_lag_days=3)
-            urg = bool(is_held or stale)
-            title = (
-                "🚨主力持仓ETF日K更新失败"
-                if is_held
-                else ("ETF 日K线更新失败" + ("（缓存已陈旧）" if stale else ""))
-            )
-            record_data_issue(
-                "ERROR" if urg else "WARN",
-                "etf_kline",
-                title,
-                f"{code} K线刷新失败({str(exc)[:100]})；已回退缓存({last_dt})",
-                urgent=urg,
-                item_key=code,
-            )
-            return cached_df
-        raise
+                if src == "tx":
+                    unadj_chunks = []
+                    hfq_chunks = []
+                    for s_date, e_date in CHUNK_RANGES:
+                        unadj_chunks.append(_fetch_tencent_kline_chunk(code, s_date, e_date, ""))
+                        hfq_chunks.append(_fetch_tencent_kline_chunk(code, s_date, e_date, "hfq"))
+                        time.sleep(0.06)
+                    df_raw = _stitch_chunks(unadj_chunks, adj="")
+                    df_hfq = _stitch_chunks(hfq_chunks, adj="hfq")
+                    cand = pd.merge(
+                        df_raw.rename(
+                            columns={
+                                "open": "raw_open",
+                                "close": "raw_close",
+                                "high": "raw_high",
+                                "low": "raw_low",
+                                "volume": "volume",
+                            }
+                        ),
+                        df_hfq[["date", "open", "close", "high", "low"]],
+                        on="date",
+                        how="inner",
+                    )
+                elif src == "sina":
+                    cand = _fetch_sina_plus_eastmoney_history(code)
+                elif src == "yf":
+                    cand = fetch_yahoo_stock_kline(code, DATA_START_DATE, end_s)
+                else:
+                    cand = fetch_eastmoney_stock_kline(code, DATA_START_DATE, end_s)
+                valid_df = _validate_etf_df(cand)
+                if valid_df is not None:
+                    if src != "tx":
+                        print(f"Info: ETF {code} bootstrapped via backup {src.upper()} API.")
+                    atomic_to_csv(valid_df, cache_path)
+                    return valid_df
+                errors.append(f"{src.upper()}:invalid")
+            except Exception as exc:
+                errors.append(f"{src.upper()}:{str(exc)[:70]}")
+
+    err_txt = "; ".join(errors) or "unknown"
+    if cached_df is not None:
+        print(f"Warning: refresh failed for {code}, falling back to cached CSV: {err_txt}")
+        last_dt = str(cached_df["date"].iloc[-1])[:10]
+        stale = is_date_stale(last_dt, expected_dt, max_lag_days=3)
+        urg = bool(is_held or stale)
+        title = (
+            "🚨主力持仓ETF日K更新失败"
+            if is_held
+            else ("ETF 日K线更新失败" + ("（缓存已陈旧）" if stale else ""))
+        )
+        record_data_issue(
+            "ERROR" if urg else "WARN",
+            "etf_kline",
+            title,
+            f"{code} K线四源刷新失败({err_txt[:100]})；已回退缓存({last_dt})",
+            urgent=urg,
+            item_key=code,
+        )
+        return cached_df
+    raise RuntimeError(f"ETF history fetch failed for {code}: {err_txt}")
 
 
 def fetch_single_etf_history(
@@ -513,7 +681,7 @@ def fetch_single_etf_history(
                 f"Sanity check failed for {code}: suspicious returns at {df.loc[bad.index, 'date'].tolist()}"
             )
     df["turnover"] = df["raw_close"] * df["volume"] * 100.0
-    df.to_csv(cache_path, index=False)
+    atomic_to_csv(df, cache_path)
     return df
 
 
@@ -625,11 +793,16 @@ def validate_live_quotes(
         prev = float(q.get("prev_close", 0.0))
         if prev > 0:
             ret = abs(px / prev - 1.0)
-            if ret > 0.15:
+            max_move = 0.22 if (code == "sz159915" or code.startswith("sh588")) else 0.15
+            if ret > max_move:
                 raise ValueError(f"Suspicious daily move for {code}: price={px}, prev={prev} ({ret*100:.1f}%)")
 
 
-def fetch_realtime_quotes(codes: Iterable[str] | None = None) -> dict[str, dict]:
+def fetch_realtime_quotes(
+    codes: Iterable[str] | None = None,
+    *,
+    priority_codes: Iterable[str] | None = None,
+) -> dict[str, dict]:
     """Fetch batch real-time quotes from Tencent qt.gtimg.cn with Sina fallback."""
     target_codes = list(codes) if codes is not None else [e.code for e in ETF_UNIVERSE]
     quotes: dict[str, dict] = {}
@@ -719,6 +892,26 @@ def fetch_realtime_quotes(codes: Iterable[str] | None = None) -> dict[str, dict]
     if still_missing:
         print(f"Info: Fetching {len(still_missing)} missing live quote(s) via 3rd-source Eastmoney push2...")
         quotes.update(fetch_eastmoney_realtime_quotes(still_missing))
+    final_missing = [c for c in target_codes if c not in quotes or quotes[c].get("price", 0.0) <= 0]
+    if final_missing:
+        prio_set = {str(c) for c in (priority_codes or []) if c}
+        held_miss = [c for c in final_missing if c in prio_set]
+        if held_miss:
+            record_data_issue(
+                "ERROR",
+                "etf_live_quotes",
+                f"🚨ETF主力持仓实时行情缺失({len(held_miss)}只)",
+                f"TX+Sina+EM三源均未返回主力持仓有效价格: {','.join(held_miss)}",
+                urgent=True,
+            )
+        else:
+            record_data_issue(
+                "WARN",
+                "etf_live_quotes",
+                f"ETF 实时行情缺失({len(final_missing)}只)",
+                f"TX+Sina+EM均未返回有效价格: {','.join(final_missing[:8])}",
+                urgent=False,
+            )
     return quotes
 
 
@@ -1061,7 +1254,7 @@ def fetch_nasdaq_index_history(
     start_date: str = "2014-01-01",
     use_cache: bool = True,
 ) -> pd.DataFrame:
-    """Fetch Nasdaq Composite Index (us.IXIC) with incremental tail + 3-source failover (TX -> EM 100.NDX -> Yahoo)."""
+    """Fetch Nasdaq Composite Index (us.IXIC) with incremental tail + 3-source failover (TX -> Yahoo -> EM 100.NDX)."""
     ensure_dirs()
     cache_path = DATA_CACHE_DIR / "us_IXIC.csv"
     expected_dt = _expected_latest_hist_date()
@@ -1086,36 +1279,38 @@ def fetch_nasdaq_index_history(
         # Source 1: Tencent fqkline us.IXIC
         try:
             t_df = _fetch_tencent_kline_chunk("us.IXIC", tail_start, end_s, "")
-            if not t_df.empty:
+            if not t_df.empty and _is_valid_kline_tail(t_df) and str(t_df["date"].iloc[-1])[:10] >= last_dt_s:
                 tail_df = t_df
         except Exception as exc:
             errors.append(f"TX:{str(exc)[:80]}")
 
-        # Source 2: Eastmoney push2his 100.NDX (Nasdaq Composite, verified identical to us.IXIC)
-        if tail_df is None or tail_df.empty:
-            try:
-                e_df = _fetch_eastmoney_kline_raw("100.NDX", tail_start, end_s, fqt=0)
-                if not e_df.empty:
-                    tail_df = e_df[["date", "open", "close", "high", "low", "volume"]]
-            except Exception as exc:
-                errors.append(f"EM:{str(exc)[:80]}")
-
-        # Source 3: Yahoo Finance ^IXIC
+        # Source 2: Yahoo Finance ^IXIC (US-hosted, exact match to us.IXIC)
         if tail_df is None or tail_df.empty:
             try:
                 y_df = _fetch_yahoo_ixic_tail("2mo")
-                if not y_df.empty:
+                if not y_df.empty and _is_valid_kline_tail(y_df) and str(y_df["date"].iloc[-1])[:10] >= last_dt_s:
                     tail_df = y_df
+                    print("Info: us.IXIC tail fetched via backup Yahoo Finance API.")
             except Exception as exc:
                 errors.append(f"Yahoo:{str(exc)[:80]}")
+
+        # Source 3: Eastmoney push2his 100.NDX
+        if tail_df is None or tail_df.empty:
+            try:
+                e_df = _fetch_eastmoney_kline_raw("100.NDX", tail_start, end_s, fqt=0)
+                if not e_df.empty and _is_valid_kline_tail(e_df) and str(e_df["date"].iloc[-1])[:10] >= last_dt_s:
+                    tail_df = e_df[["date", "open", "close", "high", "low", "volume"]]
+            except Exception as exc:
+                errors.append(f"EM:{str(exc)[:80]}")
 
         if tail_df is not None and not tail_df.empty:
             tail_df = tail_df.copy()
             tail_df["date"] = tail_df["date"].astype(str).str[:10]
             comb = pd.concat([cached_df, tail_df], ignore_index=True)
             comb = comb.drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
-            comb.to_csv(cache_path, index=False)
-            return comb[comb["date"] >= start_date].reset_index(drop=True)
+            if _is_valid_kline_tail(comb) and str(comb["date"].iloc[-1])[:10] >= last_dt_s:
+                atomic_to_csv(comb, cache_path)
+                return comb[comb["date"] >= start_date].reset_index(drop=True)
 
         # Suppress false alarms on US holidays / 3-day weekends (only warn when genuinely stale)
         stale = is_date_stale(last_dt_s, expected_dt, max_lag_days=3)
@@ -1125,41 +1320,56 @@ def fetch_nasdaq_index_history(
                 "WARN",
                 "us_ixic",
                 "纳斯达克综指(IXIC)历史更新失败",
-                f"TX/EM/Yahoo 均失败({'; '.join(errors)[:120]})；已回退缓存({last_dt_s})",
+                f"TX/Yahoo/EM 均失败({'; '.join(errors)[:120]})；已回退缓存({last_dt_s})",
                 urgent=False,
             )
         return cached_df[cached_df["date"] >= start_date].reset_index(drop=True)
 
-    # Full history bootstrap (no usable local cache)
+    # Full history bootstrap (no usable local cache): TX -> Yahoo(max) -> EM 100.NDX
+    errors_full: list[str] = []
     try:
         chunks = [_fetch_tencent_kline_chunk("us.IXIC", s, e, "") for s, e in NASDAQ_CHUNK_RANGES]
         merged = _stitch_chunks(chunks, "")
         merged = merged[merged["date"] >= start_date].reset_index(drop=True)
-        merged.to_csv(cache_path, index=False)
-        return merged
+        if _is_valid_kline_tail(merged):
+            atomic_to_csv(merged, cache_path)
+            return merged
     except Exception as exc:
-        try:
-            end_s = (datetime.now(BJT).date() + timedelta(days=3)).strftime("%Y-%m-%d")
-            e_full = _fetch_eastmoney_kline_raw("100.NDX", start_date, end_s, fqt=0)
-            if not e_full.empty:
-                merged = e_full[["date", "open", "close", "high", "low", "volume"]]
-                merged = merged[merged["date"] >= start_date].reset_index(drop=True)
-                merged.to_csv(cache_path, index=False)
+        errors_full.append(f"TX:{str(exc)[:80]}")
+    try:
+        y_full = _fetch_yahoo_ixic_tail("max")
+        if not y_full.empty:
+            merged = y_full[y_full["date"] >= start_date].reset_index(drop=True)
+            if _is_valid_kline_tail(merged):
+                atomic_to_csv(merged, cache_path)
+                print("Info: us.IXIC bootstrapped via backup Yahoo Finance API.")
                 return merged
-        except Exception:
-            pass
-        if cached_df is not None:
-            last_dt_s = str(cached_df["date"].iloc[-1])[:10]
-            if is_date_stale(last_dt_s, expected_dt, max_lag_days=3):
-                record_data_issue(
-                    "WARN",
-                    "us_ixic",
-                    "纳斯达克综指(IXIC)历史更新失败",
-                    f"us.IXIC 全量刷新失败({str(exc)[:100]})；已回退缓存({last_dt_s})",
-                    urgent=False,
-                )
-            return cached_df[cached_df["date"] >= start_date].reset_index(drop=True)
-        raise
+    except Exception as exc:
+        errors_full.append(f"Yahoo:{str(exc)[:80]}")
+    try:
+        end_s = (datetime.now(BJT).date() + timedelta(days=3)).strftime("%Y-%m-%d")
+        e_full = _fetch_eastmoney_kline_raw("100.NDX", start_date, end_s, fqt=0)
+        if not e_full.empty:
+            merged = e_full[["date", "open", "close", "high", "low", "volume"]]
+            merged = merged[merged["date"] >= start_date].reset_index(drop=True)
+            if _is_valid_kline_tail(merged):
+                atomic_to_csv(merged, cache_path)
+                return merged
+    except Exception as exc:
+        errors_full.append(f"EM:{str(exc)[:80]}")
+    err_full = "; ".join(errors_full) or "unknown"
+    if cached_df is not None:
+        last_dt_s = str(cached_df["date"].iloc[-1])[:10]
+        if is_date_stale(last_dt_s, expected_dt, max_lag_days=3):
+            record_data_issue(
+                "WARN",
+                "us_ixic",
+                "纳斯达克综指(IXIC)历史更新失败",
+                f"us.IXIC 全量刷新失败({err_full[:100]})；已回退缓存({last_dt_s})",
+                urgent=False,
+            )
+        return cached_df[cached_df["date"] >= start_date].reset_index(drop=True)
+    raise RuntimeError(f"us.IXIC bootstrap failed: {err_full}")
 
 
 def align_benchmark_nav(

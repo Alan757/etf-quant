@@ -1,0 +1,398 @@
+"""Unit tests for global data-resilience upgrades across all 7 strategies."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import numpy as np
+import pandas as pd
+
+import etf_quant.ah_data_fetcher as ahf
+import etf_quant.csi_dividend as csid
+import etf_quant.data_fetcher as dfet
+import etf_quant.data_health as dh
+import etf_quant.hs300_div_fetcher as hsf
+
+
+def _make_kline_df(dates: list[str], base: float = 10.0, *, include_raw: bool = True) -> pd.DataFrame:
+    vals = [round(base + i * 0.01, 4) for i in range(len(dates))]
+    data = {
+        "date": dates,
+        "open": vals,
+        "close": vals,
+        "high": [v * 1.01 for v in vals],
+        "low": [v * 0.99 for v in vals],
+        "volume": [10000.0] * len(dates),
+    }
+    if include_raw:
+        data.update(
+            {
+                "raw_open": vals,
+                "raw_close": vals,
+                "raw_high": [v * 1.01 for v in vals],
+                "raw_low": [v * 0.99 for v in vals],
+                "turnover": [v * 10000.0 * 100.0 for v in vals],
+            }
+        )
+    return pd.DataFrame(data)
+
+
+class TestAtomicAndNavFailover(unittest.TestCase):
+    def setUp(self) -> None:
+        dh.reset_data_health()
+
+    def test_atomic_to_csv_and_json_no_leftover_tmp(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="atomic_test_"))
+        try:
+            csv_p = tmp / "sub" / "sample.csv"
+            df = pd.DataFrame({"date": ["2026-12-24"], "close": [1.23]})
+            dfet.atomic_to_csv(df, csv_p)
+            self.assertTrue(csv_p.exists())
+            self.assertEqual(len(list(csv_p.parent.glob("*.tmp"))), 0)
+            self.assertEqual(float(pd.read_csv(csv_p)["close"].iloc[0]), 1.23)
+
+            js_p = tmp / "sub" / "sample.json"
+            hsf._atomic_write_json(js_p, {"b": 2, "a": 1}, sort_keys=True)
+            self.assertTrue(js_p.exists())
+            self.assertEqual(len(list(js_p.parent.glob("*.tmp"))), 0)
+            self.assertEqual(json.loads(js_p.read_text(encoding="utf-8")), {"a": 1, "b": 2})
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_fund_nav_failover_to_lsjz_and_rejects_bad_tail(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="nav_fb_"))
+        try:
+            seed = pd.DataFrame(
+                {
+                    "date": ["2026-12-20", "2026-12-21"],
+                    "dwjz": [1.80, 1.81],
+                    "eq_ret": [0.0, 0.0055],
+                }
+            )
+            nav_path = tmp / "nav_513100.csv"
+            seed.to_csv(nav_path, index=False)
+            lsjz_tail = pd.DataFrame(
+                {
+                    "date": ["2026-12-21", "2026-12-24"],
+                    "dwjz": [1.81, 1.869],
+                    "eq_ret": [0.0055, 0.0043],
+                }
+            )
+            with mock.patch.object(dfet, "DATA_CACHE_DIR", tmp), \
+                 mock.patch.object(dfet, "_expected_latest_hist_date", return_value="2026-12-24"), \
+                 mock.patch.object(dfet, "_request_with_retry", side_effect=RuntimeError("pingzhongdata down")), \
+                 mock.patch.object(dfet, "_fetch_fund_nav_lsjz", return_value=lsjz_tail):
+                res = dfet.fetch_fund_nav_history("513100", use_cache=True)
+            self.assertEqual(str(res["date"].iloc[-1]), "2026-12-24")
+            self.assertAlmostEqual(float(res["dwjz"].iloc[-1]), 1.869, places=4)
+            self.assertEqual(dh.summarize_data_health()["urgent_count"], 0)
+
+            # Corrupt tail (dwjz=0) must NOT overwrite existing valid cache
+            bad_tail = pd.DataFrame({"date": ["2026-12-25"], "dwjz": [0.0], "eq_ret": [0.0]})
+            with mock.patch.object(dfet, "DATA_CACHE_DIR", tmp), \
+                 mock.patch.object(dfet, "_expected_latest_hist_date", return_value="2026-12-25"), \
+                 mock.patch.object(dfet, "_request_with_retry", side_effect=RuntimeError("pingzhongdata down")), \
+                 mock.patch.object(dfet, "_fetch_fund_nav_lsjz", return_value=bad_tail):
+                res2 = dfet.fetch_fund_nav_history("513100", use_cache=True)
+            self.assertEqual(str(res2["date"].iloc[-1]), "2026-12-24")
+            self.assertAlmostEqual(float(res2["dwjz"].iloc[-1]), 1.869, places=4)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class TestIncrementalEtfAndIxicAndCsi(unittest.TestCase):
+    def setUp(self) -> None:
+        dh.reset_data_health()
+
+    def test_etf_incremental_uses_only_2_tx_calls_and_fails_over_to_yahoo(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="etf_inc_"))
+        try:
+            dates = pd.date_range("2025-12-01", periods=250, freq="B").strftime("%Y-%m-%d").tolist()
+            old_last = dates[-1]
+            seed = _make_kline_df(dates, base=2.50, include_raw=True)
+            seed.to_csv(tmp / "sh513500.csv", index=False)
+
+            new_dates = pd.date_range(old_last, periods=3, freq="B").strftime("%Y-%m-%d").tolist()
+            tail_raw = _make_kline_df(new_dates, base=float(seed["close"].iloc[-1]), include_raw=False)
+            tx_calls: list[tuple[str, str]] = []
+
+            def fake_tx(code: str, s_d: str, e_d: str, adj: str):
+                tx_calls.append((code, adj))
+                return tail_raw
+
+            with mock.patch.object(dfet, "DATA_CACHE_DIR", tmp), \
+                 mock.patch.object(dfet, "_expected_latest_hist_date", return_value=new_dates[-1]), \
+                 mock.patch.object(dfet, "_fetch_tencent_kline_chunk", side_effect=fake_tx):
+                out = dfet.fetch_etf_history("sh513500", use_cache=True)
+            self.assertEqual(len(tx_calls), 2)
+            self.assertEqual(str(out["date"].iloc[-1]), new_dates[-1])
+
+            # Now simulate TX + EM dead -> Yahoo recovers
+            new_dates2 = pd.date_range(new_dates[-1], periods=2, freq="B").strftime("%Y-%m-%d").tolist()
+            yf_tail = _make_kline_df(new_dates2, base=float(out["close"].iloc[-1]), include_raw=True)
+            with mock.patch.object(dfet, "DATA_CACHE_DIR", tmp), \
+                 mock.patch.object(dfet, "_expected_latest_hist_date", return_value=new_dates2[-1]), \
+                 mock.patch.object(dfet, "_fetch_tencent_kline_chunk", side_effect=RuntimeError("TX down")), \
+                 mock.patch.object(dfet, "fetch_eastmoney_stock_kline", side_effect=RuntimeError("EM down")), \
+                 mock.patch.object(dfet, "fetch_yahoo_stock_kline", return_value=yf_tail):
+                out2 = dfet.fetch_etf_history("sh513500", use_cache=True)
+            self.assertEqual(str(out2["date"].iloc[-1]), new_dates2[-1])
+            self.assertEqual(dh.summarize_data_health()["urgent_count"], 0)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_etf_held_vip_second_chance_and_rejects_zero_tail(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="etf_vip_"))
+        try:
+            dates = pd.date_range("2025-12-01", periods=250, freq="B").strftime("%Y-%m-%d").tolist()
+            seed = _make_kline_df(dates, base=3.40, include_raw=True)
+            seed.to_csv(tmp / "sh510880.csv", index=False)
+            next_dt = (pd.Timestamp(dates[-1]) + pd.offsets.BDay(1)).strftime("%Y-%m-%d")
+            good_yf = _make_kline_df([dates[-1], next_dt], base=float(seed["close"].iloc[-1]), include_raw=True)
+            bad_yf = good_yf.copy()
+            bad_yf.loc[bad_yf.index[-1], "close"] = 0.0
+            yf_calls = [0]
+
+            def fake_yf(*args, **kwargs):
+                yf_calls[0] += 1
+                return bad_yf if yf_calls[0] == 1 else good_yf
+
+            with mock.patch.object(dfet, "DATA_CACHE_DIR", tmp), \
+                 mock.patch.object(dfet, "_expected_latest_hist_date", return_value=next_dt), \
+                 mock.patch.object(dfet.time, "sleep"), \
+                 mock.patch.object(dfet, "_fetch_tencent_kline_chunk", side_effect=RuntimeError("TX down")), \
+                 mock.patch.object(dfet, "fetch_yahoo_stock_kline", side_effect=fake_yf), \
+                 mock.patch.object(dfet, "fetch_eastmoney_stock_kline", side_effect=RuntimeError("EM down")), \
+                 mock.patch.object(dfet, "_fetch_sina_plus_eastmoney_history", side_effect=RuntimeError("Sina down")):
+                res = dfet.fetch_etf_history("sh510880", use_cache=True, is_held=True)
+            self.assertEqual(yf_calls[0], 2)
+            self.assertEqual(str(res["date"].iloc[-1]), next_dt)
+            self.assertGreater(float(res["close"].iloc[-1]), 0.0)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_ixic_prefers_yahoo_over_em_when_tx_fails(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="ixic_yf_"))
+        try:
+            dates = pd.date_range("2014-01-02", periods=220, freq="B").strftime("%Y-%m-%d").tolist()
+            seed = _make_kline_df(dates, base=4100.0, include_raw=False)
+            seed.to_csv(tmp / "us_IXIC.csv", index=False)
+            next_dt = (pd.Timestamp(dates[-1]) + pd.offsets.BDay(1)).strftime("%Y-%m-%d")
+            y_tail = _make_kline_df([dates[-1], next_dt], base=float(seed["close"].iloc[-1]), include_raw=False)
+            order: list[str] = []
+
+            def fake_tx(*a, **k):
+                order.append("tx")
+                raise RuntimeError("TX down")
+
+            def fake_yf(*a, **k):
+                order.append("yf")
+                return y_tail
+
+            def fake_em(*a, **k):
+                order.append("em")
+                raise RuntimeError("EM down")
+
+            with mock.patch.object(dfet, "DATA_CACHE_DIR", tmp), \
+                 mock.patch.object(dfet, "_expected_latest_hist_date", return_value=next_dt), \
+                 mock.patch.object(dfet, "_fetch_tencent_kline_chunk", side_effect=fake_tx), \
+                 mock.patch.object(dfet, "_fetch_yahoo_ixic_tail", side_effect=fake_yf), \
+                 mock.patch.object(dfet, "_fetch_eastmoney_kline_raw", side_effect=fake_em):
+                out = dfet.fetch_nasdaq_index_history(start_date="2014-01-01", use_cache=True)
+            self.assertEqual(order, ["tx", "yf"])
+            self.assertEqual(str(out["date"].iloc[-1]), next_dt)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_validate_live_quotes_20pct_etf_and_missing_alert(self) -> None:
+        quotes = {
+            "sh510300": {"price": 4.0, "prev_close": 3.9, "quote_date": "2026-12-25"},
+            "sh513100": {"price": 2.1, "prev_close": 2.0, "quote_date": "2026-12-25"},
+            "sz159915": {"price": 2.38, "prev_close": 2.0, "quote_date": "2026-12-25"},  # +19% legal ChiNext ETF
+        }
+        dfet.validate_live_quotes(quotes, required_codes=["sh510300", "sh513100", "sz159915"])
+        # +19% on standard 10% ETF must fail
+        bad_quotes = dict(quotes)
+        bad_quotes["sh510300"] = {"price": 4.76, "prev_close": 4.0, "quote_date": "2026-12-25"}
+        with self.assertRaises(ValueError):
+            dfet.validate_live_quotes(bad_quotes, required_codes=["sh510300"])
+
+        # Missing held ETF triggers immediate urgent alert
+        dh.reset_data_health()
+        with mock.patch.object(dfet, "_request_with_retry", side_effect=RuntimeError("TX down")), \
+             mock.patch.object(dfet, "_fetch_realtime_quotes_sina", side_effect=RuntimeError("Sina down")), \
+             mock.patch.object(dfet, "fetch_eastmoney_realtime_quotes", return_value={}):
+            dfet.fetch_realtime_quotes(["sh513500"], priority_codes=["sh513500"])
+        sum_h = dh.summarize_data_health()
+        self.assertTrue(sum_h["urgent_send"])
+        self.assertIn("主力持仓", sum_h["issues"][0]["title"])
+
+    def test_csi_index_incremental_45d_and_bad_tail_guard(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="csi_inc_"))
+        try:
+            dates = pd.date_range("2025-12-01", periods=250, freq="B").strftime("%Y-%m-%d").tolist()
+            seed = pd.DataFrame(
+                {
+                    "date": dates,
+                    "open": [5500.0] * 250,
+                    "high": [5520.0] * 250,
+                    "low": [5480.0] * 250,
+                    "close": [5500.0] * 250,
+                    "turnover": [400.0] * 250,
+                    "pe": [9.0] * 250,
+                }
+            )
+            seed.to_csv(tmp / "csi_H00922.csv", index=False)
+            seen_urls: list[str] = []
+            next_dt_s = (pd.Timestamp(dates[-1]) + pd.offsets.BDay(1)).strftime("%Y%m%d")
+            next_dt = f"{next_dt_s[:4]}-{next_dt_s[4:6]}-{next_dt_s[6:8]}"
+
+            class FakeResp:
+                def raise_for_status(self) -> None:
+                    pass
+
+                def json(self) -> dict:
+                    return {
+                        "data": [
+                            {"tradeDate": next_dt_s, "close": 5560.0, "open": 5510.0, "high": 5570.0, "low": 5500.0, "tradingValue": 420.0, "peg": 9.1}
+                        ]
+                    }
+
+            def fake_get(url: str, **kwargs):
+                seen_urls.append(url)
+                return FakeResp()
+
+            with mock.patch.object(csid, "DATA_CACHE_DIR", tmp), \
+                 mock.patch.object(csid.requests, "get", side_effect=fake_get):
+                out = csid._fetch_csi_index("H00922", use_cache=True)
+            self.assertEqual(len(seen_urls), 1)
+            self.assertNotIn("startDate=20130101", seen_urls[0])
+            self.assertEqual(str(out["date"].iloc[-1]), next_dt)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+class TestAhAndHs300Resilience(unittest.TestCase):
+    def setUp(self) -> None:
+        dh.reset_data_health()
+        hsf.reset_hs300_circuit_breakers()
+
+    def tearDown(self) -> None:
+        hsf.reset_hs300_circuit_breakers()
+
+    def test_ah_held_stock_bypasses_open_em_cb_and_retries_twice(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="ah_vip_"))
+        try:
+            # Force em_datacenter CB open
+            for _ in range(3):
+                ahf._record_host_fail("em_datacenter")
+            self.assertTrue(ahf._circuit_open("em_datacenter"))
+
+            calls = [0]
+
+            def fake_pag(*args, **kwargs):
+                calls[0] += 1
+                self.assertTrue(kwargs.get("bypass_cb"))
+                if calls[0] == 1:
+                    raise RuntimeError("transient glitch")
+                return [
+                    {
+                        "REPORT_DATE": "2025-12-31",
+                        "PLAN_NOTICE_DATE": "2026-03-30",
+                        "EX_DIVIDEND_DATE": "2026-06-15",
+                        "PRETAX_BONUS_RMB": 20.0,
+                    }
+                ]
+
+            with mock.patch.object(ahf, "AH_CACHE_DIR", tmp), \
+                 mock.patch.object(ahf, "FUND_META_PATH", tmp / "fund_meta.json"), \
+                 mock.patch.object(ahf.time, "sleep"), \
+                 mock.patch.object(ahf, "_em_paginate", side_effect=fake_pag), \
+                 mock.patch.object(ahf, "_fetch_a_dividends_sina", side_effect=RuntimeError("Sina down")), \
+                 mock.patch.object(ahf, "_fetch_a_dividends_yahoo", side_effect=RuntimeError("Yahoo down")):
+                out = ahf.fetch_a_dividends("600036", use_cache=False, is_held=True)
+            self.assertEqual(calls[0], 2)
+            self.assertEqual(len(out), 1)
+            self.assertAlmostEqual(float(out["dps_rmb"].iloc[0]), 2.0, places=4)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_hs300_reset_clears_ah_cb_and_respects_record_health_false(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="hs_cb_"))
+        try:
+            # Poison AH circuit breaker for sina & yahoo
+            for _ in range(3):
+                ahf._record_host_fail("sina")
+                ahf._record_host_fail("yahoo")
+            self.assertTrue(ahf._circuit_open("sina"))
+            self.assertTrue(ahf._circuit_open("yahoo"))
+
+            # Resetting HS300 CBs must also clear AH CBs
+            hsf.reset_hs300_circuit_breakers()
+            self.assertFalse(ahf._circuit_open("sina"))
+            self.assertFalse(ahf._circuit_open("yahoo"))
+
+            # record_health=False must suppress Pass-1 transient alerts
+            with mock.patch.object(hsf, "HS300_DIV_CACHE_DIR", tmp), \
+                 mock.patch.object(hsf, "AH_CACHE_DIR", tmp / "ah"), \
+                 mock.patch.object(hsf, "HS300_FUND_META_PATH", tmp / "fund_meta.json"), \
+                 mock.patch.object(hsf.requests, "get", side_effect=RuntimeError("EM down")), \
+                 mock.patch.object(hsf, "_fetch_a_dividends_sina", side_effect=RuntimeError("Sina down")), \
+                 mock.patch.object(hsf, "_fetch_a_dividends_yahoo", side_effect=RuntimeError("Yahoo down")):
+                hsf.fetch_hs300_dividends("600036", use_cache=False, record_health=False)
+            self.assertEqual(dh.summarize_data_health()["warn_count"], 0)
+            self.assertEqual(dh.summarize_data_health()["urgent_count"], 0)
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_hs300_constituents_sina_source3_and_batch_quote_min_missing(self) -> None:
+        tmp = Path(tempfile.mkdtemp(prefix="hs_sina_"))
+        try:
+            fake_rows = [
+                {"symbol": f"60{i:04d}", "code": f"sh60{i:04d}", "name": f"股{i}", "sector_raw": ""}
+                for i in range(1, 301)
+            ]
+            with mock.patch.object(hsf, "HS300_DIV_CACHE_DIR", tmp), \
+                 mock.patch.object(hsf, "HS300_CONSTITUENTS_PATH", tmp / "hs300_constituents.json"), \
+                 mock.patch.object(hsf, "HS300_STOCK_META_PATH", tmp / "meta.json"), \
+                 mock.patch.object(hsf.requests, "get", side_effect=RuntimeError("EM dead")), \
+                 mock.patch.object(hsf, "_fetch_hs300_constituents_sina", return_value=fake_rows):
+                cons = hsf.fetch_hs300_constituents(use_cache=False)
+            self.assertEqual(len(cons), 300)
+            saved = json.loads((tmp / "hs300_constituents.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["source"], "sina_newest_comp")
+
+            # min_missing_urgent=15 suppresses alert on 3 suspended non-held stocks
+            dh.reset_data_health()
+            with mock.patch.object(hsf.requests, "get", side_effect=RuntimeError("TX+Sina down")), \
+                 mock.patch.object(hsf, "fetch_eastmoney_realtime_quotes", return_value={}), \
+                 mock.patch.object(hsf.time, "sleep"):
+                hsf.fetch_tencent_batch_quotes(
+                    ["sh600001", "sh600002", "sh600003"],
+                    priority_codes=["sh600999"],
+                    min_missing_urgent=15,
+                )
+            self.assertFalse(dh.summarize_data_health()["urgent_send"])
+            self.assertEqual(dh.summarize_data_health()["warn_count"], 0)
+
+            # Still urgently alerts when a held stock is missing
+            with mock.patch.object(hsf.requests, "get", side_effect=RuntimeError("TX+Sina down")), \
+                 mock.patch.object(hsf, "fetch_eastmoney_realtime_quotes", return_value={}), \
+                 mock.patch.object(hsf.time, "sleep"):
+                hsf.fetch_tencent_batch_quotes(
+                    ["sh600001", "sh600999"],
+                    priority_codes=["sh600999"],
+                    min_missing_urgent=15,
+                )
+            self.assertTrue(dh.summarize_data_health()["urgent_send"])
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    unittest.main()
