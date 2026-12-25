@@ -31,6 +31,7 @@ from etf_quant.data_fetcher import (
     atomic_to_csv,
     fetch_nasdaq_index_history,
     load_market_panel,
+    safe_read_csv,
 )
 from etf_quant.data_health import is_date_stale, record_data_issue
 from etf_quant.strategies import run_strategy
@@ -60,8 +61,8 @@ def _fetch_csi_index(code: str, use_cache: bool = True) -> pd.DataFrame:
 
     cached_df: pd.DataFrame | None = None
     if cache_path.exists():
-        tmp = pd.read_csv(cache_path)
-        if not tmp.empty:
+        tmp = safe_read_csv(cache_path)
+        if tmp is not None and "date" in tmp.columns:
             tmp["date"] = tmp["date"].astype(str).str[:10]
             cached_df = tmp
             if use_cache and str(cached_df["date"].iloc[-1])[:10] >= expected_dt:
@@ -85,17 +86,17 @@ def _fetch_csi_index(code: str, use_cache: bool = True) -> pd.DataFrame:
     }
     last_err: Exception | None = None
     payload = None
-    for attempt in range(3):
+    for attempt in range(2):
         try:
             _throttle_host("csindex", 0.25)
-            r = requests.get(url, headers=headers, timeout=15)
+            r = requests.get(url, headers=headers, timeout=10)
             r.raise_for_status()
             payload = r.json()
             break
         except Exception as exc:
             last_err = exc
-            if attempt < 2:
-                time.sleep(1.5 * (attempt + 1))
+            if attempt < 1:
+                time.sleep(0.8)
 
     df_out: pd.DataFrame | None = None
     if payload is not None and payload.get("data"):

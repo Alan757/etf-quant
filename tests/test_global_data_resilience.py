@@ -108,6 +108,10 @@ class TestAtomicAndNavFailover(unittest.TestCase):
 class TestIncrementalEtfAndIxicAndCsi(unittest.TestCase):
     def setUp(self) -> None:
         dh.reset_data_health()
+        dfet.reset_etf_circuit_breakers()
+
+    def tearDown(self) -> None:
+        dfet.reset_etf_circuit_breakers()
 
     def test_etf_incremental_uses_only_2_tx_calls_and_fails_over_to_yahoo(self) -> None:
         tmp = Path(tempfile.mkdtemp(prefix="etf_inc_"))

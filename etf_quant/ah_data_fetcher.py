@@ -38,6 +38,7 @@ from etf_quant.data_fetcher import (
     fetch_eastmoney_stock_kline,
     fetch_yahoo_stock_kline,
     merge_kline_with_hfq_seam,
+    safe_read_csv,
 )
 from etf_quant.data_health import is_date_stale, record_data_issue
 
@@ -165,7 +166,7 @@ _SYMBOL_WEEKDAY_BUCKET: dict[str, int] = {sp.symbol: idx % 5 for idx, sp in enum
 # Thread-safe per-host circuit breakers with half-open cooldown recovery
 CIRCUIT_BREAKER_THRESHOLD = 3
 FUND_COOLDOWN_SEC = 60.0
-KLINE_CB_THRESHOLD = 4
+KLINE_CB_THRESHOLD = 3
 KLINE_COOLDOWN_SEC = 45.0
 _AH_CB_LOCK = threading.Lock()
 _HOST_CONSEC_FAILS: dict[str, int] = {}
@@ -408,8 +409,8 @@ def fetch_bond_yields(use_cache: bool = True, start_date: str = "2015-01-01") ->
     expected_dt = _expected_prev_biz_date()
     cached_df: pd.DataFrame | None = None
     if cache_path.exists():
-        tmp = pd.read_csv(cache_path)
-        if not tmp.empty and "cn10y" in tmp.columns:
+        tmp = safe_read_csv(cache_path)
+        if tmp is not None and "cn10y" in tmp.columns:
             cached_df = tmp
             if use_cache and str(cached_df["date"].iloc[-1])[:10] >= expected_dt:
                 return cached_df[cached_df["date"] >= start_date].reset_index(drop=True)
@@ -507,8 +508,8 @@ def fetch_southbound_daily(use_cache: bool = True, start_date: str = "2016-01-01
     expected_dt = _expected_prev_biz_date()
     cached_df: pd.DataFrame | None = None
     if cache_path.exists():
-        tmp = pd.read_csv(cache_path)
-        if not tmp.empty and "net_deal_amt" in tmp.columns:
+        tmp = safe_read_csv(cache_path)
+        if tmp is not None and "net_deal_amt" in tmp.columns:
             cached_df = tmp
             if use_cache and str(cached_df["date"].iloc[-1])[:10] >= expected_dt:
                 return cached_df[cached_df["date"] >= start_date].reset_index(drop=True)
@@ -572,8 +573,8 @@ def fetch_hk_stock_southbound_hold(symbol: str, use_cache: bool = True) -> pd.Da
     expected_dt = _expected_prev_biz_date()
     cached_df: pd.DataFrame | None = None
     if cache_path.exists():
-        tmp = pd.read_csv(cache_path)
-        if not tmp.empty and "hold_ratio_pct" in tmp.columns:
+        tmp = safe_read_csv(cache_path)
+        if tmp is not None and "hold_ratio_pct" in tmp.columns:
             cached_df = tmp
             if use_cache and str(cached_df["date"].iloc[-1])[:10] >= expected_dt:
                 return cached_df
@@ -637,8 +638,8 @@ def fetch_stock_kline(
     expected_dt = _expected_prev_biz_date()
     cached_df: pd.DataFrame | None = None
     if cache_path.exists():
-        tmp = pd.read_csv(cache_path)
-        if not tmp.empty and "close" in tmp.columns:
+        tmp = safe_read_csv(cache_path)
+        if tmp is not None and "close" in tmp.columns and "date" in tmp.columns:
             tmp["date"] = tmp["date"].astype(str).str[:10]
             cached_df = tmp
             if use_cache and str(cached_df["date"].iloc[-1])[:10] >= expected_dt:
@@ -659,7 +660,12 @@ def fetch_stock_kline(
     cached_last = str(cached_df["date"].iloc[-1])[:10] if (cached_df is not None and not cached_df.empty) else ""
 
     def _try_ah_kline_pass(src_seq: tuple[str, ...]) -> pd.DataFrame | None:
-        for src in src_seq:
+        eff_seq = (
+            tuple(sorted(src_seq, key=lambda s: 1 if _kline_cb_open(f"{s}_kline") else 0))
+            if is_held
+            else src_seq
+        )
+        for src in eff_seq:
             if src == "tx":
                 if (not is_held) and _kline_cb_open("tx_kline"):
                     errors.append("TX: circuit open")
@@ -739,7 +745,7 @@ def fetch_stock_kline(
 
     df_new = _try_ah_kline_pass(("tx", "em", "yf"))
     if (df_new is None or df_new.empty) and is_held and (not is_hk):
-        time.sleep(1.5)
+        time.sleep(0.8)
         df_new = _try_ah_kline_pass(("yf", "em", "tx"))
         if df_new is not None and not df_new.empty:
             print(f"Info: [ah] [VIP held] kline for {code} recovered on 2nd-chance retry.")
@@ -855,7 +861,9 @@ def fetch_a_dividends(symbol: str, use_cache: bool = True, *, is_held: bool = Fa
     ensure_ah_dirs()
     cache_path = AH_CACHE_DIR / f"div_{symbol}.csv"
     meta_key = f"div_{symbol}"
-    cached_df = pd.read_csv(cache_path) if cache_path.exists() else None
+    cached_df = safe_read_csv(cache_path) if cache_path.exists() else None
+    if cached_df is not None and "ex_date" not in cached_df.columns:
+        cached_df = None
     if use_cache and cached_df is not None and _is_fund_cache_fresh(meta_key, max_age_days=7):
         return cached_df
 
@@ -1071,8 +1079,8 @@ def fetch_a_financials(symbol: str, use_cache: bool = True, *, is_held: bool = F
     meta_key = f"fin_a_{symbol}"
     cached_df: pd.DataFrame | None = None
     if cache_path.exists() and cache_path.stat().st_size > 20:
-        tmp = pd.read_csv(cache_path)
-        if not tmp.empty and "bps" in tmp.columns:
+        tmp = safe_read_csv(cache_path)
+        if tmp is not None and "bps" in tmp.columns:
             cached_df = tmp
             if use_cache and _is_fund_cache_fresh(meta_key, max_age_days=7):
                 return cached_df
@@ -1174,7 +1182,9 @@ def fetch_hk_financials(symbol: str, use_cache: bool = True) -> pd.DataFrame:
     ensure_ah_dirs()
     cache_path = AH_CACHE_DIR / f"fin_hk_{symbol}.csv"
     meta_key = f"fin_hk_{symbol}"
-    cached_df = pd.read_csv(cache_path) if cache_path.exists() else None
+    cached_df = safe_read_csv(cache_path) if cache_path.exists() else None
+    if cached_df is not None and "report_date" not in cached_df.columns:
+        cached_df = None
     if use_cache and cached_df is not None and _is_fund_cache_fresh(meta_key, max_age_days=7):
         return cached_df
 

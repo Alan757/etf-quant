@@ -58,8 +58,8 @@ def _request_with_retry(
     url: str,
     *,
     headers: dict[str, str] | None = None,
-    timeout: int = 12,
-    retries: int = 3,
+    timeout: int = 10,
+    retries: int = 2,
     encoding: str | None = None,
 ) -> requests.Response:
     merged = dict(HTTP_HEADERS)
@@ -76,7 +76,7 @@ def _request_with_retry(
         except Exception as exc:
             last_err = exc
             if attempt < retries - 1:
-                time.sleep(1.5 * (attempt + 1))
+                time.sleep(0.8 * (attempt + 1))
     raise RuntimeError(f"HTTP request failed after {retries} retries: {url}") from last_err
 
 
@@ -100,7 +100,7 @@ def _throttle_host(host: str, min_interval: float) -> None:
 
 
 def _fetch_tencent_kline_chunk(
-    code: str, start_date: str, end_date: str, adj: str, *, retries: int = 3
+    code: str, start_date: str, end_date: str, adj: str, *, retries: int = 2
 ) -> pd.DataFrame:
     """Fetch one chunk from Tencent fqkline API.
 
@@ -111,7 +111,7 @@ def _fetch_tencent_kline_chunk(
         f"https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
         f"?param={code},day,{start_date},{end_date},800,{adj}"
     )
-    payload = _request_with_retry(url, timeout=12, retries=retries).json()
+    payload = _request_with_retry(url, timeout=8, retries=retries).json()
     node = payload.get("data", {}).get(code, {})
     key = f"{adj}day" if adj else "day"
     rows = node.get(key) or node.get("day") or []
@@ -177,7 +177,7 @@ def _fetch_fund_nav_lsjz(symbol: str, page_size: int = 30) -> pd.DataFrame:
     payload = _request_with_retry(
         url,
         headers={"Referer": "https://fundf10.eastmoney.com/"},
-        timeout=12,
+        timeout=8,
         retries=2,
     ).json()
     items = ((payload.get("Data") or {}).get("LSJZList")) or []
@@ -218,8 +218,8 @@ def fetch_fund_nav_history(symbol: str, use_cache: bool = True) -> pd.DataFrame:
     cached_df: pd.DataFrame | None = None
     expected_dt = _expected_latest_hist_date()
     if use_cache and cache_path.exists():
-        tmp = pd.read_csv(cache_path)
-        if not tmp.empty and "eq_ret" in tmp.columns:
+        tmp = safe_read_csv(cache_path)
+        if tmp is not None and "eq_ret" in tmp.columns:
             tmp["date"] = tmp["date"].astype(str).str[:10]
             cached_df = tmp
             if str(cached_df["date"].iloc[-1])[:10] >= expected_dt:
@@ -235,7 +235,8 @@ def fetch_fund_nav_history(symbol: str, use_cache: bool = True) -> pd.DataFrame:
         txt = _request_with_retry(
             url,
             headers={"Referer": "https://fundf10.eastmoney.com/"},
-            timeout=15,
+            timeout=10,
+            retries=2,
         ).text
         match = re.search(r"Data_netWorthTrend\s*=\s*(\[.*?\]);", txt)
         if not match:
@@ -307,7 +308,8 @@ def _fetch_sina_plus_eastmoney_history(code: str, symbol: str | None = None) -> 
     arr = _request_with_retry(
         url,
         headers={"Referer": "https://finance.sina.com.cn"},
-        timeout=15,
+        timeout=10,
+        retries=2,
     ).json()
     if not isinstance(arr, list) or not arr:
         raise ValueError(f"Empty Sina K-line data for {code}")
@@ -352,12 +354,90 @@ def _fetch_sina_plus_eastmoney_history(code: str, symbol: str | None = None) -> 
     return out
 
 
+_ATOMIC_REPLACE_LOCK = threading.Lock()
+_ETF_CB_LOCK = threading.Lock()
+_ETF_CB_FAILS: dict[str, int] = {}
+_ETF_CB_UNTIL: dict[str, float] = {}
+_ETF_CB_THRESHOLD = 3
+_ETF_CB_COOLDOWN_SEC = 45.0
+
+
+def reset_etf_circuit_breakers() -> None:
+    """Clear ETF kline per-source circuit breaker counters and cooldowns."""
+    with _ETF_CB_LOCK:
+        _ETF_CB_FAILS.clear()
+        _ETF_CB_UNTIL.clear()
+
+
+def _etf_cb_open(host: str) -> bool:
+    with _ETF_CB_LOCK:
+        if _ETF_CB_FAILS.get(host, 0) < _ETF_CB_THRESHOLD:
+            return False
+        cd = _ETF_CB_UNTIL.get(host, 0.0)
+        if cd > 0.0 and time.time() >= cd:
+            _ETF_CB_FAILS[host] = 0
+            _ETF_CB_UNTIL.pop(host, None)
+            return False
+        return True
+
+
+def _etf_cb_ok(host: str) -> None:
+    with _ETF_CB_LOCK:
+        _ETF_CB_FAILS[host] = 0
+        _ETF_CB_UNTIL.pop(host, None)
+
+
+def _etf_cb_fail(host: str) -> None:
+    with _ETF_CB_LOCK:
+        cnt = _ETF_CB_FAILS.get(host, 0) + 1
+        _ETF_CB_FAILS[host] = cnt
+        if cnt == _ETF_CB_THRESHOLD:
+            _ETF_CB_UNTIL[host] = time.time() + _ETF_CB_COOLDOWN_SEC
+            print(f"Warning: [etf] circuit breaker OPENED for '{host}' after {_ETF_CB_THRESHOLD} failures (cooldown {_ETF_CB_COOLDOWN_SEC:.0f}s).")
+
+
 def atomic_to_csv(df: pd.DataFrame, path: Path) -> None:
     """Atomically write DataFrame to CSV via thread/pid-unique temp file + os.replace."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    df.to_csv(tmp_path, index=False)
-    os.replace(tmp_path, path)
+    try:
+        df.to_csv(tmp_path, index=False)
+        with _ATOMIC_REPLACE_LOCK:
+            for attempt in range(3):
+                try:
+                    os.replace(tmp_path, path)
+                    return
+                except PermissionError:
+                    if attempt == 2:
+                        raise
+                    time.sleep(0.02)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def safe_read_csv(path: Path) -> pd.DataFrame | None:
+    """Read a local CSV cache safely, returning None on missing, 0-byte, or corrupted files."""
+    if not path.exists():
+        return None
+    try:
+        if path.stat().st_size <= 0:
+            return None
+        df = pd.read_csv(path)
+        if df.empty:
+            return None
+        if "date" in df.columns:
+            tail_d = str(df["date"].iloc[-1])[:10]
+            if not re.match(r"^\d{4}-\d{2}-\d{2}$", tail_d):
+                print(f"Warning: ignoring cache CSV with invalid tail date {path.name}: {tail_d!r}")
+                return None
+        return df
+    except Exception as exc:
+        print(f"Warning: ignoring corrupted/unreadable cache CSV {path.name}: {exc}")
+        return None
 
 
 def _is_valid_kline_tail(df: pd.DataFrame | None) -> bool:
@@ -487,8 +567,8 @@ def fetch_etf_history(
     cached_df: pd.DataFrame | None = None
 
     if use_cache and cache_path.exists() and not refresh_tail:
-        tmp = pd.read_csv(cache_path)
-        if not tmp.empty:
+        tmp = safe_read_csv(cache_path)
+        if tmp is not None and "date" in tmp.columns:
             tmp["date"] = tmp["date"].astype(str).str[:10]
             cached_df = tmp
             if str(cached_df["date"].iloc[-1])[:10] >= expected_dt:
@@ -520,8 +600,19 @@ def fetch_etf_history(
     if is_incremental:
         tail_start = (datetime.strptime(cached_last, "%Y-%m-%d").date() - timedelta(days=20)).strftime("%Y-%m-%d")
 
+        _cb_host_map = {"tx": "etf_tx", "sina": "etf_sina", "yf": "etf_yf", "em": "etf_em"}
+
         def _try_inc_pass(src_seq: tuple[str, ...]) -> pd.DataFrame | None:
-            for src in src_seq:
+            eff_seq = (
+                tuple(sorted(src_seq, key=lambda s: 1 if _etf_cb_open(_cb_host_map[s]) else 0))
+                if is_held
+                else src_seq
+            )
+            for src in eff_seq:
+                cb_host = _cb_host_map[src]
+                if (not is_held) and _etf_cb_open(cb_host):
+                    errors.append(f"{src.upper()}:circuit_open")
+                    continue
                 try:
                     if src == "tx":
                         raw_t = _fetch_tencent_kline_chunk(code, tail_start, end_s, "")
@@ -548,6 +639,7 @@ def fetch_etf_history(
                             continue
                         cand = _validate_etf_df(merge_kline_with_hfq_seam(cached_df, tail_m, require_overlap=True))
                         if cand is not None:
+                            _etf_cb_ok(cb_host)
                             return cand
                         errors.append("TX:invalid")
                     elif src == "yf":
@@ -557,6 +649,7 @@ def fetch_etf_history(
                             continue
                         cand = _validate_etf_df(merge_kline_with_hfq_seam(cached_df, yf_df, require_overlap=True))
                         if cand is not None:
+                            _etf_cb_ok(cb_host)
                             print(f"Info: ETF {code} fetched via backup Yahoo Finance API.")
                             return cand
                         errors.append("YF:invalid")
@@ -567,6 +660,7 @@ def fetch_etf_history(
                             continue
                         cand = _validate_etf_df(merge_kline_with_hfq_seam(cached_df, em_df, require_overlap=True))
                         if cand is not None:
+                            _etf_cb_ok(cb_host)
                             print(f"Info: ETF {code} fetched via backup Eastmoney push2his API.")
                             return cand
                         errors.append("EM:invalid")
@@ -574,16 +668,18 @@ def fetch_etf_history(
                         s_df = _fetch_sina_plus_eastmoney_history(code)
                         cand = _validate_etf_df(s_df)
                         if cand is not None:
+                            _etf_cb_ok(cb_host)
                             print(f"Info: ETF {code} fetched via backup Sina+NAV API.")
                             return cand
                         errors.append("Sina:invalid")
                 except Exception as exc:
+                    _etf_cb_fail(cb_host)
                     errors.append(f"{src.upper()}:{str(exc)[:70]}")
             return None
 
         res_df = _try_inc_pass(("tx", "sina", "yf", "em"))
         if res_df is None and is_held:
-            time.sleep(1.5)
+            time.sleep(0.8)
             res_df = _try_inc_pass(("sina", "yf", "em", "tx"))
             if res_df is not None:
                 print(f"Info: [VIP held ETF] {code} recovered via 2nd-chance pass.")
@@ -665,8 +761,8 @@ def fetch_single_etf_history(
     ensure_dirs()
     cache_path = DATA_CACHE_DIR / f"{code}.csv"
     if use_cache and cache_path.exists():
-        df = pd.read_csv(cache_path)
-        if not df.empty:
+        df = safe_read_csv(cache_path)
+        if df is not None and "date" in df.columns:
             mtime = datetime.fromtimestamp(cache_path.stat().st_mtime, BJT)
             if (datetime.now(BJT) - mtime) < timedelta(hours=24):
                 return df[df["date"] >= start_date].reset_index(drop=True)
@@ -785,7 +881,7 @@ def validate_live_quotes(
         if not q:
             raise ValueError(f"Missing required live quote: {code}")
         px = float(q.get("price", 0.0))
-        if px <= 0:
+        if not (np.isfinite(px) and px > 0.0):
             raise ValueError(f"Invalid non-positive price for {code}: {px}")
         qd = str(q.get("quote_date", ""))
         if not re.match(r"^\d{4}-\d{2}-\d{2}$", qd):
@@ -933,6 +1029,7 @@ def load_market_panel(
     Fetches calendar anchor sh510300 and priority_codes (currently held ETFs) first,
     while keeping final panel column order identical to ETF_UNIVERSE.
     """
+    reset_etf_circuit_breakers()
     all_codes = [e.code for e in ETF_UNIVERSE]
     prio_set = {str(c) for c in (priority_codes or []) if c}
     fetch_order = sorted(
@@ -998,16 +1095,17 @@ def build_live_panel(
         base_idx = -2 if len(panel["close"].index) >= 2 else -1
         for code in all_codes:
             q = quotes.get(code)
-            if not q or q["price"] <= 0:
+            q_px = float(q.get("price", 0.0)) if q else 0.0
+            if not q or not (np.isfinite(q_px) and q_px > 0.0):
                 continue
             prev_raw = q["prev_close"] if q["prev_close"] > 0 else float(panel["raw_close"][code].iloc[base_idx])
             prev_hfq = float(panel["close"][code].iloc[base_idx]) if base_idx == -2 else float(panel["close"][code].iloc[-1])
             scale = prev_hfq / prev_raw if prev_raw > 0 else 1.0
-            panel["close"].loc[live_date, code] = q["price"] * scale
-            panel["open"].loc[live_date, code] = (q["open"] or q["price"]) * scale
-            panel["high"].loc[live_date, code] = (q["high"] or q["price"]) * scale
-            panel["low"].loc[live_date, code] = (q["low"] or q["price"]) * scale
-            panel["raw_close"].loc[live_date, code] = q["price"]
+            panel["close"].loc[live_date, code] = q_px * scale
+            panel["open"].loc[live_date, code] = (q["open"] or q_px) * scale
+            panel["high"].loc[live_date, code] = (q["high"] or q_px) * scale
+            panel["low"].loc[live_date, code] = (q["low"] or q_px) * scale
+            panel["raw_close"].loc[live_date, code] = q_px
             panel["turnover"].loc[live_date, code] = q["turnover_rmb"]
             panel["premium"].loc[live_date, code] = q["premium_pct"] / 100.0
         return panel
@@ -1017,17 +1115,18 @@ def build_live_panel(
         q = quotes.get(code)
         prev_hfq = float(panel["close"][code].iloc[-1])
         prev_raw = float(panel["raw_close"][code].iloc[-1])
-        if not q or q["price"] <= 0:
+        q_px = float(q.get("price", 0.0)) if q else 0.0
+        if not q or not (np.isfinite(q_px) and q_px > 0.0):
             for k in panel:
                 new_rows[k][code] = float(panel[k][code].iloc[-1])
             continue
         ref_prev = q["prev_close"] if q["prev_close"] > 0 else prev_raw
         scale = prev_hfq / ref_prev if ref_prev > 0 else 1.0
-        new_rows["close"][code] = q["price"] * scale
-        new_rows["open"][code] = (q["open"] or q["price"]) * scale
-        new_rows["high"][code] = (q["high"] or q["price"]) * scale
-        new_rows["low"][code] = (q["low"] or q["price"]) * scale
-        new_rows["raw_close"][code] = q["price"]
+        new_rows["close"][code] = q_px * scale
+        new_rows["open"][code] = (q["open"] or q_px) * scale
+        new_rows["high"][code] = (q["high"] or q_px) * scale
+        new_rows["low"][code] = (q["low"] or q_px) * scale
+        new_rows["raw_close"][code] = q_px
         new_rows["turnover"][code] = q["turnover_rmb"]
         new_rows["premium"][code] = q["premium_pct"] / 100.0
 
@@ -1067,8 +1166,8 @@ def _fetch_eastmoney_kline_raw(secid: str, start_date: str, end_date: str, fqt: 
     payload = _request_with_retry(
         url,
         headers={"Referer": "https://quote.eastmoney.com/"},
-        timeout=12,
-        retries=3,
+        timeout=8,
+        retries=2,
     ).json()
     klines = ((payload.get("data") or {}).get("klines")) or []
     rows = []
@@ -1177,7 +1276,7 @@ def fetch_yahoo_stock_kline(code: str, start_date: str, end_date: str) -> pd.Dat
         span_days = 1800
     rng = "3mo" if span_days <= 65 else ("5y" if start_date[:10] >= "2022-01-01" else "10y")
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ysym}?range={rng}&interval=1d"
-    payload = _request_with_retry(url, timeout=12, retries=2).json()
+    payload = _request_with_retry(url, timeout=8, retries=2).json()
     res = ((payload.get("chart") or {}).get("result") or [{}])[0]
     ts_list = res.get("timestamp") or []
     quote = ((res.get("indicators") or {}).get("quote") or [{}])[0]
@@ -1228,7 +1327,7 @@ def fetch_yahoo_stock_kline(code: str, start_date: str, end_date: str) -> pd.Dat
 
 def _fetch_yahoo_ixic_tail(range_str: str = "2mo") -> pd.DataFrame:
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/%5EIXIC?range={range_str}&interval=1d"
-    payload = _request_with_retry(url, timeout=12, retries=2).json()
+    payload = _request_with_retry(url, timeout=8, retries=2).json()
     res = ((payload.get("chart") or {}).get("result") or [{}])[0]
     ts_list = res.get("timestamp") or []
     quote = ((res.get("indicators") or {}).get("quote") or [{}])[0]
@@ -1269,8 +1368,8 @@ def fetch_nasdaq_index_history(
     expected_dt = _expected_latest_hist_date()
     cached_df: pd.DataFrame | None = None
     if cache_path.exists():
-        tmp = pd.read_csv(cache_path)
-        if not tmp.empty and str(tmp["date"].iloc[0]) <= "2014-01-10":
+        tmp = safe_read_csv(cache_path)
+        if tmp is not None and "date" in tmp.columns and str(tmp["date"].iloc[0]) <= "2014-01-10":
             tmp["date"] = tmp["date"].astype(str).str[:10]
             cached_df = tmp
             if use_cache and str(cached_df["date"].iloc[-1])[:10] >= expected_dt:

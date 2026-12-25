@@ -24,6 +24,7 @@ import json
 import os
 import sys
 import threading
+import time
 import traceback
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -100,6 +101,7 @@ def inspect_evening_triggers(
     now = now_bjt or datetime.now(BJT)
     today_dt = now.date()
     today_s = today_dt.strftime("%Y-%m-%d")
+    yesterday_s = (today_dt - timedelta(days=1)).strftime("%Y-%m-%d")
     expected_hist = dfet._expected_latest_hist_date(now)
 
     if not MULTI_STATE_PATH.exists():
@@ -107,7 +109,8 @@ def inspect_evening_triggers(
 
     state = json.loads(MULTI_STATE_PATH.read_text(encoding="utf-8"))
     last_run_date = str(state.get("last_run_date") or "")[:10]
-    if (not force) and last_run_date != today_s:
+    is_delayed_overnight = (now.hour < 9) and (last_run_date == yesterday_s)
+    if (not force) and (last_run_date != today_s) and (not is_delayed_overnight):
         return {
             "action": "SKIP_NON_TRADING_DAY",
             "today_bjt": today_s,
@@ -115,6 +118,16 @@ def inspect_evening_triggers(
             "expected_hist": expected_hist,
             "reasons": [f"last_run_date={last_run_date or 'none'} != today={today_s}"],
         }
+
+    if is_delayed_overnight:
+        eff_date_s = last_run_date
+        eff_dt = datetime.strptime(eff_date_s, "%Y-%m-%d").date()
+        expected_hist = dfet._expected_latest_hist_date(
+            datetime(eff_dt.year, eff_dt.month, eff_dt.day, 21, 30, tzinfo=BJT)
+        )
+    else:
+        eff_date_s = today_s
+        eff_dt = today_dt
 
     prev_health = state.get("last_data_health") or {}
     health_unhealthy = (
@@ -162,8 +175,8 @@ def inspect_evening_triggers(
         if (not ld) or ld < expected_hist:
             stale_hs_kline.append(sp.code)
 
-    cons_age = _constituents_age_days(today_dt)
-    reset_eve_const = _is_near_semi_annual_reset(today_dt, lookahead_days=5) and cons_age > 14
+    cons_age = _constituents_age_days(eff_dt)
+    reset_eve_const = _is_near_semi_annual_reset(eff_dt, lookahead_days=5) and cons_age > 14
 
     reasons: list[str] = []
     if health_unhealthy:
@@ -191,7 +204,7 @@ def inspect_evening_triggers(
     if not reasons:
         return {
             "action": "HEALTHY_SKIP",
-            "today_bjt": today_s,
+            "today_bjt": eff_date_s,
             "expected_hist": expected_hist,
             "reasons": [],
             "issue_comps": [],
@@ -208,7 +221,7 @@ def inspect_evening_triggers(
     refresh_const = reset_eve_const or reset_overdue or ("hs300_constituents" in issue_comps)
     return {
         "action": "BACKFILL",
-        "today_bjt": today_s,
+        "today_bjt": eff_date_s,
         "expected_hist": expected_hist,
         "reasons": reasons,
         "issue_comps": sorted(issue_comps),
@@ -279,6 +292,7 @@ def run_evening_backfill(
     force: bool = False,
     send_email: bool = True,
     now_bjt: datetime | None = None,
+    time_budget_sec: float = 360.0,
 ) -> dict[str, Any]:
     now = now_bjt or datetime.now(BJT)
     plan = inspect_evening_triggers(now_bjt=now, force=force)
@@ -302,18 +316,38 @@ def run_evening_backfill(
     issue_comps = set(plan.get("issue_comps") or [])
 
     dh.reset_data_health()
+    dfet.reset_etf_circuit_breakers()
     ahf.reset_circuit_breakers()
     hsf.reset_hs300_circuit_breakers()
+
+    t0 = time.monotonic()
+    budget_hit = [False]
+
+    def _budget_ok() -> bool:
+        if (time.monotonic() - t0) < time_budget_sec:
+            return True
+        if not budget_hit[0]:
+            budget_hit[0] = True
+            dh.record_data_issue(
+                "WARN",
+                "evening_budget",
+                "夜间补齐触达时间预算",
+                "已提前结束剩余低优先级项并保存已补齐缓存",
+                urgent=False,
+            )
+        return False
 
     actions_done: list[str] = []
 
     # 1. Stale ETFs (held first)
     etf_targets = list(plan.get("stale_etfs") or [])
-    if etf_targets:
+    if etf_targets and _budget_ok():
         etf_prio = set(prio["etf"])
         etf_targets.sort(key=lambda c: 0 if c in etf_prio else 1)
         ok_n = 0
         for code in etf_targets:
+            if not _budget_ok():
+                break
             try:
                 df = dfet.fetch_etf_history(code, use_cache=True, is_held=(code in etf_prio))
                 if not df.empty and str(df["date"].iloc[-1])[:10] >= plan["expected_hist"]:
@@ -323,10 +357,12 @@ def run_evening_backfill(
         actions_done.append(f"ETF日K补齐: {ok_n}/{len(etf_targets)}只")
 
     # 1b. ETF official NAV history (only when daytime warned etf_nav)
-    if "etf_nav" in issue_comps:
+    if "etf_nav" in issue_comps and _budget_ok():
         nav_codes = sorted(set(cfg.QDII_CODES + cfg.NT_PROXY_CODES))
         ok_n = 0
         for code in nav_codes:
+            if not _budget_ok():
+                break
             try:
                 sym = cfg.ETF_MAP[code].symbol
                 ndf = dfet.fetch_fund_nav_history(sym, use_cache=True)
@@ -337,7 +373,7 @@ def run_evening_backfill(
         actions_done.append(f"ETF净值补齐: {ok_n}/{len(nav_codes)}只")
 
     # 2. us.IXIC
-    if plan.get("ixic_stale") or ("us_ixic" in issue_comps):
+    if (plan.get("ixic_stale") or ("us_ixic" in issue_comps)) and _budget_ok():
         try:
             ix = dfet.fetch_nasdaq_index_history(use_cache=True)
             ld = str(ix["date"].iloc[-1])[:10] if not ix.empty else "空"
@@ -350,11 +386,13 @@ def run_evening_backfill(
     csi_targets = list(plan.get("stale_csi_codes") or [])
     if ("csi_index" in issue_comps) and not csi_targets:
         csi_targets = ["H00922", "000922", "H00300"]
-    if csi_targets:
+    if csi_targets and _budget_ok():
         from etf_quant.csi_dividend import _fetch_csi_index
 
         ok_n = 0
         for cc in csi_targets:
+            if not _budget_ok():
+                break
             try:
                 cdf = _fetch_csi_index(cc, use_cache=True)
                 if not cdf.empty and str(cdf["date"].iloc[-1])[:10] >= plan["expected_hist"]:
@@ -364,7 +402,7 @@ def run_evening_backfill(
         actions_done.append(f"中证指数补齐: {ok_n}/{len(csi_targets)}个")
 
     # 2c. China 10Y bond yields
-    if plan.get("bond_stale") or ("bond_yields" in issue_comps):
+    if (plan.get("bond_stale") or ("bond_yields" in issue_comps)) and _budget_ok():
         try:
             bdf = ahf.fetch_bond_yields(use_cache=True)
             ld = str(bdf["date"].iloc[-1])[:10] if not bdf.empty else "空"
@@ -375,11 +413,13 @@ def run_evening_backfill(
 
     # 3. Strategy 4 AH20 klines (held first) + warned div/fin
     ah_targets = list(plan.get("stale_ah_kline") or [])
-    if ah_targets:
+    if ah_targets and _budget_ok():
         ah_prio = set(prio["ah"])
         ah_targets.sort(key=lambda c: 0 if c in ah_prio else 1)
         ok_n = 0
         for code in ah_targets:
+            if not _budget_ok():
+                break
             try:
                 df = ahf.fetch_stock_kline(code, use_cache=True, is_held=(code in ah_prio))
                 if not df.empty and str(df["date"].iloc[-1])[:10] >= plan["expected_hist"]:
@@ -388,25 +428,29 @@ def run_evening_backfill(
                 dh.record_data_issue("WARN", "ah_kline", "策略④ 个股日K线更新失败", f"{code}: {str(exc)[:100]}", item_key=code)
         actions_done.append(f"策略④日K补齐: {ok_n}/{len(ah_targets)}只")
 
-    if "ah_div" in issue_comps or "ah_fin" in issue_comps:
+    if ("ah_div" in issue_comps or "ah_fin" in issue_comps) and _budget_ok():
         ah_prio = set(prio["ah"])
         ordered_ah = sorted(ahf.A_DIV_UNIVERSE, key=lambda sp: 0 if sp.code in ah_prio else 1)
         for sp in ordered_ah:
+            if not _budget_ok():
+                break
             held_flag = sp.code in ah_prio
             if "ah_div" in issue_comps:
                 ahf.fetch_a_dividends(sp.symbol, use_cache=True, is_held=held_flag)
-            if "ah_fin" in issue_comps:
+            if "ah_fin" in issue_comps and _budget_ok():
                 ahf.fetch_a_financials(sp.symbol, use_cache=True, is_held=held_flag)
         actions_done.append("策略④分红/财报校验补齐")
 
     # 4. Strategy 6 HS300 active 20 klines (held first) + warned div/fin
     pool_specs, _, _ = hsf.load_active_pool_specs()
     hs_targets = list(plan.get("stale_hs_kline") or [])
-    if hs_targets:
+    if hs_targets and _budget_ok():
         hs_prio = set(prio["hs"])
         hs_targets.sort(key=lambda c: 0 if c in hs_prio else 1)
         ok_n = 0
         for code in hs_targets:
+            if not _budget_ok():
+                break
             try:
                 df = hsf.fetch_hs300_kline(code, use_cache=True, is_held=(code in hs_prio))
                 if not df.empty and str(df["date"].iloc[-1])[:10] >= plan["expected_hist"]:
@@ -415,22 +459,27 @@ def run_evening_backfill(
                 dh.record_data_issue("WARN", "hs300_kline", "策略⑥ 个股日K线更新失败", f"{code}: {str(exc)[:100]}", item_key=code)
         actions_done.append(f"策略⑥日K补齐: {ok_n}/{len(hs_targets)}只")
 
-    if "hs300_div" in issue_comps or "hs300_fin" in issue_comps:
+    if ("hs300_div" in issue_comps or "hs300_fin" in issue_comps) and _budget_ok():
         hs_prio = set(prio["hs"])
         ordered_hs = sorted(pool_specs, key=lambda sp: 0 if sp.code in hs_prio else 1)
         for sp in ordered_hs:
+            if not _budget_ok():
+                break
             bkt = hsf._stable_stagger_bucket(sp.symbol)
             held_flag = sp.code in hs_prio
             if "hs300_div" in issue_comps:
                 hsf.fetch_hs300_dividends(sp.symbol, use_cache=True, stagger_bucket=bkt, is_held=held_flag)
-            if "hs300_fin" in issue_comps:
+            if "hs300_fin" in issue_comps and _budget_ok():
                 hsf.fetch_hs300_financials(sp.symbol, use_cache=True, stagger_bucket=bkt, is_held=held_flag)
         actions_done.append("策略⑥分红/财报校验补齐")
 
     # 5. Constituents JSON only (keep repo << 25 MB)
-    if plan.get("refresh_constituents"):
+    if plan.get("refresh_constituents") and _budget_ok():
         cons = hsf.fetch_hs300_constituents(use_cache=False)
         actions_done.append(f"沪深300成分股名单刷新: {len(cons)}只")
+
+    if budget_hit[0]:
+        actions_done.append(f"触达时间预算上限({time_budget_sec:.0f}s)，提前收尾")
 
     # 6. Note reset_overdue (actual pool reset waits for next 14:40 trading day so orders align with live close)
     if plan.get("reset_overdue"):

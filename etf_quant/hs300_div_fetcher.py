@@ -96,7 +96,7 @@ _META_MEM_CACHE: dict[str, dict[str, Any]] | None = None
 # Thread-safe per-host circuit breakers with half-open cooldown recovery
 _CB_THRESHOLD = 3
 _NON_KLINE_COOLDOWN_SEC = 60.0
-_KLINE_CB_THRESHOLD = 4
+_KLINE_CB_THRESHOLD = 3
 _KLINE_COOLDOWN_SEC = 45.0
 _CB_LOCK = threading.Lock()
 _HOST_FAILS: dict[str, int] = {}
@@ -132,11 +132,29 @@ def reset_hs300_circuit_breakers() -> None:
     reset_ah_circuit_breakers()
 
 
+_JSON_REPLACE_LOCK = threading.Lock()
+
+
 def _atomic_write_json(path: Path, data: Any, *, sort_keys: bool = False) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    tmp_path.write_text(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=sort_keys), encoding="utf-8")
-    os.replace(tmp_path, path)
+    try:
+        tmp_path.write_text(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=sort_keys), encoding="utf-8")
+        with _JSON_REPLACE_LOCK:
+            for attempt in range(3):
+                try:
+                    os.replace(tmp_path, path)
+                    return
+                except PermissionError:
+                    if attempt == 2:
+                        raise
+                    time.sleep(0.02)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
 
 
 def _cb_open(host: str, threshold: int | None = None) -> bool:
@@ -940,7 +958,12 @@ def fetch_hs300_kline(
     errors: list[str] = []
 
     def _try_kline_pass(src_seq: tuple[str, ...]) -> pd.DataFrame | None:
-        for src in src_seq:
+        eff_seq = (
+            tuple(sorted(src_seq, key=lambda s: 1 if _kline_cb_open(f"{s}_kline") else 0))
+            if is_held
+            else src_seq
+        )
+        for src in eff_seq:
             if src == "tx":
                 if (not is_held) and _kline_cb_open("tx_kline"):
                     errors.append("TX:circuit_open")
@@ -1032,7 +1055,7 @@ def fetch_hs300_kline(
 
     # VIP 2nd-chance reversed-order retry for currently held stocks
     if is_held:
-        time.sleep(1.5)
+        time.sleep(0.8)
         res_df = _try_kline_pass(("yf", "em", "tx"))
         if res_df is not None:
             print(f"Info: [hs300_div] [VIP held] kline for {code} recovered on 2nd-chance retry.")

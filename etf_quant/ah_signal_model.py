@@ -128,13 +128,17 @@ def _compute_causal_ttm_dps(dates: pd.Series, div_df: pd.DataFrame) -> np.ndarra
     work = div_df.dropna(subset=["ex_date", "dps_rmb"]).copy()
     if work.empty:
         return out
-    work["ex_dt"] = pd.to_datetime(work["ex_date"])
+    work["ex_dt"] = pd.to_datetime(work["ex_date"].astype(str).str[:10], format="%Y-%m-%d", errors="coerce")
+    work["dps_num"] = pd.to_numeric(work["dps_rmb"], errors="coerce")
+    work = work[work["ex_dt"].notna() & np.isfinite(work["dps_num"]) & (work["dps_num"] > 0.0)].copy()
+    if work.empty:
+        return out
     work["rep_dt"] = pd.to_datetime(work["report_date"], errors="coerce").fillna(work["ex_dt"])
     work = work.sort_values("ex_dt").reset_index(drop=True)
 
     ex_ns = work["ex_dt"].to_numpy(dtype="datetime64[D]")
     rep_ns = work["rep_dt"].to_numpy(dtype="datetime64[D]")
-    dps_arr = work["dps_rmb"].to_numpy(dtype=np.float64)
+    dps_arr = work["dps_num"].to_numpy(dtype=np.float64)
     date_ns = pd.to_datetime(dates).to_numpy(dtype="datetime64[D]")
 
     for i, d in enumerate(date_ns):
@@ -155,19 +159,31 @@ def _append_live_quote_row(
 ) -> pd.DataFrame:
     """Causally append or update today's live intraday quote onto daily K-line DataFrame."""
     df = kline_df.copy()
-    if not quote or float(quote.get("price", 0.0)) <= 0:
+    if df is None or df.empty or not quote:
+        return df
+    try:
+        px = float(quote.get("price", 0.0))
+    except (TypeError, ValueError):
+        return df
+    if not (np.isfinite(px) and px > 0.0):
         return df
     q_date = str(quote.get("quote_date", ""))
     if len(q_date) != 10:
         return df
 
-    px = float(quote["price"])
-    prev_c = float(quote.get("prev_close") or 0.0)
-    open_p = float(quote.get("open") or px)
-    high_p = float(quote.get("high") or px)
-    low_p = float(quote.get("low") or px)
-    vol = float(quote.get("volume") or 0.0)
-    turnover = float(quote.get("turnover") or 0.0)
+    def _fin(val: Any, default: float) -> float:
+        try:
+            f = float(val)
+            return f if (np.isfinite(f) and f > 0.0) else default
+        except (TypeError, ValueError):
+            return default
+
+    prev_c = _fin(quote.get("prev_close"), 0.0)
+    open_p = _fin(quote.get("open"), px)
+    high_p = _fin(quote.get("high"), px)
+    low_p = _fin(quote.get("low"), px)
+    vol = _fin(quote.get("volume"), 0.0)
+    turnover = _fin(quote.get("turnover"), 0.0)
     last_date = str(df["date"].iloc[-1])[:10]
 
     if q_date < last_date:
