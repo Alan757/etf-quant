@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from typing import Iterable
@@ -77,6 +78,25 @@ def _request_with_retry(
     raise RuntimeError(f"HTTP request failed after {retries} retries: {url}") from last_err
 
 
+_HOST_RATE_LOCKS: dict[str, threading.Lock] = {}
+_HOST_RATE_LAST: dict[str, float] = {}
+_HOST_RATE_META_LOCK = threading.Lock()
+
+
+def _throttle_host(host: str, min_interval: float) -> None:
+    """Thread-safe minimum spacing between outbound requests to the same host."""
+    if min_interval <= 0:
+        return
+    with _HOST_RATE_META_LOCK:
+        lk = _HOST_RATE_LOCKS.setdefault(host, threading.Lock())
+    with lk:
+        now = time.monotonic()
+        wait = (_HOST_RATE_LAST.get(host, 0.0) + min_interval) - now
+        if wait > 0:
+            time.sleep(wait)
+        _HOST_RATE_LAST[host] = time.monotonic()
+
+
 def _fetch_tencent_kline_chunk(
     code: str, start_date: str, end_date: str, adj: str, *, retries: int = 3
 ) -> pd.DataFrame:
@@ -84,6 +104,7 @@ def _fetch_tencent_kline_chunk(
 
     Note: Tencent array format is [date, open, close, high, low, volume].
     """
+    _throttle_host("tx_kline", 0.12)
     url = (
         f"https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
         f"?param={code},day,{start_date},{end_date},800,{adj}"
@@ -676,6 +697,7 @@ def _code_to_em_secid(code: str) -> str:
 
 
 def _fetch_eastmoney_kline_raw(secid: str, start_date: str, end_date: str, fqt: int) -> pd.DataFrame:
+    _throttle_host("em_kline", 0.25)
     beg = start_date.replace("-", "")[:8]
     end = end_date.replace("-", "")[:8]
     url = (
@@ -770,6 +792,72 @@ def merge_kline_with_hfq_seam(cached_df: pd.DataFrame | None, new_df: pd.DataFra
     return comb.drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
 
 
+def fetch_yahoo_stock_kline(code: str, start_date: str, end_date: str) -> pd.DataFrame:
+    """Third independent A-share daily kline backup via Yahoo Finance v8 chart API (raw + adjclose -> hfq)."""
+    c = str(code).strip().lower()
+    if c.startswith("sh"):
+        ysym = f"{c[2:]}.SS"
+    elif c.startswith("sz"):
+        ysym = f"{c[2:]}.SZ"
+    else:
+        raise ValueError(f"Unsupported A-share code for Yahoo Finance: {code}")
+
+    _throttle_host("yf_kline", 0.10)
+    try:
+        span_days = (datetime.strptime(end_date[:10], "%Y-%m-%d").date() - datetime.strptime(start_date[:10], "%Y-%m-%d").date()).days
+    except Exception:
+        span_days = 1800
+    rng = "3mo" if span_days <= 65 else ("5y" if start_date[:10] >= "2022-01-01" else "10y")
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/{ysym}?range={rng}&interval=1d"
+    payload = _request_with_retry(url, timeout=12, retries=2).json()
+    res = ((payload.get("chart") or {}).get("result") or [{}])[0]
+    ts_list = res.get("timestamp") or []
+    quote = ((res.get("indicators") or {}).get("quote") or [{}])[0]
+    adj_list = ((res.get("indicators") or {}).get("adjclose") or [{}])[0].get("adjclose") or []
+    opens = quote.get("open") or []
+    closes = quote.get("close") or []
+    highs = quote.get("high") or []
+    lows = quote.get("low") or []
+    vols = quote.get("volume") or []
+
+    rows = []
+    start_s = start_date[:10]
+    end_s = end_date[:10]
+    for idx, ts in enumerate(ts_list):
+        c_val = closes[idx] if idx < len(closes) else None
+        a_val = adj_list[idx] if idx < len(adj_list) else None
+        if c_val is None or a_val is None or c_val <= 0 or a_val <= 0:
+            continue
+        dt = datetime.fromtimestamp(int(ts), timezone.utc).strftime("%Y-%m-%d")
+        if dt < start_s or dt > end_s:
+            continue
+        o_val = float(opens[idx] if (idx < len(opens) and opens[idx] is not None) else c_val)
+        h_val = float(highs[idx] if (idx < len(highs) and highs[idx] is not None) else c_val)
+        l_val = float(lows[idx] if (idx < len(lows) and lows[idx] is not None) else c_val)
+        v_shares = float(vols[idx] if (idx < len(vols) and vols[idx] is not None) else 0.0)
+        rc = float(c_val)
+        adj_factor = float(a_val) / rc
+        rows.append(
+            {
+                "date": dt,
+                "raw_open": o_val,
+                "raw_close": rc,
+                "raw_high": h_val,
+                "raw_low": l_val,
+                "volume": v_shares / 100.0,  # normalize shares -> lots (100 shares)
+                "open": o_val * adj_factor,
+                "close": rc * adj_factor,
+                "high": h_val * adj_factor,
+                "low": l_val * adj_factor,
+                "turnover": rc * v_shares,
+            }
+        )
+    df = pd.DataFrame(rows)
+    if df.empty:
+        raise ValueError(f"Empty Yahoo Finance K-line for {code} ({start_date}..{end_date})")
+    return df.drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
+
+
 def _fetch_yahoo_ixic_tail(range_str: str = "2mo") -> pd.DataFrame:
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/%5EIXIC?range={range_str}&interval=1d"
     payload = _request_with_retry(url, timeout=12, retries=2).json()
@@ -856,6 +944,7 @@ def fetch_nasdaq_index_history(
                 errors.append(f"Yahoo:{str(exc)[:80]}")
 
         if tail_df is not None and not tail_df.empty:
+            tail_df = tail_df.copy()
             tail_df["date"] = tail_df["date"].astype(str).str[:10]
             comb = pd.concat([cached_df, tail_df], ignore_index=True)
             comb = comb.drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)

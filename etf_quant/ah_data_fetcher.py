@@ -31,6 +31,7 @@ from etf_quant.data_fetcher import (
     _fetch_tencent_kline_chunk,
     _stitch_chunks,
     fetch_eastmoney_stock_kline,
+    fetch_yahoo_stock_kline,
     merge_kline_with_hfq_seam,
 )
 from etf_quant.data_health import is_date_stale, record_data_issue
@@ -665,6 +666,18 @@ def fetch_stock_kline(code: str, use_cache: bool = True, start_date: str = "2017
         except Exception as exc:
             _record_host_fail("em_kline")
             errors.append(f"EM: {str(exc)[:80]}")
+
+    # Backup 2 for A-shares: Yahoo Finance v8 chart API
+    if (df_new is None or df_new.empty) and (not is_hk) and (not _kline_cb_open("yf_kline")):
+        try:
+            df_yf = fetch_yahoo_stock_kline(code, tail_start, end_s)
+            if not df_yf.empty:
+                df_new = df_yf
+                _record_host_ok("yf_kline")
+                print(f"Info: [ah] kline for {code} fetched via backup Yahoo Finance API.")
+        except Exception as exc:
+            _record_host_fail("yf_kline")
+            errors.append(f"YF: {str(exc)[:80]}")
 
     if df_new is not None and not df_new.empty:
         df = merge_kline_with_hfq_seam(cached_df, df_new) if not is_hk else (

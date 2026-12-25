@@ -377,6 +377,81 @@ class TestDataHealthAlerts(unittest.TestCase):
         for expected in ("000333", "000651", "000001"):
             self.assertIn(expected, syms)
 
+    def test_10_cold_kline_stitch_yahoo_third_failover_and_cache_prune(self) -> None:
+        import pandas as pd
+
+        dts = pd.bdate_range("2025-11-01", periods=220).strftime("%Y-%m-%d").tolist()
+
+        def _mk_tx(mult: float = 1.0) -> pd.DataFrame:
+            return pd.DataFrame({
+                "date": dts,
+                "open": [10.0 * mult] * len(dts),
+                "close": [10.0 * mult] * len(dts),
+                "high": [10.2 * mult] * len(dts),
+                "low": [9.8 * mult] * len(dts),
+                "volume": [1000.0] * len(dts),
+            })
+
+        def _mk_full() -> pd.DataFrame:
+            return pd.DataFrame({
+                "date": dts,
+                "raw_open": [10.0] * len(dts),
+                "raw_close": [10.0] * len(dts),
+                "raw_high": [10.2] * len(dts),
+                "raw_low": [9.8] * len(dts),
+                "volume": [1000.0] * len(dts),
+                "open": [12.0] * len(dts),
+                "close": [12.0] * len(dts),
+                "high": [12.2] * len(dts),
+                "low": [11.8] * len(dts),
+                "turnover": [1000000.0] * len(dts),
+            })
+
+        with tempfile.TemporaryDirectory() as td:
+            hs_dir = Path(td) / "hs"
+            ah_dir = Path(td) / "ah"
+            hs_dir.mkdir()
+            ah_dir.mkdir()
+
+            # 1) Cold TX fetch exercises _stitch_chunks(..., adj="") and adj="hfq" without TypeError
+            with (
+                patch.object(hdf, "HS300_DIV_CACHE_DIR", hs_dir),
+                patch.object(hdf, "AH_CACHE_DIR", ah_dir),
+                patch.object(hdf, "_expected_prev_biz_date", return_value=dts[-1]),
+                patch.object(hdf, "_fetch_tencent_kline_chunk", side_effect=lambda c, s, e, adj: _mk_tx(1.5 if adj == "hfq" else 1.0)),
+            ):
+                got_cold = hdf.fetch_hs300_kline("sh600000", use_cache=True)
+            self.assertEqual(len(got_cold), len(dts))
+            self.assertAlmostEqual(float(got_cold["close"].iloc[-1]), 15.0, places=4)
+            self.assertTrue(summarize_data_health()["ok"])
+
+            # 2) Both TX and EM fail -> 3rd backup Yahoo Finance saves the day cleanly (0 errors)
+            hdf.reset_hs300_circuit_breakers()
+            with (
+                patch.object(hdf, "HS300_DIV_CACHE_DIR", hs_dir),
+                patch.object(hdf, "AH_CACHE_DIR", ah_dir),
+                patch.object(hdf, "_expected_prev_biz_date", return_value=dts[-1]),
+                patch.object(hdf, "_fetch_tencent_kline_chunk", side_effect=RuntimeError("TX down")),
+                patch.object(hdf, "fetch_eastmoney_stock_kline", side_effect=RuntimeError("EM down")),
+                patch.object(hdf, "fetch_yahoo_stock_kline", return_value=_mk_full()) as m_yf,
+            ):
+                got_yf = hdf.fetch_hs300_kline("sh600016", use_cache=True)
+            m_yf.assert_called_once()
+            self.assertEqual(len(got_yf), len(dts))
+            self.assertTrue(summarize_data_health()["ok"])
+
+            # 3) Cache pruning removes rejected candidate CSVs and preserves active pool CSVs
+            (hs_dir / "div_600000.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+            (hs_dir / "fin_a_600016.csv").write_text("a,b\n1,2\n", encoding="utf-8")
+            active = [AssetSpec("sh600000", "600000", "浦发银行", "HS300_DIV", "银行", is_bank=True)]
+            with patch.object(hdf, "HS300_DIV_CACHE_DIR", hs_dir):
+                removed = hdf.prune_inactive_hs300_caches(active)
+            self.assertEqual(removed, 2)
+            self.assertTrue((hs_dir / "kline_sh600000.csv").exists())
+            self.assertTrue((hs_dir / "div_600000.csv").exists())
+            self.assertFalse((hs_dir / "kline_sh600016.csv").exists())
+            self.assertFalse((hs_dir / "fin_a_600016.csv").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -40,6 +40,7 @@ from etf_quant.hs300_div_fetcher import (
     load_active_pool_specs,
     load_hs300_active_dataset,
     normalize_kline_turnover,
+    prune_inactive_hs300_caches,
     save_active_pool_specs,
 )
 
@@ -1162,6 +1163,9 @@ def run_hs300_div_cycle(
                         live_quotes = lq_r
                         if not dry_run:
                             save_active_pool_specs(pool_specs, last_reset_tag, last_reset_date, source="semi_annual_reset")
+                            pruned_n = prune_inactive_hs300_caches(pool_specs)
+                            if pruned_n > 0:
+                                print(f"Info: [hs300_div] pruned {pruned_n} inactive candidate cache files.")
                     else:
                         print("Warning: [hs300_div] reset pool <12 valid stocks; keeping previous active pool.")
                         record_data_issue(

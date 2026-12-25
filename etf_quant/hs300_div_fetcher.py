@@ -25,6 +25,7 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, datetime, timedelta, timezone
@@ -56,6 +57,7 @@ from etf_quant.data_fetcher import (
     _fetch_tencent_kline_chunk,
     _stitch_chunks,
     fetch_eastmoney_stock_kline,
+    fetch_yahoo_stock_kline,
     merge_kline_with_hfq_seam,
 )
 from etf_quant.data_health import record_data_issue
@@ -76,35 +78,67 @@ HS300_CHUNK_RANGES: list[tuple[str, str]] = [
     ("2024-12-01", "2027-12-31"),
 ]
 
+# Cold new candidates only need 5+ years (>1,400 trading days vs 756d 3y requirement), saving 40% TX calls
+HS300_COLD_CHUNK_RANGES: list[tuple[str, str]] = [
+    ("2021-01-01", "2022-12-31"),
+    ("2022-12-01", "2024-12-31"),
+    ("2024-12-01", "2027-12-31"),
+]
+
 # In-memory cache for fast _etf_name lookups
 _META_MEM_CACHE: dict[str, dict[str, Any]] | None = None
 
-# Independent per-host circuit breakers for this fetcher
+# Thread-safe per-host circuit breakers with half-open cooldown recovery
 _CB_THRESHOLD = 2
+_KLINE_CB_THRESHOLD = 4
+_KLINE_COOLDOWN_SEC = 45.0
+_CB_LOCK = threading.Lock()
 _HOST_FAILS: dict[str, int] = {}
+_HOST_COOLDOWN_UNTIL: dict[str, float] = {}
 
 
 def reset_hs300_circuit_breakers() -> None:
-    _HOST_FAILS.clear()
+    with _CB_LOCK:
+        _HOST_FAILS.clear()
+        _HOST_COOLDOWN_UNTIL.clear()
 
 
 def _cb_open(host: str, threshold: int | None = None) -> bool:
     lim = _CB_THRESHOLD if threshold is None else threshold
-    return _HOST_FAILS.get(host, 0) >= lim
+    with _CB_LOCK:
+        fails = _HOST_FAILS.get(host, 0)
+        if fails < lim:
+            return False
+        cd = _HOST_COOLDOWN_UNTIL.get(host, 0.0)
+        if cd > 0.0 and time.time() >= cd:
+            # Half-open recovery: allow retry after cooldown expires
+            _HOST_FAILS[host] = 0
+            _HOST_COOLDOWN_UNTIL.pop(host, None)
+            return False
+        return True
 
 
 def _kline_cb_open(host: str) -> bool:
-    return _cb_open(host, threshold=4)
+    return _cb_open(host, threshold=_KLINE_CB_THRESHOLD)
 
 
 def _cb_ok(host: str) -> None:
-    _HOST_FAILS[host] = 0
+    with _CB_LOCK:
+        _HOST_FAILS[host] = 0
+        _HOST_COOLDOWN_UNTIL.pop(host, None)
 
 
-def _cb_fail(host: str) -> None:
-    _HOST_FAILS[host] = _HOST_FAILS.get(host, 0) + 1
-    if _HOST_FAILS[host] == _CB_THRESHOLD:
-        print(f"Warning: [hs300_div] circuit breaker OPENED for '{host}' after {_CB_THRESHOLD} failures.")
+def _cb_fail(host: str, *, is_kline: bool = False) -> None:
+    lim = _KLINE_CB_THRESHOLD if is_kline else _CB_THRESHOLD
+    with _CB_LOCK:
+        cnt = _HOST_FAILS.get(host, 0) + 1
+        _HOST_FAILS[host] = cnt
+        if cnt == lim:
+            if is_kline:
+                _HOST_COOLDOWN_UNTIL[host] = time.time() + _KLINE_COOLDOWN_SEC
+                print(f"Warning: [hs300_div] circuit breaker OPENED for '{host}' after {lim} failures (cooldown {_KLINE_COOLDOWN_SEC:.0f}s).")
+            else:
+                print(f"Warning: [hs300_div] circuit breaker OPENED for '{host}' after {lim} failures.")
 
 
 def ensure_hs300_dirs() -> None:
@@ -643,12 +677,47 @@ def fetch_tencent_batch_quotes(codes: list[str]) -> dict[str, dict[str, Any]]:
     return quotes
 
 
-def fetch_hs300_kline(code: str, use_cache: bool = True, *, prefer_em: bool = False) -> pd.DataFrame:
+def prune_inactive_hs300_caches(active_specs: list[AssetSpec]) -> int:
+    """Remove cached kline/div/fin CSVs for inactive stocks to keep repo lean (<25 MB gate)."""
+    if not active_specs:
+        return 0
+    keep_codes = {s.code for s in active_specs}
+    keep_syms = {s.symbol for s in active_specs}
+    removed = 0
+    for p in HS300_DIV_CACHE_DIR.glob("*.csv"):
+        name = p.name
+        drop = False
+        if name.startswith("kline_") and name.endswith(".csv"):
+            code = name[6:-4]
+            drop = code not in keep_codes
+        elif name.startswith("div_") and name.endswith(".csv"):
+            sym = name[4:-4]
+            drop = sym not in keep_syms
+        elif name.startswith("fin_a_") and name.endswith(".csv"):
+            sym = name[6:-4]
+            drop = sym not in keep_syms
+        if drop:
+            try:
+                p.unlink()
+                removed += 1
+            except Exception:
+                pass
+    return removed
+
+
+def fetch_hs300_kline(
+    code: str,
+    use_cache: bool = True,
+    *,
+    prefer_em: bool = False,
+    record_health: bool = True,
+    source_order: tuple[str, ...] | None = None,
+) -> pd.DataFrame:
     """Multi-layer A-share daily kline fetcher:
       Layer 1: fresh local HS300 cache (0 requests)
-      Layer 2: fresh shared AH cache reuse (0 requests for overlapping leaders)
-      Layer 3 & 4: throttled dual-source failover (Tencent fqkline <-> Eastmoney push2his) with hfq seam alignment
-      Layer 5: fallback to cached_df + WARN only if BOTH sources fail
+      Layer 2: fresh shared AH cache reuse (0 requests, lossless hfq seam merge)
+      Layer 3 & 4: 3-source failover (TX fqkline <-> EM push2his <-> Yahoo v8) with rate locks & cooldown CB
+      Layer 5: fallback to cached_df + WARN only if ALL 3 sources fail
     """
     ensure_hs300_dirs()
     hs_path = HS300_DIV_CACHE_DIR / f"kline_{code}.csv"
@@ -688,16 +757,16 @@ def fetch_hs300_kline(code: str, use_cache: bool = True, *, prefer_em: bool = Fa
                 cached_df = ah_df
                 hs_last = ah_last
 
-    # Layer 3 & 4: dual-source failover (TX <-> EM) with throttling & hfq seam alignment
+    # Layer 3 & 4: 3-source failover (TX <-> EM <-> Yahoo) with rate locks & hfq seam alignment
     is_incremental = cached_df is not None and len(cached_df) >= 200
     end_s = (datetime.now(BJT).date() + timedelta(days=3)).strftime("%Y-%m-%d")
     if is_incremental:
         last_dt = datetime.strptime(hs_last, "%Y-%m-%d").date()
         start_s = (last_dt - timedelta(days=20)).strftime("%Y-%m-%d")
     else:
-        start_s = HS300_CHUNK_RANGES[0][0]
+        start_s = HS300_COLD_CHUNK_RANGES[0][0]
 
-    order = ("em", "tx") if prefer_em else ("tx", "em")
+    order = source_order if source_order is not None else (("em", "yf", "tx") if prefer_em else ("tx", "em", "yf"))
     errors: list[str] = []
 
     for src in order:
@@ -709,19 +778,17 @@ def fetch_hs300_kline(code: str, use_cache: bool = True, *, prefer_em: bool = Fa
                 if is_incremental:
                     raw_new = _fetch_tencent_kline_chunk(code, start_s, end_s, "")
                     hfq_new = _fetch_tencent_kline_chunk(code, start_s, end_s, "hfq")
-                    time.sleep(0.15)
                 else:
                     raw_chunks, hfq_chunks = [], []
-                    for s_d, e_d in HS300_CHUNK_RANGES:
+                    for s_d, e_d in HS300_COLD_CHUNK_RANGES:
                         rc = _fetch_tencent_kline_chunk(code, s_d, e_d, "")
                         hc = _fetch_tencent_kline_chunk(code, s_d, e_d, "hfq")
                         if rc is not None and not rc.empty:
                             raw_chunks.append(rc)
                         if hc is not None and not hc.empty:
                             hfq_chunks.append(hc)
-                        time.sleep(0.15)
-                    raw_new = _stitch_chunks(raw_chunks)
-                    hfq_new = _stitch_chunks(hfq_chunks)
+                    raw_new = _stitch_chunks(raw_chunks, adj="")
+                    hfq_new = _stitch_chunks(hfq_chunks, adj="hfq")
                 if raw_new is not None and not raw_new.empty and hfq_new is not None and not hfq_new.empty:
                     m = pd.merge(
                         raw_new[["date", "open", "close", "high", "low", "volume"]].rename(
@@ -739,15 +806,14 @@ def fetch_hs300_kline(code: str, use_cache: bool = True, *, prefer_em: bool = Fa
                     return comb
                 errors.append("TX:empty")
             except Exception as exc:
-                _cb_fail("tx_kline")
+                _cb_fail("tx_kline", is_kline=True)
                 errors.append(f"TX:{str(exc)[:80]}")
-        else:
+        elif src == "em":
             if _kline_cb_open("em_kline"):
                 errors.append("EM:circuit_open")
                 continue
             try:
                 em_df = fetch_eastmoney_stock_kline(code, start_s, end_s)
-                time.sleep(0.10)
                 if em_df is not None and not em_df.empty:
                     comb = merge_kline_with_hfq_seam(cached_df if is_incremental else None, em_df)
                     comb = normalize_kline_turnover(comb)
@@ -758,30 +824,51 @@ def fetch_hs300_kline(code: str, use_cache: bool = True, *, prefer_em: bool = Fa
                     return comb
                 errors.append("EM:empty")
             except Exception as exc:
-                _cb_fail("em_kline")
+                _cb_fail("em_kline", is_kline=True)
                 errors.append(f"EM:{str(exc)[:80]}")
+        else:
+            if _kline_cb_open("yf_kline"):
+                errors.append("YF:circuit_open")
+                continue
+            try:
+                yf_df = fetch_yahoo_stock_kline(code, start_s, end_s)
+                if yf_df is not None and not yf_df.empty:
+                    comb = merge_kline_with_hfq_seam(cached_df if is_incremental else None, yf_df)
+                    comb = normalize_kline_turnover(comb)
+                    comb.to_csv(hs_path, index=False)
+                    _cb_ok("yf_kline")
+                    if not prefer_em and source_order is None:
+                        print(f"Info: [hs300_div] kline for {code} fetched via backup Yahoo Finance API.")
+                    return comb
+                errors.append("YF:empty")
+            except Exception as exc:
+                _cb_fail("yf_kline", is_kline=True)
+                errors.append(f"YF:{str(exc)[:80]}")
 
-    # Layer 5: both sources failed
+    # Layer 5: all 3 sources failed
     err_s = "; ".join(errors) or "unknown"
-    print(f"Warning: [hs300_div] kline refresh failed for {code} (TX+EM): {err_s}")
-    if cached_df is not None:
+    if record_health:
+        print(f"Warning: [hs300_div] kline refresh failed for {code} (TX+EM+YF): {err_s}")
+        if cached_df is not None:
+            record_data_issue(
+                "WARN",
+                "hs300_kline",
+                "策略⑥ 个股日K线更新失败",
+                f"{code} K线三源(TX+EM+YF)刷新失败({err_s[:100]})，已回退本地旧缓存({hs_last})",
+                urgent=False,
+                item_key=code,
+            )
+            return cached_df
         record_data_issue(
             "WARN",
             "hs300_kline",
-            "策略⑥ 个股日K线更新失败",
-            f"{code} K线双源(TX+EM)刷新失败({err_s[:100]})，已回退本地旧缓存({hs_last})",
+            "策略⑥ 个股日K线缺失",
+            f"{code} 三源(TX+EM+YF)刷新失败({err_s[:100]})且无本地缓存",
             urgent=False,
             item_key=code,
         )
+    elif cached_df is not None:
         return cached_df
-    record_data_issue(
-        "WARN",
-        "hs300_kline",
-        "策略⑥ 个股日K线缺失",
-        f"{code} 双源(TX+EM)刷新失败({err_s[:100]})且无本地缓存",
-        urgent=False,
-        item_key=code,
-    )
     return pd.DataFrame(columns=["date", "raw_open", "raw_close", "raw_high", "raw_low", "volume", "open", "close", "high", "low", "turnover"])
 
 
@@ -1016,8 +1103,8 @@ def fetch_hs300_reset_candidates(
     constituents: list[dict[str, Any]],
     prev_pool: list[AssetSpec],
     *,
-    time_budget_sec: float = 210.0,
-    max_workers: int = 3,
+    time_budget_sec: float = 240.0,
+    max_workers: int = 4,
 ) -> tuple[dict[str, Any], list[AssetSpec], dict[str, dict[str, Any]]]:
     """Semi-annual reset path (Jan & May): pre-filter 300 -> ~110 candidates, 2-pass fetch with EM recovery sweep."""
     t0 = time.time()
@@ -1059,10 +1146,14 @@ def fetch_hs300_reset_candidates(
 
     print(f"Info: [hs300_div] reset pre-filter {len(constituents)} -> {len(candidates)} candidate stocks ({time.time()-t0:.1f}s).")
 
-    def _fetch_one(spec: AssetSpec, *, prefer_em: bool = False) -> tuple[str, dict[str, Any] | None]:
+    def _fetch_one(spec: AssetSpec, *, prefer_em: bool = False, record_health: bool = False) -> tuple[str, dict[str, Any] | None]:
         if (time.time() - t0) > time_budget_sec:
             return spec.code, None
-        kl = fetch_hs300_kline(spec.code, use_cache=True, prefer_em=prefer_em)
+        has_local_kl = (HS300_DIV_CACHE_DIR / f"kline_{spec.code}.csv").exists() or (AH_CACHE_DIR / f"kline_{spec.code}.csv").exists()
+        # Cold uncached candidates during bulk 140-stock reset use Yahoo 1-call 5y history FIRST (avoids 6-chunk TX/EM burst limits);
+        # existing cached stocks keep authoritative TX->EM->YF incremental order.
+        s_ord = ("em", "yf", "tx") if prefer_em else (("tx", "em", "yf") if has_local_kl else ("yf", "tx", "em"))
+        kl = fetch_hs300_kline(spec.code, use_cache=True, prefer_em=prefer_em, record_health=record_health, source_order=s_ord)
         if kl is None or len(kl) < 120:
             return spec.code, None
         dv = fetch_hs300_dividends(spec.symbol, use_cache=True)
@@ -1073,11 +1164,11 @@ def fetch_hs300_reset_candidates(
     ok_specs: list[AssetSpec] = []
     failed_specs: list[AssetSpec] = []
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
-        futs = {pool.submit(_fetch_one, sp, prefer_em=False): sp for sp in candidates}
+        futs = {pool.submit(_fetch_one, sp, prefer_em=False, record_health=False): sp for sp in candidates}
         for fut in as_completed(futs):
             sp = futs[fut]
             try:
-                code, rec = fut.result(timeout=40)
+                code, rec = fut.result(timeout=45)
                 if rec is not None:
                     assets[code] = rec
                     ok_specs.append(sp)
@@ -1087,19 +1178,21 @@ def fetch_hs300_reset_candidates(
                 print(f"Warning: [hs300_div] reset fetch failed for {sp.symbol}: {exc}")
                 failed_specs.append(sp)
 
-    # Pass-2 sequential recovery sweep via Eastmoney for any transient failures
+    # Pass-2 sequential recovery sweep (EM -> Yahoo -> TX) for any transient failures
     still_failed: list[AssetSpec] = []
     if failed_specs and (time.time() - t0) < (time_budget_sec - 10):
-        print(f"Info: [hs300_div] reset pass-2 EM recovery sweep for {len(failed_specs)} failed stocks...")
-        time.sleep(2.0)
-        _HOST_FAILS.pop("tx_kline", None)
-        _HOST_FAILS.pop("em_kline", None)
+        print(f"Info: [hs300_div] reset pass-2 recovery sweep (EM->YF->TX) for {len(failed_specs)} failed stocks...")
+        time.sleep(1.5)
+        with _CB_LOCK:
+            for h in ("tx_kline", "em_kline", "yf_kline"):
+                _HOST_FAILS.pop(h, None)
+                _HOST_COOLDOWN_UNTIL.pop(h, None)
         for sp in failed_specs:
             if (time.time() - t0) >= time_budget_sec:
                 still_failed.append(sp)
                 continue
             try:
-                code, rec = _fetch_one(sp, prefer_em=True)
+                code, rec = _fetch_one(sp, prefer_em=True, record_health=True)
                 if rec is not None:
                     assets[code] = rec
                     ok_specs.append(sp)
