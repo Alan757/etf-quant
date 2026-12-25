@@ -52,7 +52,12 @@ from etf_quant.ah_data_fetcher import (
     fetch_bond_yields,
 )
 from etf_quant.config import DATA_CACHE_DIR, PAPER_DIR, ensure_dirs
-from etf_quant.data_fetcher import _fetch_tencent_kline_chunk, _stitch_chunks
+from etf_quant.data_fetcher import (
+    _fetch_tencent_kline_chunk,
+    _stitch_chunks,
+    fetch_eastmoney_stock_kline,
+    merge_kline_with_hfq_seam,
+)
 from etf_quant.data_health import record_data_issue
 
 BJT = timezone(timedelta(hours=8))
@@ -83,8 +88,13 @@ def reset_hs300_circuit_breakers() -> None:
     _HOST_FAILS.clear()
 
 
-def _cb_open(host: str) -> bool:
-    return _HOST_FAILS.get(host, 0) >= _CB_THRESHOLD
+def _cb_open(host: str, threshold: int | None = None) -> bool:
+    lim = _CB_THRESHOLD if threshold is None else threshold
+    return _HOST_FAILS.get(host, 0) >= lim
+
+
+def _kline_cb_open(host: str) -> bool:
+    return _cb_open(host, threshold=4)
 
 
 def _cb_ok(host: str) -> None:
@@ -633,92 +643,141 @@ def fetch_tencent_batch_quotes(codes: list[str]) -> dict[str, dict[str, Any]]:
     return quotes
 
 
-def fetch_hs300_kline(code: str, use_cache: bool = True) -> pd.DataFrame:
-    """Fetch/incrementally update A-share stock daily kline (raw + hfq + turnover in RMB)."""
+def fetch_hs300_kline(code: str, use_cache: bool = True, *, prefer_em: bool = False) -> pd.DataFrame:
+    """Multi-layer A-share daily kline fetcher:
+      Layer 1: fresh local HS300 cache (0 requests)
+      Layer 2: fresh shared AH cache reuse (0 requests for overlapping leaders)
+      Layer 3 & 4: throttled dual-source failover (Tencent fqkline <-> Eastmoney push2his) with hfq seam alignment
+      Layer 5: fallback to cached_df + WARN only if BOTH sources fail
+    """
     ensure_hs300_dirs()
-    cache_path = _seed_from_ah_cache_if_missing(f"kline_{code}.csv")
-    cached_df: pd.DataFrame | None = None
-    if cache_path.exists() and cache_path.stat().st_size > 40:
+    hs_path = HS300_DIV_CACHE_DIR / f"kline_{code}.csv"
+    ah_path = AH_CACHE_DIR / f"kline_{code}.csv"
+    prev_biz = _expected_prev_biz_date()
+
+    def _read_kline(path: Path) -> pd.DataFrame | None:
+        if not (path.exists() and path.stat().st_size > 40):
+            return None
         try:
-            tmp = pd.read_csv(cache_path)
+            tmp = pd.read_csv(path)
             if not tmp.empty and "close" in tmp.columns and "raw_close" in tmp.columns:
                 tmp["date"] = tmp["date"].astype(str).str[:10]
-                cached_df = normalize_kline_turnover(tmp)
+                return normalize_kline_turnover(tmp)
         except Exception:
-            cached_df = None
+            return None
+        return None
 
-    prev_biz = _expected_prev_biz_date()
-    if use_cache and cached_df is not None and not cached_df.empty:
-        last_d = str(cached_df["date"].iloc[-1])[:10]
-        if last_d >= prev_biz and len(cached_df) >= 200:
-            return cached_df
+    cached_df = _read_kline(hs_path)
+    hs_last = str(cached_df["date"].iloc[-1])[:10] if (cached_df is not None and not cached_df.empty) else ""
 
-    # Incremental refresh (only last chunk if cache is long, else full history from 2017)
-    try:
-        if cached_df is not None and len(cached_df) >= 200:
-            last_dt = datetime.strptime(str(cached_df["date"].iloc[-1])[:10], "%Y-%m-%d").date()
-            start_s = (last_dt - timedelta(days=20)).strftime("%Y-%m-%d")
-            end_s = (datetime.now(BJT).date() + timedelta(days=3)).strftime("%Y-%m-%d")
-            raw_new = _fetch_tencent_kline_chunk(code, start_s, end_s, "")
-            hfq_new = _fetch_tencent_kline_chunk(code, start_s, end_s, "hfq")
-            if raw_new is not None and not raw_new.empty and hfq_new is not None and not hfq_new.empty:
-                m = pd.merge(
-                    raw_new[["date", "open", "close", "high", "low", "volume"]].rename(
-                        columns={"open": "raw_open", "close": "raw_close", "high": "raw_high", "low": "raw_low"}
-                    ),
-                    hfq_new[["date", "open", "close", "high", "low"]],
-                    on="date",
-                    how="inner",
-                )
-                m["turnover"] = m["volume"] * 100.0 * m["raw_close"]
-                comb = pd.concat([cached_df[cached_df["date"] < m["date"].min()], m], ignore_index=True)
-                comb = comb.drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
-                comb = normalize_kline_turnover(comb)
-                comb.to_csv(HS300_DIV_CACHE_DIR / f"kline_{code}.csv", index=False)
-                return comb
+    # Layer 1: fresh local HS300 cache
+    if use_cache and cached_df is not None and len(cached_df) >= 200 and hs_last >= prev_biz:
+        return cached_df
+
+    # Layer 2: reuse fresh AH cache (saves 16+ network requests for overlapping leaders)
+    if use_cache:
+        ah_df = _read_kline(ah_path)
+        if ah_df is not None and len(ah_df) >= 200:
+            ah_last = str(ah_df["date"].iloc[-1])[:10]
+            if ah_last >= prev_biz and ah_last > hs_last:
+                ah_df = normalize_kline_turnover(ah_df)
+                ah_df.to_csv(hs_path, index=False)
+                return ah_df
+            if cached_df is None or len(cached_df) < 200:
+                cached_df = ah_df
+                hs_last = ah_last
+
+    # Layer 3 & 4: dual-source failover (TX <-> EM) with throttling & hfq seam alignment
+    is_incremental = cached_df is not None and len(cached_df) >= 200
+    end_s = (datetime.now(BJT).date() + timedelta(days=3)).strftime("%Y-%m-%d")
+    if is_incremental:
+        last_dt = datetime.strptime(hs_last, "%Y-%m-%d").date()
+        start_s = (last_dt - timedelta(days=20)).strftime("%Y-%m-%d")
+    else:
+        start_s = HS300_CHUNK_RANGES[0][0]
+
+    order = ("em", "tx") if prefer_em else ("tx", "em")
+    errors: list[str] = []
+
+    for src in order:
+        if src == "tx":
+            if _kline_cb_open("tx_kline"):
+                errors.append("TX:circuit_open")
+                continue
+            try:
+                if is_incremental:
+                    raw_new = _fetch_tencent_kline_chunk(code, start_s, end_s, "")
+                    hfq_new = _fetch_tencent_kline_chunk(code, start_s, end_s, "hfq")
+                    time.sleep(0.15)
+                else:
+                    raw_chunks, hfq_chunks = [], []
+                    for s_d, e_d in HS300_CHUNK_RANGES:
+                        rc = _fetch_tencent_kline_chunk(code, s_d, e_d, "")
+                        hc = _fetch_tencent_kline_chunk(code, s_d, e_d, "hfq")
+                        if rc is not None and not rc.empty:
+                            raw_chunks.append(rc)
+                        if hc is not None and not hc.empty:
+                            hfq_chunks.append(hc)
+                        time.sleep(0.15)
+                    raw_new = _stitch_chunks(raw_chunks)
+                    hfq_new = _stitch_chunks(hfq_chunks)
+                if raw_new is not None and not raw_new.empty and hfq_new is not None and not hfq_new.empty:
+                    m = pd.merge(
+                        raw_new[["date", "open", "close", "high", "low", "volume"]].rename(
+                            columns={"open": "raw_open", "close": "raw_close", "high": "raw_high", "low": "raw_low"}
+                        ),
+                        hfq_new[["date", "open", "close", "high", "low"]],
+                        on="date",
+                        how="inner",
+                    )
+                    m["turnover"] = m["volume"] * 100.0 * m["raw_close"]
+                    comb = merge_kline_with_hfq_seam(cached_df if is_incremental else None, m)
+                    comb = normalize_kline_turnover(comb)
+                    comb.to_csv(hs_path, index=False)
+                    _cb_ok("tx_kline")
+                    return comb
+                errors.append("TX:empty")
+            except Exception as exc:
+                _cb_fail("tx_kline")
+                errors.append(f"TX:{str(exc)[:80]}")
         else:
-            raw_chunks, hfq_chunks = [], []
-            for s_d, e_d in HS300_CHUNK_RANGES:
-                rc = _fetch_tencent_kline_chunk(code, s_d, e_d, "")
-                hc = _fetch_tencent_kline_chunk(code, s_d, e_d, "hfq")
-                if rc is not None and not rc.empty:
-                    raw_chunks.append(rc)
-                if hc is not None and not hc.empty:
-                    hfq_chunks.append(hc)
-                time.sleep(0.05)
-            raw_df = _stitch_chunks(raw_chunks)
-            hfq_df = _stitch_chunks(hfq_chunks)
-            if not raw_df.empty and not hfq_df.empty:
-                m = pd.merge(
-                    raw_df[["date", "open", "close", "high", "low", "volume"]].rename(
-                        columns={"open": "raw_open", "close": "raw_close", "high": "raw_high", "low": "raw_low"}
-                    ),
-                    hfq_df[["date", "open", "close", "high", "low"]],
-                    on="date",
-                    how="inner",
-                )
-                m["turnover"] = m["volume"] * 100.0 * m["raw_close"]
-                m = m.drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
-                m.to_csv(HS300_DIV_CACHE_DIR / f"kline_{code}.csv", index=False)
-                return m
-    except Exception as exc:
-        print(f"Warning: [hs300_div] kline refresh failed for {code}: {exc}")
+            if _kline_cb_open("em_kline"):
+                errors.append("EM:circuit_open")
+                continue
+            try:
+                em_df = fetch_eastmoney_stock_kline(code, start_s, end_s)
+                time.sleep(0.10)
+                if em_df is not None and not em_df.empty:
+                    comb = merge_kline_with_hfq_seam(cached_df if is_incremental else None, em_df)
+                    comb = normalize_kline_turnover(comb)
+                    comb.to_csv(hs_path, index=False)
+                    _cb_ok("em_kline")
+                    if not prefer_em:
+                        print(f"Info: [hs300_div] kline for {code} fetched via backup Eastmoney push2his API.")
+                    return comb
+                errors.append("EM:empty")
+            except Exception as exc:
+                _cb_fail("em_kline")
+                errors.append(f"EM:{str(exc)[:80]}")
+
+    # Layer 5: both sources failed
+    err_s = "; ".join(errors) or "unknown"
+    print(f"Warning: [hs300_div] kline refresh failed for {code} (TX+EM): {err_s}")
+    if cached_df is not None:
         record_data_issue(
             "WARN",
             "hs300_kline",
             "策略⑥ 个股日K线更新失败",
-            f"{code} K线在线刷新失败({str(exc)[:100]})，已回退本地旧缓存",
+            f"{code} K线双源(TX+EM)刷新失败({err_s[:100]})，已回退本地旧缓存({hs_last})",
             urgent=False,
             item_key=code,
         )
-
-    if cached_df is not None:
         return cached_df
     record_data_issue(
         "WARN",
         "hs300_kline",
         "策略⑥ 个股日K线缺失",
-        f"{code} 在线刷新失败且无本地缓存",
+        f"{code} 双源(TX+EM)刷新失败({err_s[:100]})且无本地缓存",
         urgent=False,
         item_key=code,
     )
@@ -956,10 +1015,10 @@ def fetch_hs300_reset_candidates(
     constituents: list[dict[str, Any]],
     prev_pool: list[AssetSpec],
     *,
-    time_budget_sec: float = 150.0,
-    max_workers: int = 4,
+    time_budget_sec: float = 210.0,
+    max_workers: int = 3,
 ) -> tuple[dict[str, Any], list[AssetSpec], dict[str, dict[str, Any]]]:
-    """Semi-annual reset path (Jan & May): pre-filter 300 -> ~110 candidates, fetch in bounded parallel."""
+    """Semi-annual reset path (Jan & May): pre-filter 300 -> ~110 candidates, 2-pass fetch with EM recovery sweep."""
     t0 = time.time()
     ensure_hs300_dirs()
     reset_hs300_circuit_breakers()
@@ -999,10 +1058,10 @@ def fetch_hs300_reset_candidates(
 
     print(f"Info: [hs300_div] reset pre-filter {len(constituents)} -> {len(candidates)} candidate stocks ({time.time()-t0:.1f}s).")
 
-    def _fetch_one(spec: AssetSpec) -> tuple[str, dict[str, Any] | None]:
+    def _fetch_one(spec: AssetSpec, *, prefer_em: bool = False) -> tuple[str, dict[str, Any] | None]:
         if (time.time() - t0) > time_budget_sec:
             return spec.code, None
-        kl = fetch_hs300_kline(spec.code, use_cache=True)
+        kl = fetch_hs300_kline(spec.code, use_cache=True, prefer_em=prefer_em)
         if kl is None or len(kl) < 120:
             return spec.code, None
         dv = fetch_hs300_dividends(spec.symbol, use_cache=True)
@@ -1011,17 +1070,56 @@ def fetch_hs300_reset_candidates(
 
     assets: dict[str, dict[str, Any]] = {}
     ok_specs: list[AssetSpec] = []
+    failed_specs: list[AssetSpec] = []
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
-        futs = {pool.submit(_fetch_one, sp): sp for sp in candidates}
+        futs = {pool.submit(_fetch_one, sp, prefer_em=False): sp for sp in candidates}
         for fut in as_completed(futs):
             sp = futs[fut]
             try:
-                code, rec = fut.result(timeout=30)
+                code, rec = fut.result(timeout=40)
                 if rec is not None:
                     assets[code] = rec
                     ok_specs.append(sp)
+                else:
+                    failed_specs.append(sp)
             except Exception as exc:
                 print(f"Warning: [hs300_div] reset fetch failed for {sp.symbol}: {exc}")
+                failed_specs.append(sp)
 
-    print(f"Info: [hs300_div] reset fetched {len(ok_specs)}/{len(candidates)} valid stocks in {time.time()-t0:.1f}s.")
-    return {"bonds": bonds, "assets": assets}, ok_specs, live_quotes
+    # Pass-2 sequential recovery sweep via Eastmoney for any transient failures
+    still_failed: list[AssetSpec] = []
+    if failed_specs and (time.time() - t0) < (time_budget_sec - 10):
+        print(f"Info: [hs300_div] reset pass-2 EM recovery sweep for {len(failed_specs)} failed stocks...")
+        time.sleep(2.0)
+        _HOST_FAILS.pop("tx_kline", None)
+        _HOST_FAILS.pop("em_kline", None)
+        for sp in failed_specs:
+            if (time.time() - t0) >= time_budget_sec:
+                still_failed.append(sp)
+                continue
+            try:
+                code, rec = _fetch_one(sp, prefer_em=True)
+                if rec is not None:
+                    assets[code] = rec
+                    ok_specs.append(sp)
+                else:
+                    still_failed.append(sp)
+            except Exception as exc:
+                print(f"Warning: [hs300_div] reset pass-2 failed for {sp.symbol}: {exc}")
+                still_failed.append(sp)
+    else:
+        still_failed = failed_specs
+
+    cov = len(ok_specs) / max(len(candidates), 1)
+    reset_stats = {
+        "total_candidates": len(candidates),
+        "ok_count": len(ok_specs),
+        "failed_count": len(candidates) - len(ok_specs),
+        "coverage_ratio": round(cov, 4),
+        "failed_symbols": [s.symbol for s in still_failed[:15]],
+    }
+    print(
+        f"Info: [hs300_div] reset fetched {len(ok_specs)}/{len(candidates)} valid stocks "
+        f"(coverage={cov*100:.1f}%, failed={len(still_failed)}) in {time.time()-t0:.1f}s."
+    )
+    return {"bonds": bonds, "assets": assets, "reset_stats": reset_stats}, ok_specs, live_quotes

@@ -1463,11 +1463,13 @@ def persist_ah_signal_state(live_payload: dict[str, Any], events: dict[str, Any]
     ]
     new_df = pd.DataFrame(rows)
     if AH_HISTORY_PATH.exists() and AH_HISTORY_PATH.stat().st_size > 0:
-        old_df = pd.read_csv(AH_HISTORY_PATH)
+        old_df = pd.read_csv(AH_HISTORY_PATH, dtype={"symbol": str})
         old_df = old_df[old_df["signal_date"].astype(str) != str(live_payload["signal_date"])]
         combined = pd.concat([old_df, new_df], ignore_index=True)
     else:
         combined = new_df
+    if "symbol" in combined.columns:
+        combined["symbol"] = combined["symbol"].astype(str).str.strip().str.zfill(6)
     combined.to_csv(AH_HISTORY_PATH, index=False, encoding="utf-8-sig")
 
 

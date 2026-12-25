@@ -210,6 +210,173 @@ class TestDataHealthAlerts(unittest.TestCase):
         self.assertNotIn("数据源更新提示", htm)
         self.assertIn("数据更新：全部正常", htm)
 
+    def test_06_hs300_kline_reuses_ah_cache_and_falls_back_to_eastmoney(self) -> None:
+        import pandas as pd
+
+        dates_old = pd.bdate_range("2025-11-01", periods=220).strftime("%Y-%m-%d").tolist()
+        dates_fresh = pd.bdate_range("2025-11-01", periods=222).strftime("%Y-%m-%d").tolist()
+
+        def _mk_kl(dts: list[str], hfq_mult: float = 1.0) -> pd.DataFrame:
+            return pd.DataFrame({
+                "date": dts,
+                "raw_open": [10.0] * len(dts),
+                "raw_close": [10.0] * len(dts),
+                "raw_high": [10.2] * len(dts),
+                "raw_low": [9.8] * len(dts),
+                "volume": [1000.0] * len(dts),
+                "open": [10.0 * hfq_mult] * len(dts),
+                "close": [10.0 * hfq_mult] * len(dts),
+                "high": [10.2 * hfq_mult] * len(dts),
+                "low": [9.8 * hfq_mult] * len(dts),
+                "turnover": [1000000.0] * len(dts),
+            })
+
+        with tempfile.TemporaryDirectory() as td:
+            hs_dir = Path(td) / "hs"
+            ah_dir = Path(td) / "ah"
+            hs_dir.mkdir()
+            ah_dir.mkdir()
+            # Layer 2: AH cache is fresher than HS300 -> 0 network calls
+            _mk_kl(dates_old).to_csv(hs_dir / "kline_sh601225.csv", index=False)
+            _mk_kl(dates_fresh).to_csv(ah_dir / "kline_sh601225.csv", index=False)
+            with (
+                patch.object(hdf, "HS300_DIV_CACHE_DIR", hs_dir),
+                patch.object(hdf, "AH_CACHE_DIR", ah_dir),
+                patch.object(hdf, "_expected_prev_biz_date", return_value=dates_fresh[-1]),
+                patch.object(hdf, "_fetch_tencent_kline_chunk", side_effect=AssertionError("should not hit TX")),
+                patch.object(hdf, "fetch_eastmoney_stock_kline", side_effect=AssertionError("should not hit EM")),
+            ):
+                got = hdf.fetch_hs300_kline("sh601225", use_cache=True)
+            self.assertEqual(str(got["date"].iloc[-1]), dates_fresh[-1])
+            self.assertTrue(summarize_data_health()["ok"])
+
+            # Layer 4: TX fails -> EM fallback with hfq seam alignment (2x multiplier normalized cleanly)
+            _mk_kl(dates_old, hfq_mult=2.0).to_csv(hs_dir / "kline_sh600027.csv", index=False)
+            em_tail = _mk_kl(dates_fresh[-5:], hfq_mult=1.0)
+            with (
+                patch.object(hdf, "HS300_DIV_CACHE_DIR", hs_dir),
+                patch.object(hdf, "AH_CACHE_DIR", ah_dir),
+                patch.object(hdf, "_expected_prev_biz_date", return_value=dates_fresh[-1]),
+                patch.object(hdf, "_fetch_tencent_kline_chunk", side_effect=RuntimeError("TX timeout")),
+                patch.object(hdf, "fetch_eastmoney_stock_kline", return_value=em_tail) as m_em,
+            ):
+                got2 = hdf.fetch_hs300_kline("sh600027", use_cache=True)
+            m_em.assert_called_once()
+            self.assertEqual(str(got2["date"].iloc[-1]), dates_fresh[-1])
+            self.assertAlmostEqual(float(got2["close"].iloc[-1]), 20.0, places=4)
+            self.assertTrue(summarize_data_health()["ok"])
+
+    def test_07_nasdaq_index_incremental_failover_and_holiday_tolerance(self) -> None:
+        import pandas as pd
+        from etf_quant import data_fetcher as dfm
+
+        with tempfile.TemporaryDirectory() as td:
+            cdir = Path(td)
+            dts = ["2014-01-02"] + pd.bdate_range("2025-11-01", periods=210).strftime("%Y-%m-%d").tolist()
+            base_df = pd.DataFrame({
+                "date": dts,
+                "open": [25000.0] * len(dts),
+                "close": [25000.0] * len(dts),
+                "high": [25100.0] * len(dts),
+                "low": [24900.0] * len(dts),
+                "volume": [1e9] * len(dts),
+            })
+            base_df.to_csv(cdir / "us_IXIC.csv", index=False)
+            last_d = dts[-1]
+            nxt_d = (pd.Timestamp(last_d) + pd.offsets.BDay(1)).strftime("%Y-%m-%d")
+            em_tail = pd.DataFrame({
+                "date": [nxt_d], "open": [25100.0], "close": [25187.15],
+                "high": [25250.0], "low": [25050.0], "volume": [5e9], "turnover": [0.0],
+            })
+            # TX fails -> EM 100.NDX succeeds cleanly (0 warnings)
+            with (
+                patch.object(dfm, "DATA_CACHE_DIR", cdir),
+                patch.object(dfm, "_expected_latest_hist_date", return_value=nxt_d),
+                patch.object(dfm, "_fetch_tencent_kline_chunk", side_effect=RuntimeError("TX fail")),
+                patch.object(dfm, "_fetch_eastmoney_kline_raw", return_value=em_tail) as m_em,
+            ):
+                out = dfm.fetch_nasdaq_index_history(use_cache=True)
+            m_em.assert_called_once()
+            self.assertEqual(str(out["date"].iloc[-1]), nxt_d)
+            self.assertAlmostEqual(float(out["close"].iloc[-1]), 25187.15, places=2)
+            self.assertEqual(summarize_data_health()["warn_count"], 0)
+
+            # All 3 sources fail on a 2-day US holiday lag -> NO false WARN
+            reset_data_health()
+            lag2_expected = (pd.Timestamp(nxt_d) + pd.Timedelta(days=2)).strftime("%Y-%m-%d")
+            with (
+                patch.object(dfm, "DATA_CACHE_DIR", cdir),
+                patch.object(dfm, "_expected_latest_hist_date", return_value=lag2_expected),
+                patch.object(dfm, "_fetch_tencent_kline_chunk", side_effect=RuntimeError("TX fail")),
+                patch.object(dfm, "_fetch_eastmoney_kline_raw", side_effect=RuntimeError("EM fail")),
+                patch.object(dfm, "_fetch_yahoo_ixic_tail", side_effect=RuntimeError("Yahoo fail")),
+            ):
+                dfm.fetch_nasdaq_index_history(use_cache=True)
+            self.assertEqual(summarize_data_health()["warn_count"], 0)
+
+    def test_08_semi_annual_reset_overdue_and_incomplete_coverage_alert(self) -> None:
+        from datetime import datetime
+
+        pool_specs = [AssetSpec(f"sh60000{i}", f"60000{i}", f"Test{i}", "HS300_DIV", "银行", is_bank=True) for i in range(4)]
+        fake_live = {
+            "model_id": hdm.MODEL_ID, "model_name": hdm.MODEL_DISPLAY_NAME, "rebal_days": 20,
+            "signal_date": "2027-02-02", "generated_at_bjt": "2027-02-02 14:45:00",
+            "pool_reset_tag": "2026-05", "next_reset_hint": "2027-05 首个交易日",
+            "last_rebal_date": "2027-01-15", "days_since_rebal": 10, "days_to_next_rebal": 10,
+            "dd_250_pct": 0.0, "dd_brake_active": False, "pool_dvol20_pct": 5.0, "dvol_breaker_active": False,
+            "target_equity_exposure": 1.0, "macro": {"bond_date": "2027-02-02", "cn10y": 1.5},
+            "raw_weights": {}, "trimmed_codes": [], "pool_index_history": {}, "pool_ret_history": {},
+            "events": {"triggered": [], "should_email": False, "is_init": False}, "signals": [],
+        }
+        # In Feb (2027-02-02) with last_reset_tag="2026-05" and incomplete 50/100 (<75%) coverage:
+        # must abort reset safely, mark reset_overdue=True, and send urgent email with Actions link.
+        partial_specs = [AssetSpec(f"sh601{i:03d}", f"601{i:03d}", f"P{i}", "HS300_DIV", "银行", is_bank=True) for i in range(50)]
+        fake_cons = [{"code": f"sh601{i:03d}", "symbol": f"601{i:03d}", "name": f"C{i}"} for i in range(260)]
+        fake_ds = {"bonds": None, "assets": {}, "reset_stats": {"total_candidates": 100, "ok_count": 50, "failed_count": 50, "coverage_ratio": 0.5}}
+        with (
+            patch.object(hdm, "load_active_pool_specs", return_value=(pool_specs, "2026-05", "2026-05-06")),
+            patch.object(hdm, "fetch_hs300_constituents", return_value=fake_cons),
+            patch.object(hdm, "fetch_hs300_reset_candidates", return_value=(fake_ds, partial_specs, {})),
+            patch.object(hdm, "load_hs300_active_dataset", return_value=({"bonds": None, "assets": {}}, {})),
+            patch.object(hdm, "evaluate_hs300_live_signals", return_value=dict(fake_live)),
+            patch.object(hdm, "datetime") as mock_dt,
+        ):
+            mock_dt.now.return_value = datetime(2027, 2, 2, 14, 45, 0, tzinfo=hdm.BJT)
+            hs_out = hdm.run_hs300_div_cycle(force=True, use_cache=True, dry_run=True)
+
+        self.assertTrue(hs_out["live"]["reset_overdue"])
+        self.assertEqual(hs_out["live"]["expected_reset_tag"], "2027-01")
+        dh = summarize_data_health()
+        self.assertTrue(dh["urgent_send"])
+        self.assertIn("半年动态20池换血未完成", dh["issues"][0]["title"])
+        self.assertIn("50/100", dh["issues"][0]["detail"])
+
+        # Email trigger also fires purely from reset_overdue flag even if data_health dict omitted
+        res = _base_result("2027-02-02")
+        captured: dict[str, str] = {}
+        with (
+            patch.object(pt, "send_smtp_email", side_effect=lambda s, t, h: (captured.update(subject=s, text=t, html=h) or True)),
+            patch.object(pt, "get_human_commit_inactivity", return_value={"warn": False, "urgent_send": False, "days_since": 1, "days_left": 59, "last_human_date": "2027-02-01"}),
+            patch.object(pt, "get_cron_pat_expiry", return_value={"valid": True, "warn": False, "urgent_send": False, "days_left": 300, "expire_date": "2027-12-22"}),
+            patch.dict(pt.os.environ, {"NOTIFY_MODE": "trades_only", "WEEKLY_HEARTBEAT": "true"}, clear=False),
+        ):
+            out = pt.send_trade_notification(res, hs300_result=hs_out)
+        self.assertTrue(out["sent"])
+        self.assertIn("半年动态20池换血未完成", captured["subject"])
+        self.assertIn("半年换血安全保护提示", captured["html"])
+        self.assertIn("actions/workflows/daily_paper.yml", captured["html"])
+
+    def test_09_history_csv_preserves_six_digit_symbols(self) -> None:
+        import pandas as pd
+
+        p = ROOT / "paper_trading" / "hs300_div_history.csv"
+        df = pd.read_csv(p, dtype={"symbol": str})
+        self.assertGreater(len(df), 0)
+        syms = df["symbol"].astype(str).tolist()
+        self.assertTrue(all(len(s) == 6 and s.isdigit() for s in syms), f"Found malformed symbols: {[s for s in syms if len(s) != 6][:5]}")
+        for expected in ("000333", "000651", "000001"):
+            self.assertIn(expected, syms)
+
 
 if __name__ == "__main__":
     unittest.main()

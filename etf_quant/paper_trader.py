@@ -1623,6 +1623,19 @@ def build_notification_email(
                 "count": 1,
             },
         )
+    if hs_live.get("reset_overdue") and "hs300_pool_reset" not in seen_comps:
+        exp_tag = str(hs_live.get("expected_reset_tag") or "")
+        dh_issues.insert(
+            0,
+            {
+                "severity": "ERROR",
+                "component": "hs300_pool_reset",
+                "title": f"策略⑥ {exp_tag} 半年动态20池换血未完成",
+                "detail": f"当前仍沿用旧池({hs_live.get('pool_reset_tag', '')})，旧持仓已安全保护；下个交易日自动重试，也可在 Actions 手动补跑。",
+                "urgent": True,
+                "count": 1,
+            },
+        )
     dh_urgent_issues = [x for x in dh_issues if x.get("urgent")]
     dh_warn_issues = [x for x in dh_issues if not x.get("urgent")]
     has_urgent_data_alert = bool(dh_urgent_issues)
@@ -2703,11 +2716,20 @@ def build_notification_email(
                 for di in dh_warn_issues
             )
             warn_extra_html = f'<div style="margin-top:6px;font-size:11.5px;color:#7f1d1d;">另附一般提示（{len(dh_warn_issues)}项）：<ul style="margin:3px 0 0 18px;padding:0;">{w_li}</ul></div>'
+        reset_alert_html = ""
+        if any(str(di.get("component", "")) == "hs300_pool_reset" for di in dh_urgent_issues):
+            reset_alert_html = (
+                f'<div style="margin-top:6px;padding:6px 9px;background:#ffffff;border:1px solid #fca5a5;border-radius:4px;font-size:11.5px;color:#7f1d1d;">'
+                f'<b>🔄 半年换血安全保护提示：</b>旧 20 股池已安全保护、不乱调仓；下个交易日将自动重试，也可点此 '
+                f'<a href="https://github.com/Alan757/etf-quant/actions/workflows/daily_paper.yml" style="color:#1d4ed8;font-weight:700;text-decoration:underline;">前往 Actions 手动 Run workflow 补跑换血 ↗</a>。'
+                f'</div>'
+            )
         data_health_banner_html = (
             f'<div style="background:#fef2f2;border:1px solid #dc2626;border-left:4px solid #dc2626;'
             f'border-radius:6px;padding:10px 12px;font-size:12.5px;color:#991b1b;margin-bottom:14px;">'
             f'<b>⚠️ 数据源更新异常预警（共 {len(dh_urgent_issues)} 项紧急）：</b>'
             f'<ul style="margin:5px 0 0 18px;padding:0;line-height:1.45;">{li_html}</ul>'
+            f'{reset_alert_html}'
             f'{warn_extra_html}'
             f'</div>'
         )
@@ -2900,6 +2922,7 @@ def send_trade_notification(
         bool(data_health.get("urgent_send"))
         or bool(ah_result and ah_result.get("status") == "ERROR")
         or bool(hs300_result and hs300_result.get("status") == "ERROR")
+        or bool((hs300_result or {}).get("live", {}).get("reset_overdue"))
     )
     should_send = (
         has_trades

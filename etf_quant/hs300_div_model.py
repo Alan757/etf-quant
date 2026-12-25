@@ -1106,6 +1106,11 @@ def render_hs300_html_page(live_payload: dict[str, Any]) -> Path:
     return HS300_DASHBOARD_PATH
 
 
+def _expected_semi_annual_reset_tag(ref_date_str: str) -> str:
+    yr, mo = ref_date_str[:4], int(ref_date_str[5:7])
+    return f"{yr}-05" if mo >= 5 else f"{yr}-01"
+
+
 def run_hs300_div_cycle(
     *,
     force: bool = False,
@@ -1129,21 +1134,23 @@ def run_hs300_div_cycle(
 
     now_bjt = datetime.now(BJT)
     ref_date_str = as_of_date or now_bjt.strftime("%Y-%m-%d")
-    yr, mo = ref_date_str[:4], int(ref_date_str[5:7])
-    tag_target = f"{yr}-01" if mo == 1 else (f"{yr}-05" if mo == 5 else "")
-    need_reset = bool(tag_target and last_reset_tag != tag_target and as_of_date is None)
+    tag_target = _expected_semi_annual_reset_tag(ref_date_str)
+    need_reset = bool(tag_target and ((not last_reset_tag) or (last_reset_tag < tag_target)) and as_of_date is None)
 
     pool_reset_today = False
     ds: dict[str, Any] | None = None
     live_quotes: dict[str, dict[str, Any]] = {}
 
     if need_reset:
-        print(f"Info: [hs300_div] semi-annual reset window detected ({last_reset_tag} -> {tag_target}); attempting fail-safe HS300 pool refresh.")
+        print(f"Info: [hs300_div] semi-annual reset window detected ({last_reset_tag or 'none'} -> {tag_target}); attempting fail-safe HS300 pool refresh.")
         try:
             cons = fetch_hs300_constituents(use_cache=False)
             if len(cons) >= 250:
                 ds_r, cand_specs, lq_r = fetch_hs300_reset_candidates(cons, pool_specs)
-                if len(cand_specs) >= 40:
+                reset_stats = (ds_r or {}).get("reset_stats") or {}
+                total_cand = int(reset_stats.get("total_candidates", len(cand_specs)))
+                cov_ratio = float(len(cand_specs)) / max(total_cand, 1) if total_cand > 0 else 1.0
+                if len(cand_specs) >= 40 and (total_cand == 0 or cov_ratio >= 0.75):
                     frames_r = {sp.code: enrich_hs300_features(sp, ds_r, live_quotes=lq_r) for sp in cand_specs if sp.code in ds_r["assets"]}
                     new_pool = select_hs300_top20_pool(frames_r, cand_specs, [s.code for s in pool_specs])
                     if len(new_pool) >= DEFAULT_HS300_DIV_PARAMS["pool_min_valid_abort"]:
@@ -1160,24 +1167,24 @@ def run_hs300_div_cycle(
                         record_data_issue(
                             "ERROR",
                             "hs300_pool_reset",
-                            f"策略⑥ {tag_target} 半年动态20池换血失败",
-                            f"筛选有效股不足({len(new_pool)}只<12)；已安全沿用旧池({last_reset_tag})，下个交易日自动重试",
+                            f"策略⑥ {tag_target} 半年动态20池换血未完成",
+                            f"筛选有效股不足({len(new_pool)}只<12)；已安全沿用旧池({last_reset_tag})，下个交易日将自动重试",
                             urgent=True,
                         )
                 else:
                     record_data_issue(
                         "ERROR",
                         "hs300_pool_reset",
-                        f"策略⑥ {tag_target} 半年动态20池换血失败",
-                        f"候选股数据抓取不足({len(cand_specs)}只<40)；已安全沿用旧池({last_reset_tag})，下个交易日自动重试",
+                        f"策略⑥ {tag_target} 半年动态20池换血未完成",
+                        f"候选股数据覆盖不足({len(cand_specs)}/{total_cand}只, {cov_ratio*100:.1f}%<75%)；已安全沿用旧池({last_reset_tag})，下个交易日将自动重试",
                         urgent=True,
                     )
             else:
                 record_data_issue(
                     "ERROR",
                     "hs300_pool_reset",
-                    f"策略⑥ {tag_target} 半年动态20池换血失败",
-                    f"沪深300成分股不足({len(cons)}只<250)；已安全沿用旧池({last_reset_tag})，下个交易日自动重试",
+                    f"策略⑥ {tag_target} 半年动态20池换血未完成",
+                    f"沪深300成分股不足({len(cons)}只<250)；已安全沿用旧池({last_reset_tag})，下个交易日将自动重试",
                     urgent=True,
                 )
         except Exception as exc:
@@ -1185,10 +1192,12 @@ def run_hs300_div_cycle(
             record_data_issue(
                 "ERROR",
                 "hs300_pool_reset",
-                f"策略⑥ {tag_target} 半年动态20池换血异常",
-                f"异常: {str(exc)[:180]}；已安全沿用旧池({last_reset_tag})，下个交易日自动重试",
+                f"策略⑥ {tag_target} 半年动态20池换血未完成",
+                f"异常: {str(exc)[:180]}；已安全沿用旧池({last_reset_tag})，下个交易日将自动重试",
                 urgent=True,
             )
+
+    reset_overdue = bool(tag_target and ((not last_reset_tag) or (last_reset_tag < tag_target)) and as_of_date is None)
 
     if ds is None:
         ds, live_quotes = load_hs300_active_dataset(
@@ -1208,6 +1217,8 @@ def run_hs300_div_cycle(
         pool_reset_today=pool_reset_today,
         params={"exclude_star_chinext": eff_exclude_sc},
     )
+    live["reset_overdue"] = reset_overdue
+    live["expected_reset_tag"] = tag_target if reset_overdue else ""
 
     if not dry_run:
         state_out = {
@@ -1218,6 +1229,8 @@ def run_hs300_div_cycle(
             "updated_at_bjt": live["generated_at_bjt"],
             "pool_reset_tag": live["pool_reset_tag"],
             "last_pool_reset_date": last_reset_date,
+            "reset_overdue": reset_overdue,
+            "expected_reset_tag": tag_target if reset_overdue else "",
             "next_reset_hint": live["next_reset_hint"],
             "last_rebal_date": live["last_rebal_date"],
             "days_since_rebal": live["days_since_rebal"],
@@ -1263,11 +1276,13 @@ def run_hs300_div_cycle(
         ]
         new_df = pd.DataFrame(hist_rows)
         if HS300_HISTORY_PATH.exists() and HS300_HISTORY_PATH.stat().st_size > 10:
-            old_df = pd.read_csv(HS300_HISTORY_PATH)
+            old_df = pd.read_csv(HS300_HISTORY_PATH, dtype={"symbol": str})
             old_df = old_df[old_df["date"].astype(str) != live["signal_date"]]
             comb = pd.concat([old_df, new_df], ignore_index=True)
         else:
             comb = new_df
+        if "symbol" in comb.columns:
+            comb["symbol"] = comb["symbol"].astype(str).str.strip().str.zfill(6)
         comb.to_csv(HS300_HISTORY_PATH, index=False)
         render_hs300_html_page(live)
 

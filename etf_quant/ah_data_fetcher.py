@@ -27,7 +27,12 @@ import pandas as pd
 import requests
 
 from etf_quant.config import DATA_CACHE_DIR, ensure_dirs
-from etf_quant.data_fetcher import _fetch_tencent_kline_chunk, _stitch_chunks
+from etf_quant.data_fetcher import (
+    _fetch_tencent_kline_chunk,
+    _stitch_chunks,
+    fetch_eastmoney_stock_kline,
+    merge_kline_with_hfq_seam,
+)
 from etf_quant.data_health import is_date_stale, record_data_issue
 
 BJT = timezone(timedelta(hours=8))
@@ -572,8 +577,12 @@ def fetch_hk_stock_southbound_hold(symbol: str, use_cache: bool = True) -> pd.Da
         return pd.DataFrame(columns=["date", "hold_shares", "hold_ratio_pct"])
 
 
+def _kline_cb_open(host: str, threshold: int = 4) -> bool:
+    return _HOST_CONSEC_FAILS.get(host, 0) >= threshold
+
+
 def fetch_stock_kline(code: str, use_cache: bool = True, start_date: str = "2017-01-01") -> pd.DataFrame:
-    """Fetch daily raw + hfq OHLCV + turnover for an A-share or HK stock via Tencent fqkline."""
+    """Fetch daily raw + hfq OHLCV + turnover for an A-share (TX -> EM push2his) or HK stock."""
     ensure_ah_dirs()
     cache_path = AH_CACHE_DIR / f"kline_{code}.csv"
     expected_dt = _expected_prev_biz_date()
@@ -581,105 +590,104 @@ def fetch_stock_kline(code: str, use_cache: bool = True, start_date: str = "2017
     if cache_path.exists():
         tmp = pd.read_csv(cache_path)
         if not tmp.empty and "close" in tmp.columns:
+            tmp["date"] = tmp["date"].astype(str).str[:10]
             cached_df = tmp
             if use_cache and str(cached_df["date"].iloc[-1])[:10] >= expected_dt:
                 return cached_df[cached_df["date"] >= start_date].reset_index(drop=True)
 
     is_hk = code.startswith("hk")
-    try:
-        # Incremental tail fetch when cache is already populated
-        if cached_df is not None and len(cached_df) > 60:
-            tail_start = (pd.to_datetime(cached_df["date"].iloc[-1]) - timedelta(days=30)).strftime("%Y-%m-%d")
-            ranges = [(tail_start, "2027-12-31")]
-        else:
-            ranges = AH_CHUNK_RANGES
+    if cached_df is not None and len(cached_df) > 60:
+        tail_start = (pd.to_datetime(cached_df["date"].iloc[-1]) - timedelta(days=30)).strftime("%Y-%m-%d")
+        end_s = (datetime.now(BJT).date() + timedelta(days=3)).strftime("%Y-%m-%d")
+        ranges = [(tail_start, end_s)]
+    else:
+        tail_start = start_date
+        end_s = (datetime.now(BJT).date() + timedelta(days=3)).strftime("%Y-%m-%d")
+        ranges = AH_CHUNK_RANGES
 
-        raw_chunks = []
-        hfq_chunks = []
-        for s_date, e_date in ranges:
-            c_raw = _fetch_tencent_kline_chunk(code, s_date, e_date, "")
-            if not c_raw.empty:
-                raw_chunks.append(c_raw)
-            if not is_hk:
-                c_hfq = _fetch_tencent_kline_chunk(code, s_date, e_date, "hfq")
-                if not c_hfq.empty:
-                    hfq_chunks.append(c_hfq)
-            time.sleep(0.05)
+    df_new: pd.DataFrame | None = None
+    errors: list[str] = []
 
-        if not raw_chunks:
-            if cached_df is not None:
-                return cached_df[cached_df["date"] >= start_date].reset_index(drop=True)
-            raise ValueError(f"No K-line returned for {code}")
+    # Primary: Tencent fqkline (throttled, separate circuit breaker threshold=4)
+    if not _kline_cb_open("tx_kline"):
+        try:
+            raw_chunks = []
+            hfq_chunks = []
+            for s_date, e_date in ranges:
+                c_raw = _fetch_tencent_kline_chunk(code, s_date, e_date, "")
+                if not c_raw.empty:
+                    raw_chunks.append(c_raw)
+                if not is_hk:
+                    c_hfq = _fetch_tencent_kline_chunk(code, s_date, e_date, "hfq")
+                    if not c_hfq.empty:
+                        hfq_chunks.append(c_hfq)
+                time.sleep(0.15)
+            if raw_chunks:
+                df_raw = _stitch_chunks(raw_chunks, adj="")
+                if is_hk:
+                    df_new = df_raw.rename(
+                        columns={"open": "raw_open", "close": "raw_close", "high": "raw_high", "low": "raw_low"}
+                    )
+                    df_new["open"] = df_new["raw_open"]
+                    df_new["close"] = df_new["raw_close"]
+                    df_new["high"] = df_new["raw_high"]
+                    df_new["low"] = df_new["raw_low"]
+                    df_new["turnover"] = df_new["raw_close"] * df_new["volume"]
+                else:
+                    df_hfq = _stitch_chunks(hfq_chunks, adj="hfq")
+                    df_new = pd.merge(
+                        df_raw.rename(
+                            columns={"open": "raw_open", "close": "raw_close", "high": "raw_high", "low": "raw_low"}
+                        ),
+                        df_hfq[["date", "open", "close", "high", "low"]],
+                        on="date",
+                        how="inner",
+                    )
+                    # Tencent A-share volume is in lots (100 shares)
+                    df_new["turnover"] = df_new["raw_close"] * df_new["volume"] * 100.0
+                _record_host_ok("tx_kline")
+            else:
+                errors.append("TX: empty")
+        except Exception as exc:
+            _record_host_fail("tx_kline")
+            errors.append(f"TX: {str(exc)[:80]}")
+    else:
+        errors.append("TX: circuit open")
 
-        df_raw = _stitch_chunks(raw_chunks, adj="")
-        if is_hk:
-            # Tencent HK kline returns unadjusted prices in 'day'; volume is in shares
-            df_new = df_raw.rename(
-                columns={
-                    "open": "raw_open",
-                    "close": "raw_close",
-                    "high": "raw_high",
-                    "low": "raw_low",
-                }
-            )
-            df_new["open"] = df_new["raw_open"]
-            df_new["close"] = df_new["raw_close"]
-            df_new["high"] = df_new["raw_high"]
-            df_new["low"] = df_new["raw_low"]
-            df_new["turnover"] = df_new["raw_close"] * df_new["volume"]
-        else:
-            df_hfq = _stitch_chunks(hfq_chunks, adj="hfq")
-            df_new = pd.merge(
-                df_raw.rename(
-                    columns={
-                        "open": "raw_open",
-                        "close": "raw_close",
-                        "high": "raw_high",
-                        "low": "raw_low",
-                    }
-                ),
-                df_hfq[["date", "open", "close", "high", "low"]],
-                on="date",
-                how="inner",
-            )
-            # Tencent A-share volume is in lots (100 shares)
-            df_new["turnover"] = df_new["raw_close"] * df_new["volume"] * 100.0
+    # Backup for A-shares: Eastmoney push2his (raw + hfq)
+    if (df_new is None or df_new.empty) and (not is_hk) and (not _kline_cb_open("em_kline")):
+        try:
+            df_em = fetch_eastmoney_stock_kline(code, tail_start, end_s)
+            if not df_em.empty:
+                df_new = df_em
+                _record_host_ok("em_kline")
+                print(f"Info: [ah] kline for {code} fetched via backup Eastmoney push2his API.")
+        except Exception as exc:
+            _record_host_fail("em_kline")
+            errors.append(f"EM: {str(exc)[:80]}")
 
-        if cached_df is not None:
-            # Align hfq seam if incremental refresh was used for A-shares
-            if not is_hk:
-                overlap = pd.merge(
-                    cached_df[["date", "close"]],
-                    df_new[["date", "close"]],
-                    on="date",
-                    suffixes=("_old", "_new"),
-                )
-                if not overlap.empty:
-                    ratio = float(overlap.iloc[-1]["close_old"]) / max(float(overlap.iloc[-1]["close_new"]), 1e-6)
-                    if abs(ratio - 1.0) > 1e-4:
-                        for col in ("open", "close", "high", "low"):
-                            df_new[col] = df_new[col] * ratio
-            df = pd.concat([cached_df, df_new], ignore_index=True)
-            df = df.drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
-        else:
-            df = df_new.sort_values("date").reset_index(drop=True)
-
+    if df_new is not None and not df_new.empty:
+        df = merge_kline_with_hfq_seam(cached_df, df_new) if not is_hk else (
+            pd.concat([cached_df, df_new], ignore_index=True).drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
+            if cached_df is not None else df_new.sort_values("date").reset_index(drop=True)
+        )
         df = df[df["date"] >= start_date].reset_index(drop=True)
         df.to_csv(cache_path, index=False)
         return df
-    except Exception as exc:
-        if cached_df is not None:
-            print(f"Warning: kline refresh failed for {code}, using cache: {exc}")
-            record_data_issue(
-                "WARN",
-                "ah_kline",
-                "策略④ 个股日K线更新失败",
-                f"{code} K线在线刷新失败({str(exc)[:100]})，已回退本地旧缓存",
-                urgent=False,
-                item_key=code,
-            )
-            return cached_df[cached_df["date"] >= start_date].reset_index(drop=True)
-        raise
+
+    if cached_df is not None:
+        err_s = "; ".join(errors) or "unknown"
+        print(f"Warning: kline refresh failed for {code}, using cache: {err_s}")
+        record_data_issue(
+            "WARN",
+            "ah_kline",
+            "策略④ 个股日K线更新失败",
+            f"{code} K线双源刷新失败({err_s[:100]})，已回退本地旧缓存",
+            urgent=False,
+            item_key=code,
+        )
+        return cached_df[cached_df["date"] >= start_date].reset_index(drop=True)
+    raise RuntimeError(f"K-line fetch failed for {code}: {'; '.join(errors)}")
 
 
 def _fetch_a_dividends_sina(symbol: str) -> pd.DataFrame:

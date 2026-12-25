@@ -78,7 +78,7 @@ def _request_with_retry(
 
 
 def _fetch_tencent_kline_chunk(
-    code: str, start_date: str, end_date: str, adj: str
+    code: str, start_date: str, end_date: str, adj: str, *, retries: int = 3
 ) -> pd.DataFrame:
     """Fetch one chunk from Tencent fqkline API.
 
@@ -88,7 +88,7 @@ def _fetch_tencent_kline_chunk(
         f"https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
         f"?param={code},day,{start_date},{end_date},800,{adj}"
     )
-    payload = _request_with_retry(url, timeout=10, retries=2).json()
+    payload = _request_with_retry(url, timeout=12, retries=retries).json()
     node = payload.get("data", {}).get(code, {})
     key = f"{adj}day" if adj else "day"
     rows = node.get(key) or node.get("day") or []
@@ -666,11 +666,148 @@ NASDAQ_CHUNK_RANGES: list[tuple[str, str]] = [
 ]
 
 
+def _code_to_em_secid(code: str) -> str:
+    c = str(code).strip().lower()
+    if c.startswith("sh"):
+        return f"1.{c[2:]}"
+    if c.startswith("sz"):
+        return f"0.{c[2:]}"
+    raise ValueError(f"Unsupported A-share code for Eastmoney secid: {code}")
+
+
+def _fetch_eastmoney_kline_raw(secid: str, start_date: str, end_date: str, fqt: int) -> pd.DataFrame:
+    beg = start_date.replace("-", "")[:8]
+    end = end_date.replace("-", "")[:8]
+    url = (
+        "https://push2his.eastmoney.com/api/qt/stock/kline/get"
+        f"?secid={secid}&fields1=f1,f2,f3,f4,f5,f6"
+        f"&fields2=f51,f52,f53,f54,f55,f56,f57&klt=101&fqt={fqt}&beg={beg}&end={end}"
+    )
+    payload = _request_with_retry(
+        url,
+        headers={"Referer": "https://quote.eastmoney.com/"},
+        timeout=12,
+        retries=3,
+    ).json()
+    klines = ((payload.get("data") or {}).get("klines")) or []
+    rows = []
+    for ln in klines:
+        parts = str(ln).split(",")
+        if len(parts) < 6:
+            continue
+        rows.append(
+            {
+                "date": parts[0][:10],
+                "open": float(parts[1]),
+                "close": float(parts[2]),
+                "high": float(parts[3]),
+                "low": float(parts[4]),
+                "volume": float(parts[5]),
+                "turnover": float(parts[6]) if len(parts) >= 7 and parts[6] else 0.0,
+            }
+        )
+    df = pd.DataFrame(rows)
+    if not df.empty:
+        df = df.drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
+    return df
+
+
+def fetch_eastmoney_stock_kline(code: str, start_date: str, end_date: str) -> pd.DataFrame:
+    """Backup A-share daily kline fetcher via Eastmoney push2his (raw + hfq + turnover RMB)."""
+    secid = _code_to_em_secid(code)
+    df_raw = _fetch_eastmoney_kline_raw(secid, start_date, end_date, fqt=0)
+    df_hfq = _fetch_eastmoney_kline_raw(secid, start_date, end_date, fqt=2)
+    if df_raw.empty or df_hfq.empty:
+        raise ValueError(f"Empty Eastmoney K-line for {code} ({start_date}..{end_date})")
+    merged = pd.merge(
+        df_raw.rename(
+            columns={
+                "open": "raw_open",
+                "close": "raw_close",
+                "high": "raw_high",
+                "low": "raw_low",
+            }
+        ),
+        df_hfq[["date", "open", "close", "high", "low"]],
+        on="date",
+        how="inner",
+    )
+    if "turnover" not in merged.columns or (merged["turnover"] <= 0).all():
+        merged["turnover"] = merged["volume"] * 100.0 * merged["raw_close"]
+    return merged.drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
+
+
+def merge_kline_with_hfq_seam(cached_df: pd.DataFrame | None, new_df: pd.DataFrame) -> pd.DataFrame:
+    """Merge new raw+hfq kline tail onto cached_df while preserving hfq continuity at overlap."""
+    if new_df is None or new_df.empty:
+        return cached_df.copy() if cached_df is not None else pd.DataFrame()
+    clean_new = new_df.copy()
+    clean_new["date"] = clean_new["date"].astype(str).str[:10]
+    clean_new = clean_new.drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
+    if cached_df is None or cached_df.empty:
+        return clean_new
+
+    clean_old = cached_df.copy()
+    clean_old["date"] = clean_old["date"].astype(str).str[:10]
+    if "close" in clean_old.columns and "close" in clean_new.columns:
+        overlap = pd.merge(
+            clean_old[["date", "close"]],
+            clean_new[["date", "close"]],
+            on="date",
+            suffixes=("_old", "_new"),
+        )
+        if not overlap.empty:
+            c_old = float(overlap.iloc[-1]["close_old"])
+            c_new = float(overlap.iloc[-1]["close_new"])
+            if c_old > 0 and c_new > 0:
+                ratio = c_old / c_new
+                if abs(ratio - 1.0) > 1e-4:
+                    for col in ("open", "close", "high", "low"):
+                        if col in clean_new.columns:
+                            clean_new[col] = clean_new[col] * ratio
+
+    comb = pd.concat([clean_old, clean_new], ignore_index=True)
+    return comb.drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
+
+
+def _fetch_yahoo_ixic_tail(range_str: str = "2mo") -> pd.DataFrame:
+    url = f"https://query1.finance.yahoo.com/v8/finance/chart/%5EIXIC?range={range_str}&interval=1d"
+    payload = _request_with_retry(url, timeout=12, retries=2).json()
+    res = ((payload.get("chart") or {}).get("result") or [{}])[0]
+    ts_list = res.get("timestamp") or []
+    quote = ((res.get("indicators") or {}).get("quote") or [{}])[0]
+    opens = quote.get("open") or []
+    closes = quote.get("close") or []
+    highs = quote.get("high") or []
+    lows = quote.get("low") or []
+    vols = quote.get("volume") or []
+    rows = []
+    for idx, ts in enumerate(ts_list):
+        c_val = closes[idx] if idx < len(closes) else None
+        if c_val is None:
+            continue
+        dt = datetime.fromtimestamp(int(ts), timezone.utc).strftime("%Y-%m-%d")
+        rows.append(
+            {
+                "date": dt,
+                "open": float(opens[idx] if (idx < len(opens) and opens[idx] is not None) else c_val),
+                "close": float(c_val),
+                "high": float(highs[idx] if (idx < len(highs) and highs[idx] is not None) else c_val),
+                "low": float(lows[idx] if (idx < len(lows) and lows[idx] is not None) else c_val),
+                "volume": float(vols[idx] if (idx < len(vols) and vols[idx] is not None) else 0.0),
+            }
+        )
+    df = pd.DataFrame(rows)
+    if not df.empty:
+        df = df.drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
+    return df
+
+
 def fetch_nasdaq_index_history(
     start_date: str = "2014-01-01",
     use_cache: bool = True,
 ) -> pd.DataFrame:
-    """Fetch Nasdaq Composite Index (us.IXIC) daily history from Tencent fqkline API."""
+    """Fetch Nasdaq Composite Index (us.IXIC) with incremental tail + 3-source failover (TX -> EM 100.NDX -> Yahoo)."""
     ensure_dirs()
     cache_path = DATA_CACHE_DIR / "us_IXIC.csv"
     expected_dt = _expected_latest_hist_date()
@@ -678,10 +815,67 @@ def fetch_nasdaq_index_history(
     if cache_path.exists():
         tmp = pd.read_csv(cache_path)
         if not tmp.empty and str(tmp["date"].iloc[0]) <= "2014-01-10":
+            tmp["date"] = tmp["date"].astype(str).str[:10]
             cached_df = tmp
             if use_cache and str(cached_df["date"].iloc[-1])[:10] >= expected_dt:
                 return cached_df[cached_df["date"] >= start_date].reset_index(drop=True)
 
+    # Incremental tail path when long cache already exists (avoids re-fetching 2014-2024 chunks)
+    if cached_df is not None and len(cached_df) >= 200:
+        last_dt_s = str(cached_df["date"].iloc[-1])[:10]
+        last_dt = datetime.strptime(last_dt_s, "%Y-%m-%d").date()
+        tail_start = (last_dt - timedelta(days=20)).strftime("%Y-%m-%d")
+        end_s = (datetime.now(BJT).date() + timedelta(days=3)).strftime("%Y-%m-%d")
+        tail_df: pd.DataFrame | None = None
+        errors: list[str] = []
+
+        # Source 1: Tencent fqkline us.IXIC
+        try:
+            t_df = _fetch_tencent_kline_chunk("us.IXIC", tail_start, end_s, "")
+            if not t_df.empty:
+                tail_df = t_df
+        except Exception as exc:
+            errors.append(f"TX:{str(exc)[:80]}")
+
+        # Source 2: Eastmoney push2his 100.NDX (Nasdaq Composite, verified identical to us.IXIC)
+        if tail_df is None or tail_df.empty:
+            try:
+                e_df = _fetch_eastmoney_kline_raw("100.NDX", tail_start, end_s, fqt=0)
+                if not e_df.empty:
+                    tail_df = e_df[["date", "open", "close", "high", "low", "volume"]]
+            except Exception as exc:
+                errors.append(f"EM:{str(exc)[:80]}")
+
+        # Source 3: Yahoo Finance ^IXIC
+        if tail_df is None or tail_df.empty:
+            try:
+                y_df = _fetch_yahoo_ixic_tail("2mo")
+                if not y_df.empty:
+                    tail_df = y_df
+            except Exception as exc:
+                errors.append(f"Yahoo:{str(exc)[:80]}")
+
+        if tail_df is not None and not tail_df.empty:
+            tail_df["date"] = tail_df["date"].astype(str).str[:10]
+            comb = pd.concat([cached_df, tail_df], ignore_index=True)
+            comb = comb.drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
+            comb.to_csv(cache_path, index=False)
+            return comb[comb["date"] >= start_date].reset_index(drop=True)
+
+        # Suppress false alarms on US holidays / 3-day weekends (only warn when genuinely stale)
+        stale = is_date_stale(last_dt_s, expected_dt, max_lag_days=3)
+        print(f"Warning: refresh failed for us.IXIC across all 3 sources ({'; '.join(errors)}), using cache ({last_dt_s}).")
+        if stale:
+            record_data_issue(
+                "WARN",
+                "us_ixic",
+                "纳斯达克综指(IXIC)历史更新失败",
+                f"TX/EM/Yahoo 均失败({'; '.join(errors)[:120]})；已回退缓存({last_dt_s})",
+                urgent=False,
+            )
+        return cached_df[cached_df["date"] >= start_date].reset_index(drop=True)
+
+    # Full history bootstrap (no usable local cache)
     try:
         chunks = [_fetch_tencent_kline_chunk("us.IXIC", s, e, "") for s, e in NASDAQ_CHUNK_RANGES]
         merged = _stitch_chunks(chunks, "")
@@ -689,16 +883,26 @@ def fetch_nasdaq_index_history(
         merged.to_csv(cache_path, index=False)
         return merged
     except Exception as exc:
+        try:
+            end_s = (datetime.now(BJT).date() + timedelta(days=3)).strftime("%Y-%m-%d")
+            e_full = _fetch_eastmoney_kline_raw("100.NDX", start_date, end_s, fqt=0)
+            if not e_full.empty:
+                merged = e_full[["date", "open", "close", "high", "low", "volume"]]
+                merged = merged[merged["date"] >= start_date].reset_index(drop=True)
+                merged.to_csv(cache_path, index=False)
+                return merged
+        except Exception:
+            pass
         if cached_df is not None:
-            print(f"Warning: refresh failed for us.IXIC, falling back to cached CSV: {exc}")
-            last_dt = str(cached_df["date"].iloc[-1])[:10]
-            record_data_issue(
-                "WARN",
-                "us_ixic",
-                "纳斯达克综指(IXIC)历史更新失败",
-                f"us.IXIC 刷新失败({str(exc)[:100]})；已回退缓存({last_dt})",
-                urgent=False,
-            )
+            last_dt_s = str(cached_df["date"].iloc[-1])[:10]
+            if is_date_stale(last_dt_s, expected_dt, max_lag_days=3):
+                record_data_issue(
+                    "WARN",
+                    "us_ixic",
+                    "纳斯达克综指(IXIC)历史更新失败",
+                    f"us.IXIC 全量刷新失败({str(exc)[:100]})；已回退缓存({last_dt_s})",
+                    urgent=False,
+                )
             return cached_df[cached_df["date"] >= start_date].reset_index(drop=True)
         raise
 
