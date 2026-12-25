@@ -307,7 +307,7 @@ class TestEveningSelectiveBackfill(unittest.TestCase):
             self.assertEqual(res["status"], "BACKFILLED")
             self.assertTrue(res["health"]["ok"])
             self.assertTrue(res["health"]["evening_healed"])
-            m_kl.assert_called_once_with("sz000651", use_cache=True)
+            m_kl.assert_called_once_with("sz000651", use_cache=True, is_held=True)
             m_mail.assert_called_once()
             self.assertIn("夜间数据自愈完成", m_mail.call_args.args[0])
 

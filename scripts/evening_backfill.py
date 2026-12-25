@@ -312,12 +312,26 @@ def run_evening_backfill(
         ok_n = 0
         for code in etf_targets:
             try:
-                df = dfet.fetch_etf_history(code, use_cache=True)
+                df = dfet.fetch_etf_history(code, use_cache=True, is_held=(code in etf_prio))
                 if not df.empty and str(df["date"].iloc[-1])[:10] >= plan["expected_hist"]:
                     ok_n += 1
             except Exception as exc:
                 dh.record_data_issue("WARN", "etf_kline", "ETF 夜间补齐失败", f"{code}: {str(exc)[:100]}", item_key=code)
         actions_done.append(f"ETF日K补齐: {ok_n}/{len(etf_targets)}只")
+
+    # 1b. ETF official NAV history (only when daytime warned etf_nav)
+    if "etf_nav" in issue_comps:
+        nav_codes = sorted(set(cfg.QDII_CODES + cfg.NT_PROXY_CODES))
+        ok_n = 0
+        for code in nav_codes:
+            try:
+                sym = cfg.ETF_MAP[code].symbol
+                ndf = dfet.fetch_fund_nav_history(sym, use_cache=True)
+                if not ndf.empty and str(ndf["date"].iloc[-1])[:10] >= plan["expected_hist"]:
+                    ok_n += 1
+            except Exception as exc:
+                dh.record_data_issue("WARN", "etf_nav", "ETF 净值夜间补齐失败", f"{code}: {str(exc)[:100]}", item_key=code)
+        actions_done.append(f"ETF净值补齐: {ok_n}/{len(nav_codes)}只")
 
     # 2. us.IXIC
     if plan.get("ixic_stale") or ("us_ixic" in issue_comps):
@@ -364,7 +378,7 @@ def run_evening_backfill(
         ok_n = 0
         for code in ah_targets:
             try:
-                df = ahf.fetch_stock_kline(code, use_cache=True)
+                df = ahf.fetch_stock_kline(code, use_cache=True, is_held=(code in ah_prio))
                 if not df.empty and str(df["date"].iloc[-1])[:10] >= plan["expected_hist"]:
                     ok_n += 1
             except Exception as exc:
@@ -375,10 +389,11 @@ def run_evening_backfill(
         ah_prio = set(prio["ah"])
         ordered_ah = sorted(ahf.A_DIV_UNIVERSE, key=lambda sp: 0 if sp.code in ah_prio else 1)
         for sp in ordered_ah:
+            held_flag = sp.code in ah_prio
             if "ah_div" in issue_comps:
-                ahf.fetch_a_dividends(sp.symbol, use_cache=True)
+                ahf.fetch_a_dividends(sp.symbol, use_cache=True, is_held=held_flag)
             if "ah_fin" in issue_comps:
-                ahf.fetch_a_financials(sp.symbol, use_cache=True)
+                ahf.fetch_a_financials(sp.symbol, use_cache=True, is_held=held_flag)
         actions_done.append("策略④分红/财报校验补齐")
 
     # 4. Strategy 6 HS300 active 20 klines (held first) + warned div/fin
@@ -390,7 +405,7 @@ def run_evening_backfill(
         ok_n = 0
         for code in hs_targets:
             try:
-                df = hsf.fetch_hs300_kline(code, use_cache=True)
+                df = hsf.fetch_hs300_kline(code, use_cache=True, is_held=(code in hs_prio))
                 if not df.empty and str(df["date"].iloc[-1])[:10] >= plan["expected_hist"]:
                     ok_n += 1
             except Exception as exc:
@@ -402,10 +417,11 @@ def run_evening_backfill(
         ordered_hs = sorted(pool_specs, key=lambda sp: 0 if sp.code in hs_prio else 1)
         for sp in ordered_hs:
             bkt = hsf._stable_stagger_bucket(sp.symbol)
+            held_flag = sp.code in hs_prio
             if "hs300_div" in issue_comps:
-                hsf.fetch_hs300_dividends(sp.symbol, use_cache=True, stagger_bucket=bkt)
+                hsf.fetch_hs300_dividends(sp.symbol, use_cache=True, stagger_bucket=bkt, is_held=held_flag)
             if "hs300_fin" in issue_comps:
-                hsf.fetch_hs300_financials(sp.symbol, use_cache=True, stagger_bucket=bkt)
+                hsf.fetch_hs300_financials(sp.symbol, use_cache=True, stagger_bucket=bkt, is_held=held_flag)
         actions_done.append("策略⑥分红/财报校验补齐")
 
     # 5. Constituents JSON only (keep repo << 25 MB)
