@@ -2094,13 +2094,20 @@ def build_notification_email(
         ei_lt = ei_tf.get("lifetime") or {}
         ei_hist_strip = ""
         if ei_h250 and ei_lt:
+            p8_col = "#dc2626" if float(ei_lt["p_loss_le8"]) >= 10 else ("#d97706" if float(ei_lt["p_loss_le8"]) > 0 else "#16a34a")
+            p_tr20 = float(ei_lt.get("p_trapped_20d", 0.0))
+            tr_mean = float(ei_lt.get("trapped20_rec_mean_td", ei_lt.get("hit_rec_mean_td", 0.0)))
+            tr_med = float(ei_lt.get("trapped20_rec_med_td", ei_lt.get("hit_rec_med_td", 0.0)))
+            tr_col = "#dc2626" if p_tr20 >= 70 else ("#d97706" if p_tr20 >= 60 else ("#0284c7" if p_tr20 >= 55 else "#16a34a"))
             ei_hist_strip = (
-                f'<div style="background:{ei_bg};border:1px solid {ei_col};border-radius:6px;padding:7px 10px;margin:8px 0;font-size:11.5px;color:#0f172a;">'
+                f'<div style="background:{ei_bg};border:1px solid {ei_col};border-radius:6px;padding:7px 10px;margin:8px 0;font-size:11.5px;color:#0f172a;line-height:1.6;">'
                 f'<b>当前档位18年满仓实测：</b>'
                 f'1年胜率 <b style="color:{ei_col};">{ei_h250["win_rate"]:.1f}%</b> · '
                 f'1年均收益 <b>{ei_h250["mean_ret"]:+.1f}%</b> · '
-                f'总体均浮亏 <b>{ei_lt["mean_loss"]:.2f}%</b>（最差10% {ei_lt["p10_loss"]:.2f}% · 破8%概率 <b>{ei_lt["p_loss_le8"]:.1f}%</b>） · '
-                f'被套回本中位 <b>{ei_lt["rec_med_td"]:.0f}天</b>（均 {ei_lt["rec_mean_td"]:.0f}天）'
+                f'总体均浮亏 <b>{ei_lt["mean_loss"]:.2f}%</b> · '
+                f'浮亏8%以上概率 <b style="color:{p8_col};">{ei_lt["p_loss_le8"]:.1f}%</b> · '
+                f'被套概率 <b style="color:{tr_col};">{p_tr20:.1f}%</b>（20天不回本是被套） · '
+                f'若被套回本平均 <b>{tr_mean:.0f}天</b>（中位 {tr_med:.0f}天）'
                 f'</div>'
             )
         elif ei_h250 and ei_h120:

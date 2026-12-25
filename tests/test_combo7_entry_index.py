@@ -51,6 +51,8 @@ class TestCombo7EntryIndex(unittest.TestCase):
             self.assertLess(full_rows[i]["lifetime"]["mean_loss"], full_rows[i + 1]["lifetime"]["mean_loss"])
             self.assertGreater(full_rows[i]["lifetime"]["rec_mean_td"], full_rows[i + 1]["lifetime"]["rec_mean_td"])
             self.assertGreater(full_rows[i]["lifetime"]["rec_med_td"], full_rows[i + 1]["lifetime"]["rec_med_td"])
+            self.assertGreater(full_rows[i]["lifetime"]["p_trapped_20d"], full_rows[i + 1]["lifetime"]["p_trapped_20d"])
+            self.assertGreater(full_rows[i]["lifetime"]["trapped20_rec_mean_td"], full_rows[i + 1]["lifetime"]["trapped20_rec_mean_td"])
         for wk in ("full", "early", "recent"):
             self.assertIn(wk, base["scorecard"]["unconditional_lifetime"])
             for r in base["scorecard"][wk]:
@@ -97,13 +99,19 @@ class TestCombo7EntryIndex(unittest.TestCase):
         self.assertIn("推荐入市指数", text_b)
         self.assertIn("持股体验", text_b)
         self.assertIn("总体均浮亏", text_b)
-        self.assertIn("被套至彻底回本", text_b)
+        self.assertIn("浮亏8%以上概率", text_b)
+        self.assertIn("被套概率", text_b)
+        self.assertIn("20天不回本是被套", text_b)
+        self.assertIn("若被套回本平均", text_b)
         self.assertIn("长期赔率分", text_b)
         self.assertIn("短期防坑分", text_b)
         self.assertIn("推荐入市指数", html_b)
         self.assertIn("持股体验", html_b)
         self.assertIn("总体均浮亏", html_b)
-        self.assertIn("被套回本", html_b)
+        self.assertIn("浮亏8%以上概率", html_b)
+        self.assertIn("被套概率", html_b)
+        self.assertIn("20天不回本是被套", html_b)
+        self.assertIn("若被套回本平均", html_b)
         self.assertIn("满仓行动建议", html_b)
         self.assertIn("当前档位18年满仓实测", html_b)
         self.assertIn("白话状态", html_b)
@@ -132,6 +140,10 @@ class TestCombo7EntryIndex(unittest.TestCase):
             "推荐入市指数 · 持股体验",
             "总体最大浮亏",
             "被套→彻底回本",
+            "浮亏8%以上概率",
+            "被套概率",
+            "20天不回本是被套",
+            "若被套回本平均",
         ):
             self.assertIn(needle, idx_html, f"Missing expected content in docs/index.html: {needle}")
         self.assertNotIn('"seed_daily":', idx_html)  # Bulky raw seed must NOT be embedded in HTML
