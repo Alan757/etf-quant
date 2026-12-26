@@ -79,6 +79,8 @@ MAX_STOCK_LOT_COST_RMB = 30000.0  # Hard affordability ceiling: 1 lot > 30k RMB 
 FLEX_ONE_LOT_MAX_RATIO = 1.45     # Allow rounding 0 -> 1 lot when lot_cost <= 1.45x target value (stops sell->rebuy churn)
 M4_MICRO_REBAL_MIN_RMB = 2000.0   # Strategy 2 (M4) micro-rebalance floor (RMB) on same-ETF holds
 M4_MICRO_REBAL_MIN_RATIO = 0.02   # Strategy 2 (M4) micro-rebalance band (2.0% of account equity)
+HS300_MICRO_REBAL_MIN_RMB = 2000.0   # Strategy 6 (HS300-Pro) micro-rebalance floor (RMB) on kept stocks
+HS300_MICRO_REBAL_MIN_RATIO = 0.10   # Strategy 6 (HS300-Pro) 10% drift deadband on kept stocks (ordinary rebalances)
 
 STRATEGY_SPECS: list[tuple[str, str]] = [
     ("m1_daily", "日频冠军 M1"),
@@ -475,6 +477,14 @@ def _rebalance_account(
         eff_micro_band = max(float(micro_rebal_min_rmb), equity_pre * float(micro_rebal_ratio))
         if cur_sh > 0 and tgt_sh > 0 and abs(tgt_sh - cur_sh) * ref_px < eff_micro_band:
             tgt_sh = cur_sh
+        elif (
+            cur_sh > 0
+            and tgt_sh == 0
+            and is_stock
+            and float(micro_rebal_ratio) > 0.0
+            and abs(cur_sh * ref_px - target_val) < eff_micro_band
+        ):
+            tgt_sh = cur_sh
         desired_shares[code] = tgt_sh
 
     executed: list[dict[str, Any]] = []
@@ -610,7 +620,12 @@ def _rebalance_account(
         )
 
     # 3. Optional greedy leftover-cash integer-lot fill (reduces cash drag on high-price stocks)
-    if greedy_fill and allow_trade:
+    run_greedy = bool(greedy_fill and allow_trade)
+    if run_greedy and float(micro_rebal_ratio) > 0.0 and not executed and positions:
+        eff_micro_band_g = max(float(micro_rebal_min_rmb), equity_pre * float(micro_rebal_ratio))
+        if cash < eff_micro_band_g:
+            run_greedy = False
+    if run_greedy:
         tot_tgt_w = sum(max(0.0, float(v)) for v in target_weights.values() if float(v) >= 0.005)
         cap_val = equity_pre * min(1.0, tot_tgt_w + 0.02)
         for _ in range(4):
@@ -921,6 +936,7 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
     hs_acct = state["accounts"].setdefault("hs300_div20", _init_account(INITIAL_PAPER_CAPITAL))
     hs300_result: dict[str, Any] | None = None
     hs_allow_trade = False
+    hs_shield_or_event = False
     w_hs: dict[str, float] = dict(hs_acct.get("last_target_weights") or {})
     hs_reg = str(hs_acct.get("last_regime", "HOLD"))
     hs_reason = str(hs_acct.get("last_reason", ""))
@@ -967,6 +983,15 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         hs_brk_hit = any(x.get("code") == "BREAKER" for x in hs_ev_list)
         hs_dd_hit = any(x.get("code") == "DD_BRAKE" for x in hs_ev_list)
         hs_reset_hit = any(x.get("code") == "POOL_RESET" for x in hs_ev_list)
+        prev_hs_tgt_sum = sum(float(v) for v in (hs_acct.get("last_target_weights") or {}).values())
+        cur_hs_tgt_sum = sum(float(v) for v in w_hs.values())
+        hs_exp_shift = bool(hs_acct.get("positions")) and abs(cur_hs_tgt_sum - prev_hs_tgt_sum) >= 0.20
+        hs_shield_or_event = bool(
+            hs_brk_hit
+            or hs_dd_hit
+            or hs_exp_shift
+            or any(("超涨" in str(x.get("event_type", "")) or "排雷" in str(x.get("event_type", ""))) for x in hs_ev_list)
+        )
         hs_allow_trade = (not hs_acct.get("positions")) or bool(hs_ev_list) or hs_is_rebal_day or hs_brk_hit or hs_dd_hit or hs_reset_hit
         hs_brk_on = bool(hs_live.get("dvol_breaker_active", False))
         hs_dd_on = bool(hs_live.get("dd_brake_active", False))
@@ -1038,8 +1063,15 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
             if sid == "m4_weekly"
             else (ah_allow_trade if sid == "ah_div20" else (hs_allow_trade if sid == "hs300_div20" else True))
         )
-        micro_rmb = M4_MICRO_REBAL_MIN_RMB if sid == "m4_weekly" else 500.0
-        micro_ratio = M4_MICRO_REBAL_MIN_RATIO if sid == "m4_weekly" else 0.0
+        if sid == "m4_weekly":
+            micro_rmb = M4_MICRO_REBAL_MIN_RMB
+            micro_ratio = M4_MICRO_REBAL_MIN_RATIO
+        elif sid == "hs300_div20" and not hs_shield_or_event:
+            micro_rmb = HS300_MICRO_REBAL_MIN_RMB
+            micro_ratio = HS300_MICRO_REBAL_MIN_RATIO
+        else:
+            micro_rmb = 500.0
+            micro_ratio = 0.0
         trades, eq_now, mv_now, before_snap, skipped_limits = _rebalance_account(
             acct,
             t_w,
@@ -1893,6 +1925,7 @@ def build_notification_email(
         for s in hs_top:
             w = float(s["target_weight"])
             t_lines.append(f"  #{s['rank']} {s['name']}({s['symbol']}) [{s['sector']}] {w*100:.1f}% (1万 {w*10000:,.0f}) | 现价 {s['price']:.2f} | 股息 {s['dy_pct']:.2f}%")
+        t_lines.append("  执行提示: 换股/风控变仓立即执行；仍在Top4的老持仓偏离目标<10%时不动(已同步至模拟盘)；小资金单只目标>=0.45手可凑1手，买不起则跳过并将零头补给其他持仓(单票<=40%)。")
         hs_fb = hs_live.get("mainboard_fallback") or {}
         if hs_fb.get("has_star_chinext_in_top4"):
             blk = "、".join(f"{b['name']}({b['symbol']}·{b['board']})" for b in (hs_fb.get("blocked_stocks") or []))
@@ -2595,6 +2628,7 @@ def build_notification_email(
             <tbody>{''.join(hs_rows)}</tbody>
           </table>
         </div>
+        <div style="font-size:11px;color:#64748b;margin-top:5px;line-height:1.5;">执行提示：换股/风控变仓立即执行；仍在 Top4 的老持仓偏离目标 &lt;10% 时不动（已同步至模拟盘）；小资金单只目标 ≥0.45 手可凑 1 手，买不起则跳过并将零头补给其他持仓（单票 ≤40%）。</div>
         {hs_fb_html}"""
 
     link_style = "color:#1d4ed8;text-decoration:underline;font-weight:600;"

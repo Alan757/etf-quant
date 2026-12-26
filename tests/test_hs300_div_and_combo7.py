@@ -403,6 +403,149 @@ class TestHS300DivAndCombo7(unittest.TestCase):
         self.assertIn("HS300_EXCLUDE_STAR_CHINEXT:", wf)
         self.assertIn("vars.HS300_EXCLUDE_STAR_CHINEXT", wf)
 
+    def test_11_hs300_10pct_micro_rebal_damper_and_shield_bypass(self) -> None:
+        from etf_quant.paper_trader import HS300_MICRO_REBAL_MIN_RATIO, HS300_MICRO_REBAL_MIN_RMB
+
+        # 1) Constants locked to validated 10% drift deadband
+        self.assertEqual(HS300_MICRO_REBAL_MIN_RMB, 2000.0)
+        self.assertEqual(HS300_MICRO_REBAL_MIN_RATIO, 0.10)
+
+        quotes = {
+            "sz000651": {"price": 35.0, "bid1": 35.0, "ask1": 35.0, "up_limit": 0.0, "down_limit": 0.0},
+            "sh601838": {"price": 20.0, "bid1": 20.0, "ask1": 20.0, "up_limit": 0.0, "down_limit": 0.0},
+            "sz000333": {"price": 85.0, "bid1": 85.0, "ask1": 85.0, "up_limit": 0.0, "down_limit": 0.0},
+            "sh600900": {"price": 25.0, "bid1": 25.0, "ask1": 25.0, "up_limit": 0.0, "down_limit": 0.0},
+            "sh600809": {"price": 150.0, "bid1": 150.0, "ask1": 150.0, "up_limit": 0.0, "down_limit": 0.0},
+        }
+
+        # 2) Ordinary rebalance: kept stocks drift <10% AND leftover cash 4,500 (<10%) -> ZERO trades (greedy_fill suppressed)
+        acct2 = {
+            "cash": 4500.0,
+            "positions": {
+                "sz000651": {"code": "sz000651", "name": "格力电器", "shares": 900, "avg_cost": 35.0, "last_price": 35.0},
+                "sh601838": {"code": "sh601838", "name": "成都银行", "shares": 1500, "avg_cost": 20.0, "last_price": 20.0},
+                "sz000333": {"code": "sz000333", "name": "美的集团", "shares": 400, "avg_cost": 85.0, "last_price": 85.0},
+            },
+        }
+        trs2, _, _, _, _ = _rebalance_account(
+            acct2, {"sz000651": 0.35, "sh601838": 0.27, "sz000333": 0.38}, quotes,
+            sid="hs300_div20", sname="HS300-Pro",
+            trade_date="2026-12-26", time_bjt="2026-12-26 15:00:00", reason="damp_ok",
+            is_stock=True, allow_trade=True, greedy_fill=True,
+            micro_rebal_min_rmb=HS300_MICRO_REBAL_MIN_RMB, micro_rebal_ratio=HS300_MICRO_REBAL_MIN_RATIO,
+        )
+        self.assertEqual(trs2, [], f"Expected 0 trades when drift <10% and cash <10%, got: {trs2}")
+        self.assertEqual(acct2["positions"]["sz000651"]["shares"], 900)
+        self.assertEqual(acct2["positions"]["sh601838"]["shares"], 1500)
+        self.assertEqual(acct2["positions"]["sz000333"]["shares"], 400)
+
+        # 3) Kept stock drifting >=10% executes adjustment while untouched stock stays put
+        acct3 = {
+            "cash": 3500.0,
+            "positions": {
+                "sz000651": {"code": "sz000651", "name": "格力电器", "shares": 700, "avg_cost": 35.0, "last_price": 35.0},   # 24.5% -> 38%
+                "sh601838": {"code": "sh601838", "name": "成都银行", "shares": 1900, "avg_cost": 20.0, "last_price": 20.0},  # 38.0% -> 24%
+                "sz000333": {"code": "sz000333", "name": "美的集团", "shares": 400, "avg_cost": 85.0, "last_price": 85.0},   # 34.0% -> 38%
+            },
+        }
+        trs3, _, _, _, _ = _rebalance_account(
+            acct3, {"sz000651": 0.38, "sh601838": 0.24, "sz000333": 0.38}, quotes,
+            sid="hs300_div20", sname="HS300-Pro",
+            trade_date="2026-12-26", time_bjt="2026-12-26 15:00:00", reason="big_drift",
+            is_stock=True, allow_trade=True, greedy_fill=True,
+            micro_rebal_min_rmb=HS300_MICRO_REBAL_MIN_RMB, micro_rebal_ratio=HS300_MICRO_REBAL_MIN_RATIO,
+        )
+        self.assertGreaterEqual(len(trs3), 2)
+        self.assertGreater(acct3["positions"]["sz000651"]["shares"], 700)
+        self.assertLess(acct3["positions"]["sh601838"]["shares"], 1900)
+        self.assertEqual(acct3["positions"]["sz000333"]["shares"], 400)
+
+        # 4) Stock swap: exits old to 0, buys new, keeps untouched stocks intact, greedy_fill deploys freed cash
+        acct4 = {
+            "cash": 3000.0,
+            "positions": {
+                "sz000651": {"code": "sz000651", "name": "格力电器", "shares": 1000, "avg_cost": 35.0, "last_price": 35.0},  # 35% -> 35%
+                "sz000333": {"code": "sz000333", "name": "美的集团", "shares": 400, "avg_cost": 85.0, "last_price": 85.0},   # 34% -> 37%
+                "sh601838": {"code": "sh601838", "name": "成都银行", "shares": 1400, "avg_cost": 20.0, "last_price": 20.0},  # 28% -> 0%
+            },
+        }
+        trs4, _, _, _, _ = _rebalance_account(
+            acct4, {"sz000651": 0.35, "sz000333": 0.37, "sh600900": 0.28}, quotes,
+            sid="hs300_div20", sname="HS300-Pro",
+            trade_date="2026-12-26", time_bjt="2026-12-26 15:00:00", reason="swap",
+            is_stock=True, allow_trade=True, greedy_fill=True,
+            micro_rebal_min_rmb=HS300_MICRO_REBAL_MIN_RMB, micro_rebal_ratio=HS300_MICRO_REBAL_MIN_RATIO,
+        )
+        self.assertNotIn("sh601838", acct4["positions"])
+        self.assertIn("sh600900", acct4["positions"])
+        self.assertEqual(acct4["positions"]["sz000651"]["shares"], 1000)
+        self.assertEqual(acct4["positions"]["sz000333"]["shares"], 400)
+        self.assertLess(acct4["cash"], 2600.0)
+        self.assertGreaterEqual(len(trs4), 2)
+
+        # 5) High-price 1-lot retention when still in Top4 (tw=9.0%, drift 6% < 10%) & liquidation when tw=0.0
+        acct5 = {
+            "cash": 1000.0,
+            "positions": {
+                "sh600809": {"code": "sh600809", "name": "山西汾酒", "shares": 100, "avg_cost": 150.0, "last_price": 150.0},
+                "sz000651": {"code": "sz000651", "name": "格力电器", "shares": 2400, "avg_cost": 35.0, "last_price": 35.0},
+            },
+        }
+        trs5_keep, _, _, _, _ = _rebalance_account(
+            acct5, {"sh600809": 0.090, "sz000651": 0.910}, quotes,
+            sid="hs300_div20", sname="HS300-Pro",
+            trade_date="2026-12-26", time_bjt="2026-12-26 15:00:00", reason="retain_1lot",
+            is_stock=True, allow_trade=True, greedy_fill=True,
+            micro_rebal_min_rmb=HS300_MICRO_REBAL_MIN_RMB, micro_rebal_ratio=HS300_MICRO_REBAL_MIN_RATIO,
+        )
+        self.assertEqual(trs5_keep, [])
+        self.assertEqual(acct5["positions"]["sh600809"]["shares"], 100)
+
+        trs5_exit, _, _, _, _ = _rebalance_account(
+            acct5, {"sz000651": 0.910}, quotes,
+            sid="hs300_div20", sname="HS300-Pro",
+            trade_date="2026-12-26", time_bjt="2026-12-26 15:00:00", reason="exit_top4",
+            is_stock=True, allow_trade=True, greedy_fill=True,
+            micro_rebal_min_rmb=HS300_MICRO_REBAL_MIN_RMB, micro_rebal_ratio=HS300_MICRO_REBAL_MIN_RATIO,
+        )
+        self.assertNotIn("sh600809", acct5["positions"])
+        self.assertGreaterEqual(len(trs5_exit), 1)
+
+        # 6a) Shield bypass (micro_rebal_ratio=0.0) halves 12.6% -> 6.3% even though delta <10%
+        acct6 = {
+            "cash": 87400.0,
+            "positions": {
+                "sh601838": {"code": "sh601838", "name": "成都银行", "shares": 600, "avg_cost": 21.0, "last_price": 20.0},
+            },
+        }
+        trs6, _, _, _, _ = _rebalance_account(
+            acct6, {"sh601838": 0.063}, quotes,
+            sid="hs300_div20", sname="HS300-Pro",
+            trade_date="2026-12-26", time_bjt="2026-12-26 15:00:00", reason="p1_brake",
+            is_stock=True, allow_trade=True, greedy_fill=False,
+            micro_rebal_min_rmb=500.0, micro_rebal_ratio=0.0,
+        )
+        self.assertEqual(acct6["positions"]["sh601838"]["shares"], 300)
+        self.assertGreaterEqual(len(trs6), 1)
+
+        # 6b) Accumulated dividend cash >=10% on kept stocks triggers greedy_fill reinvestment
+        acct6b = {
+            "cash": 13000.0,
+            "positions": {
+                "sz000651": {"code": "sz000651", "name": "格力电器", "shares": 1000, "avg_cost": 35.0, "last_price": 35.0},  # 35% -> 40%
+                "sh601838": {"code": "sh601838", "name": "成都银行", "shares": 2600, "avg_cost": 20.0, "last_price": 20.0},  # 52% -> 60%
+            },
+        }
+        trs6b, _, _, _, _ = _rebalance_account(
+            acct6b, {"sz000651": 0.40, "sh601838": 0.60}, quotes,
+            sid="hs300_div20", sname="HS300-Pro",
+            trade_date="2026-12-26", time_bjt="2026-12-26 15:00:00", reason="div_cash_reinvest",
+            is_stock=True, allow_trade=True, greedy_fill=True,
+            micro_rebal_min_rmb=HS300_MICRO_REBAL_MIN_RMB, micro_rebal_ratio=HS300_MICRO_REBAL_MIN_RATIO,
+        )
+        self.assertGreaterEqual(len(trs6b), 1)
+        self.assertLess(acct6b["cash"], 13000.0)
+
 
 if __name__ == "__main__":
     unittest.main()
