@@ -63,14 +63,24 @@ TRADABLE_CODES: list[str] = OFFENSIVE_CODES + DEFENSIVE_CODES
 BENCHMARK_CODE = "sh510300"
 CSI_DIV_ETF_CODE = "sh515180"  # 中证红利ETF (used by S15 paper trading; NOT added to TRADABLE_CODES)
 
-# Peer Nasdaq ETFs for live lowest-premium comparison
+# Peer US-equity ETFs for live liquidity-gated lowest-premium comparison
 NASDAQ_PEER_CODES: list[str] = [
-    "sh513100",  # 纳指ETF国泰
+    "sh513100",  # 纳指ETF国泰 (标尺)
     "sz159941",  # 纳指ETF广发
     "sh513300",  # 纳斯达克ETF华夏
-    "sh513110",  # 纳指ETF华泰柏瑞
     "sz159632",  # 纳斯达克ETF华安
+    "sh513110",  # 纳指ETF华泰柏瑞
+    "sz159513",  # 纳指100ETF大成
 ]
+SP500_PEER_CODES: list[str] = [
+    "sh513500",  # 标普500ETF博时 (标尺)
+    "sh513650",  # 标普500ETF南方
+    "sz159655",  # 标普ETF华夏
+]
+US_PEER_MIN_TURNOVER_RMB = 1.0e8        # 严格流动性门禁：日成交额 >= 1.0 亿元才允许作为平替标的
+US_PEER_ENTRY_MIN_SAVE_PCT = 0.50       # 新买入时至少便宜 >= 0.5% 才建议改买同类平替
+US_PEER_NQ_SWITCH_MIN_SAVE_PCT = 2.00   # 已持有纳指时，同类便宜 >= 2.0% 才建议切换
+US_PEER_SP_SWITCH_MIN_SAVE_PCT = 1.50   # 已持有标普时，同类便宜 >= 1.5% 才建议切换
 
 # Historical split dates (strict train / validation / out-of-sample)
 DATA_START_DATE = "2017-01-01"

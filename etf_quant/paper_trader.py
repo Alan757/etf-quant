@@ -46,6 +46,7 @@ from etf_quant.config import (
     MIN_COMMISSION_RMB,
     PAPER_DIR,
     TRADABLE_CODES,
+    US_PEER_MIN_TURNOVER_RMB,
     ensure_dirs,
 )
 from etf_quant.csi_dividend import generate_csi_strategy, load_csi_dividend_dataset
@@ -54,6 +55,8 @@ from etf_quant.data_fetcher import (
     fetch_nasdaq_index_history,
     fetch_nasdaq_peer_quotes,
     fetch_realtime_quotes,
+    fetch_us_peer_bundle,
+    recommend_us_peer_replacement,
     validate_live_quotes,
 )
 from etf_quant.data_health import record_data_issue, reset_data_health, summarize_data_health
@@ -1324,16 +1327,32 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
     if snap_rows:
         _append_csv(SNAPSHOTS_PATH, snap_rows, list(snap_rows[0].keys()))
 
-    # Save Nasdaq peer ETF live premiums (graceful fallback)
+    # Save Nasdaq & S&P 500 peer ETF live premiums + liquidity-gated recommendations (graceful fallback)
+    us_peer_bundle: dict[str, Any] = {
+        "min_turnover_yi": round(US_PEER_MIN_TURNOVER_RMB / 1e8, 2),
+        "peers": [],
+        "sp500_peers": [],
+        "recommendations": {},
+    }
     try:
-        peers = fetch_nasdaq_peer_quotes()
-        if peers:
+        us_peer_bundle = fetch_us_peer_bundle()
+        if us_peer_bundle.get("peers") or us_peer_bundle.get("sp500_peers"):
             NASDAQ_PEERS_PATH.write_text(
-                json.dumps({"date": trade_date, "peers": peers}, ensure_ascii=False, indent=2),
+                json.dumps(
+                    {
+                        "date": trade_date,
+                        "min_turnover_yi": us_peer_bundle.get("min_turnover_yi", round(US_PEER_MIN_TURNOVER_RMB / 1e8, 2)),
+                        "peers": us_peer_bundle.get("peers", []),
+                        "sp500_peers": us_peer_bundle.get("sp500_peers", []),
+                        "recommendations": us_peer_bundle.get("recommendations", {}),
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
                 encoding="utf-8",
             )
     except Exception as exc:
-        print(f"Warning: Nasdaq peer quotes fetch failed: {exc}")
+        print(f"Warning: US peer quotes fetch failed: {exc}")
 
     data_health = summarize_data_health()
     state["last_data_health"] = data_health
@@ -1361,6 +1380,7 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         "prem_spread": prem_spread,
         "ah_result": ah_result,
         "hs300_result": hs300_result,
+        "us_peers": us_peer_bundle,
         "entry_index": entry_index,
         "data_health": data_health,
         "state": state,
@@ -1555,6 +1575,89 @@ def compute_combo_balance(
     }
 
 
+def _build_m4_us_peer_advice(
+    m4_summary: dict[str, Any] | None,
+    us_peers: dict[str, Any] | None,
+) -> tuple[list[str], str]:
+    """Build concise plain-text and HTML liquidity-gated US ETF peer replacement tips for Strategy ②."""
+    if not m4_summary or not us_peers:
+        return [], ""
+    tw = m4_summary.get("target_weights") or {}
+    txt_blob = " ".join(
+        [
+            str(m4_summary.get("actual_holding", "")),
+            str(m4_summary.get("actual_detail", "")),
+        ]
+    )
+    trade_codes = {str(tr.get("code", "")) for tr in (m4_summary.get("trades") or [])}
+    active_anchors: list[str] = []
+    for ac in ("sh513100", "sh513500"):
+        sym = ac[2:]
+        if float(tw.get(ac, 0.0) or 0.0) >= 0.01 or ac in trade_codes or sym in txt_blob:
+            active_anchors.append(ac)
+    if not active_anchors:
+        return [], ""
+
+    recs_map = us_peers.get("recommendations") or {}
+    t_out: list[str] = []
+    h_items: list[str] = []
+    for ac in active_anchors:
+        rec = recs_map.get(ac)
+        if not rec:
+            peer_list = us_peers.get("peers", []) if ac == "sh513100" else us_peers.get("sp500_peers", [])
+            rec = recommend_us_peer_replacement(ac, list(peer_list or []))
+        if not rec:
+            continue
+        min_yi = float(rec.get("min_turnover_yi", round(US_PEER_MIN_TURNOVER_RMB / 1e8, 2)))
+        sw_th = float(rec.get("switch_min_save_pct", 2.0 if ac == "sh513100" else 1.5))
+        anc_sym = ac[2:]
+        blocked = rec.get("blocked_illiquid") or []
+        blk_t = (
+            " | 已拦截流动性不足(<"
+            + f"{min_yi:.1f}亿): "
+            + "、".join(f"{b['code'][2:]}({b['premium_pct']:+.2f}%·{b['turnover_yi']:.2f}亿)" for b in blocked[:2])
+            if blocked
+            else ""
+        )
+        blk_h = (
+            f' <span style="color:#64748b;">（已拦截流动性不足 &lt;{min_yi:.1f}亿：'
+            + html.escape("、".join(f"{b['code'][2:]} {b['premium_pct']:+.2f}%/{b['turnover_yi']:.2f}亿" for b in blocked[:2]))
+            + "）</span>"
+            if blocked
+            else ""
+        )
+        if rec.get("recommend_replace"):
+            t_out.append(
+                f"  💡 ② 美股低溢价平替（严控成交 ≥{min_yi:.1f}亿）：标尺 {anc_sym} {rec['anchor_name']}({rec['anchor_prem_pct']:+.2f}%) "
+                f"→ 新买入推荐买同指数 {rec['best_symbol']} {rec['best_name']}({rec['best_prem_pct']:+.2f}%，立省 {rec['save_pct']:.2f}% · 成交 {rec['best_turn_yi']:.2f}亿)；"
+                f"已持同指数仅在更便宜 ≥{sw_th:.1f}% 且成交 ≥{min_yi:.1f}亿时切换。{blk_t}"
+            )
+            h_items.append(
+                f'<div><b>💡 ② 美股低溢价平替（严控成交 ≥{min_yi:.1f}亿）：</b>'
+                f'标尺 <b>{html.escape(anc_sym)} {html.escape(str(rec["anchor_name"]))}</b>({rec["anchor_prem_pct"]:+.2f}%) → '
+                f'新买入推荐买同指数 <b style="color:#15803d;">{html.escape(str(rec["best_symbol"]))} {html.escape(str(rec["best_name"]))}</b>'
+                f'({rec["best_prem_pct"]:+.2f}%，立省 <b>{rec["save_pct"]:.2f}%</b> · 成交 {rec["best_turn_yi"]:.2f}亿)；'
+                f'已持同指数仅在更便宜 ≥{sw_th:.1f}% 且成交 ≥{min_yi:.1f}亿时切换。{blk_h}</div>'
+            )
+        else:
+            t_out.append(
+                f"  💡 ② 美股低溢价平替（严控成交 ≥{min_yi:.1f}亿）：当前标尺 {anc_sym} {rec['anchor_name']}({rec['anchor_prem_pct']:+.2f}%) 已是达标流动池最优，无需平替。{blk_t}"
+            )
+            h_items.append(
+                f'<div><b>💡 ② 美股低溢价平替（严控成交 ≥{min_yi:.1f}亿）：</b>'
+                f'当前标尺 <b>{html.escape(anc_sym)} {html.escape(str(rec["anchor_name"]))}</b>({rec["anchor_prem_pct"]:+.2f}%) 已是达标流动池最优，无需平替。{blk_h}</div>'
+            )
+    if not h_items:
+        return [], ""
+    html_box = (
+        '<div style="background:#eff6ff;border:1px solid #bfdbfe;border-left:3px solid #2563eb;'
+        'border-radius:6px;padding:7px 11px;margin:0 0 8px 0;font-size:11.5px;color:#1e3a8a;line-height:1.5;">'
+        + "".join(h_items)
+        + "</div>"
+    )
+    return t_out, html_box
+
+
 def build_notification_email(
     result: dict[str, Any],
     *,
@@ -1617,6 +1720,14 @@ def build_notification_email(
     prem_diff = float(result.get("prem_spread", prem_nq - prem_sp))
     dash_url = os.environ.get("DASHBOARD_URL", "").strip() or "https://alan757.github.io/etf-quant/"
     quote_src = result.get("quote_source", "tencent")
+
+    us_peers_data = result.get("us_peers")
+    if not us_peers_data and NASDAQ_PEERS_PATH.exists():
+        try:
+            us_peers_data = json.loads(NASDAQ_PEERS_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            us_peers_data = None
+    m4_peer_t_lines, m4_peer_html = _build_m4_us_peer_advice(smap.get("m4_weekly"), us_peers_data)
 
     ah_status = (ah_result or {}).get("status", "")
     ah_live = (ah_result or {}).get("live") or {}
@@ -1879,6 +1990,8 @@ def build_notification_email(
             f"今日 {_fmt_pct_signed(si['daily_ret'])} | 相对纳指 {_fmt_pct_signed(ex_nq)} | "
             f"回撤 {si['dd']*100:.2f}% | {si['actual_holding']}"
         )
+        if sid == "m4_weekly" and m4_peer_t_lines:
+            t_lines.extend(m4_peer_t_lines)
     if combo_v2_sum:
         ex_nq = float(combo_v2_sum["cum_ret"]) - nq_cum
         imb2_tag = (
@@ -2815,6 +2928,7 @@ def build_notification_email(
       {focus_strip_html}
       {entry_idx_html}
       {m4_pos_html}
+      {m4_peer_html}
       {hs_inner_html}
     </div>"""
 

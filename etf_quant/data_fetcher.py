@@ -9,7 +9,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Iterable
+from typing import Any, Iterable
 
 import numpy as np
 import pandas as pd
@@ -23,6 +23,11 @@ from etf_quant.config import (
     NASDAQ_PEER_CODES,
     NT_PROXY_CODES,
     QDII_CODES,
+    SP500_PEER_CODES,
+    US_PEER_ENTRY_MIN_SAVE_PCT,
+    US_PEER_MIN_TURNOVER_RMB,
+    US_PEER_NQ_SWITCH_MIN_SAVE_PCT,
+    US_PEER_SP_SWITCH_MIN_SAVE_PCT,
     ensure_dirs,
 )
 from etf_quant.data_health import (
@@ -1020,12 +1025,161 @@ def fetch_realtime_quotes(
     return quotes
 
 
+def _peer_turnover_rmb(row: dict[str, Any]) -> float:
+    raw_t = row.get("turnover_rmb")
+    if raw_t not in (None, ""):
+        try:
+            v = float(raw_t)
+            if np.isfinite(v):
+                return v
+        except (TypeError, ValueError):
+            pass
+    try:
+        return float(row.get("turnover_wan") or 0.0) * 1e4
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def recommend_us_peer_replacement(
+    anchor_code: str,
+    peers: list[dict[str, Any]],
+    *,
+    min_turnover_rmb: float = US_PEER_MIN_TURNOVER_RMB,
+    entry_min_save_pct: float = US_PEER_ENTRY_MIN_SAVE_PCT,
+    switch_min_save_pct: float | None = None,
+) -> dict[str, Any] | None:
+    """Return liquidity-gated same-index low-premium ETF replacement recommendation."""
+    if not peers:
+        return None
+    sw_th = (
+        float(switch_min_save_pct)
+        if switch_min_save_pct is not None
+        else (US_PEER_NQ_SWITCH_MIN_SAVE_PCT if anchor_code == "sh513100" else US_PEER_SP_SWITCH_MIN_SAVE_PCT)
+    )
+    anchor = next((r for r in peers if str(r.get("code", "")) == anchor_code), None)
+    if not anchor:
+        return None
+    try:
+        anchor_px = float(anchor.get("price") or 0.0)
+        anchor_prem = float(anchor.get("premium_pct"))
+    except (TypeError, ValueError):
+        return None
+    if anchor_px <= 0 or not np.isfinite(anchor_prem):
+        return None
+    anchor_turn_rmb = _peer_turnover_rmb(anchor)
+
+    eligible: list[tuple[float, dict[str, Any], float]] = []
+    blocked_illiquid: list[dict[str, Any]] = []
+    for r in peers:
+        try:
+            px = float(r.get("price") or 0.0)
+            prem = float(r.get("premium_pct"))
+            up_lim = float(r.get("up_limit") or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if px <= 0 or not np.isfinite(prem) or prem <= -15.0 or prem >= 35.0:
+            continue
+        if up_lim > 0 and px >= up_lim * 0.995:
+            continue
+        t_rmb = _peer_turnover_rmb(r)
+        if t_rmb < float(min_turnover_rmb):
+            if prem < anchor_prem:
+                blocked_illiquid.append(
+                    {
+                        "code": str(r.get("code", "")),
+                        "name": str(r.get("name", r.get("code", ""))),
+                        "premium_pct": round(prem, 2),
+                        "turnover_yi": round(t_rmb / 1e8, 2),
+                    }
+                )
+            continue
+        eligible.append((prem, r, t_rmb))
+
+    blocked_illiquid.sort(key=lambda x: x["premium_pct"])
+    if eligible:
+        eligible.sort(key=lambda x: x[0])
+        best_prem, best, best_turn_rmb = eligible[0]
+    else:
+        best_prem, best, best_turn_rmb = anchor_prem, anchor, anchor_turn_rmb
+
+    best_code = str(best.get("code", anchor_code))
+    save_pct = round(anchor_prem - best_prem, 2)
+    recommend_replace = (best_code != anchor_code) and (save_pct >= float(entry_min_save_pct))
+    return {
+        "anchor_code": anchor_code,
+        "anchor_name": str(anchor.get("name", anchor_code)),
+        "anchor_prem_pct": round(anchor_prem, 2),
+        "anchor_turn_yi": round(anchor_turn_rmb / 1e8, 2),
+        "best_code": best_code,
+        "best_symbol": str(best.get("symbol") or best_code[2:]),
+        "best_name": str(best.get("name", best_code)),
+        "best_prem_pct": round(best_prem, 2),
+        "best_turn_yi": round(best_turn_rmb / 1e8, 2),
+        "save_pct": save_pct,
+        "recommend_replace": recommend_replace,
+        "entry_min_save_pct": float(entry_min_save_pct),
+        "switch_min_save_pct": float(sw_th),
+        "min_turnover_yi": round(float(min_turnover_rmb) / 1e8, 2),
+        "blocked_illiquid": blocked_illiquid,
+    }
+
+
 def fetch_nasdaq_peer_quotes() -> list[dict]:
     """Fetch live quotes for major Nasdaq ETFs sorted ascending by premium_pct."""
     q_map = fetch_realtime_quotes(NASDAQ_PEER_CODES)
-    rows = [q_map[c] for c in NASDAQ_PEER_CODES if c in q_map]
+    rows = []
+    for c in NASDAQ_PEER_CODES:
+        if c in q_map:
+            row = dict(q_map[c])
+            row["liquid_ok"] = bool(_peer_turnover_rmb(row) >= US_PEER_MIN_TURNOVER_RMB)
+            rows.append(row)
     rows.sort(key=lambda x: x["premium_pct"])
     return rows
+
+
+def fetch_sp500_peer_quotes() -> list[dict]:
+    """Fetch live quotes for major S&P 500 ETFs sorted ascending by premium_pct."""
+    q_map = fetch_realtime_quotes(SP500_PEER_CODES)
+    rows = []
+    for c in SP500_PEER_CODES:
+        if c in q_map:
+            row = dict(q_map[c])
+            row["liquid_ok"] = bool(_peer_turnover_rmb(row) >= US_PEER_MIN_TURNOVER_RMB)
+            rows.append(row)
+    rows.sort(key=lambda x: x["premium_pct"])
+    return rows
+
+
+def fetch_us_peer_bundle() -> dict[str, Any]:
+    """Fetch Nasdaq + S&P 500 peer quotes in a single batch and compute liquidity-gated recommendations."""
+    all_codes = list(NASDAQ_PEER_CODES) + [c for c in SP500_PEER_CODES if c not in NASDAQ_PEER_CODES]
+    q_map = fetch_realtime_quotes(all_codes)
+
+    def _collect(codes: list[str]) -> list[dict[str, Any]]:
+        out: list[dict[str, Any]] = []
+        for c in codes:
+            if c in q_map:
+                row = dict(q_map[c])
+                row["liquid_ok"] = bool(_peer_turnover_rmb(row) >= US_PEER_MIN_TURNOVER_RMB)
+                out.append(row)
+        out.sort(key=lambda x: float(x.get("premium_pct", 999.0)))
+        return out
+
+    nq_rows = _collect(NASDAQ_PEER_CODES)
+    sp_rows = _collect(SP500_PEER_CODES)
+    recs: dict[str, Any] = {}
+    rec_nq = recommend_us_peer_replacement("sh513100", nq_rows)
+    if rec_nq:
+        recs["sh513100"] = rec_nq
+    rec_sp = recommend_us_peer_replacement("sh513500", sp_rows)
+    if rec_sp:
+        recs["sh513500"] = rec_sp
+    return {
+        "min_turnover_yi": round(US_PEER_MIN_TURNOVER_RMB / 1e8, 2),
+        "peers": nq_rows,
+        "sp500_peers": sp_rows,
+        "recommendations": recs,
+    }
 
 
 def load_market_panel(

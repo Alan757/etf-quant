@@ -409,6 +409,9 @@ def generate_dashboard() -> str:
         "paper": {
             "snapshots": latest_snaps,
             "nasdaq_peers": nasdaq_peers.get("peers", []),
+            "sp500_peers": nasdaq_peers.get("sp500_peers", []),
+            "us_peer_recommendations": nasdaq_peers.get("recommendations", {}),
+            "us_peer_min_turnover_yi": nasdaq_peers.get("min_turnover_yi", 1.0),
         },
         "multi_paper": {
             "initial_capital": INITIAL_PAPER_CAPITAL,
@@ -766,9 +769,9 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     </div>
 
     <details class="card drawer-card">
-      <summary>📡 辅助行情：主流纳指 ETF 溢价率比价 &amp; 14 只监控 ETF 尾盘快照</summary>
+      <summary>📡 辅助行情：主流纳指 / 标普500 ETF 溢价率比价 &amp; 14 只监控 ETF 尾盘快照</summary>
       <div class="drawer-body">
-        <div style="font-size:0.86rem;font-weight:600;margin-bottom:8px;color:#e2e8f0;">主流纳指 ETF 实时溢价率比价（优先选溢价最低的替代品）</div>
+        <div style="font-size:0.86rem;font-weight:600;margin-bottom:8px;color:#e2e8f0;">主流美股 ETF 实时溢价率比价（严控日成交 ≥1.0亿，优先选流动达标的最低溢价替代品）</div>
         <div class="table-wrap" id="nasdaq-peers-table" style="margin-bottom:16px;"></div>
         <div style="font-size:0.86rem;font-weight:600;margin-bottom:8px;color:#e2e8f0;">全部监控 ETF 最新尾盘盘面快照（含买一 / 卖一 / 溢价率）</div>
         <div class="table-wrap" id="snapshots-table"></div>
@@ -1648,23 +1651,44 @@ function renderPaperSection() {
   renderMpDecisions();
 
   const p = DATA.paper;
-  if (!p.nasdaq_peers || p.nasdaq_peers.length === 0) {
-    document.getElementById("nasdaq-peers-table").innerHTML = `<div class="empty-msg">暂无纳指比价数据</div>`;
-  } else {
-    document.getElementById("nasdaq-peers-table").innerHTML = `<table>
-      <thead><tr><th>代码</th><th>名称</th><th class="num">现价</th><th class="num">实时估值(IOPV)</th><th class="num">实时溢价率</th><th class="num">成交额(万)</th><th>建议</th></tr></thead>
-      <tbody>${p.nasdaq_peers.map((q, idx) => {
-        const isMin = idx === 0;
-        const badge = Number(q.premium_pct) > 12.0 ? '<span class="pos">溢价过高(已限购)</span>' : (isMin ? '<span class="good">当前最低溢价</span>' : '可选');
+  const minTurnYi = Number(p.us_peer_min_turnover_yi || 1.0);
+  const minTurnWan = minTurnYi * 10000;
+  const renderPeerTable = (title, list) => {
+    if (!list || list.length === 0) return "";
+    let bestCode = null;
+    for (const q of list) {
+      const prem = Number(q.premium_pct);
+      const tWan = Number(q.turnover_wan || 0);
+      if (tWan >= minTurnWan && Number.isFinite(prem) && prem > -15 && prem < 35) {
+        bestCode = q.code;
+        break;
+      }
+    }
+    return `<div style="font-size:0.8rem;font-weight:600;color:#93c5fd;margin:6px 0 4px 0;">${title}（流动门禁 ≥${minTurnYi.toFixed(1)}亿）</div>
+      <table style="margin-bottom:12px;">
+      <thead><tr><th>代码</th><th>名称</th><th class="num">现价</th><th class="num">实时估值(IOPV)</th><th class="num">实时溢价率</th><th class="num">成交额(亿)</th><th>建议</th></tr></thead>
+      <tbody>${list.map(q => {
+        const prem = Number(q.premium_pct);
+        const tWan = Number(q.turnover_wan || 0);
+        const tYi = (tWan / 10000).toFixed(2);
+        const liqOk = tWan >= minTurnWan;
+        const isBest = bestCode && q.code === bestCode;
+        const badge = !liqOk
+          ? `<span class="warn">流动性不足(&lt;${minTurnYi.toFixed(1)}亿·禁替)</span>`
+          : (isBest ? '<span class="good">★ 推荐最低溢价(流动达标)</span>' : (prem > 14.0 ? '<span class="pos">溢价偏高</span>' : '可选(流动达标)'));
         return `<tr>
           <td>${q.code}</td><td>${q.name}</td><td class="num">${Number(q.price).toFixed(3)}</td>
           <td class="num">${Number(q.iopv).toFixed(4)}</td>
-          <td class="num ${isMin ? 'good' : 'warn'}">${Number(q.premium_pct).toFixed(2)}%</td>
-          <td class="num">${Number(q.turnover_wan).toFixed(0)}</td>
+          <td class="num ${isBest ? 'good' : (liqOk ? '' : 'warn')}">${prem.toFixed(2)}%</td>
+          <td class="num ${liqOk ? '' : 'warn'}">${tYi}</td>
           <td>${badge}</td>
         </tr>`;
       }).join("")}</tbody></table>`;
-  }
+  };
+  const peerParts = [];
+  if (p.nasdaq_peers && p.nasdaq_peers.length > 0) peerParts.push(renderPeerTable("纳指 100 同类比价", p.nasdaq_peers));
+  if (p.sp500_peers && p.sp500_peers.length > 0) peerParts.push(renderPeerTable("标普 500 同类比价", p.sp500_peers));
+  document.getElementById("nasdaq-peers-table").innerHTML = peerParts.length > 0 ? peerParts.join("") : `<div class="empty-msg">暂无美股 ETF 比价数据</div>`;
 
   if (!p.snapshots || p.snapshots.length === 0) {
     document.getElementById("snapshots-table").innerHTML = `<div class="empty-msg">暂无行情快照</div>`;
