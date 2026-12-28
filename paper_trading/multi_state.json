@@ -1,32 +1,32 @@
 {
   "initial_capital": 100000.0,
   "start_date": "2026-12-18",
-  "last_run_date": "2026-12-25",
+  "last_run_date": "2026-12-28",
   "bench_state": {
     "bench_513100": {
       "base_px": 2.145,
-      "prev_val": 104615.38,
+      "prev_val": 103263.4,
       "peak_val": 104615.38
     },
     "bench_513500": {
       "base_px": 2.52,
-      "prev_val": 103492.06,
+      "prev_val": 102817.46,
       "peak_val": 103492.06
     },
     "bench_510300": {
       "base_px": 4.078,
-      "prev_val": 97940.17,
+      "prev_val": 97474.25,
       "peak_val": 100000.0
     },
     "bench_515180": {
       "base_px": 1.382,
-      "prev_val": 100361.79,
-      "peak_val": 100506.51
+      "prev_val": 100578.87,
+      "peak_val": 100578.87
     },
     "bench_ixic": {
       "base_px": 24888.18,
-      "prev_val": 100565.65,
-      "peak_val": 100565.65
+      "prev_val": 101201.25,
+      "peak_val": 101201.25
     }
   },
   "accounts": {
@@ -39,18 +39,18 @@
           "name": "标普500ETF",
           "shares": 23200,
           "avg_cost": 2.5533,
-          "last_price": 2.608
+          "last_price": 2.591
         },
         "sh510880": {
           "code": "sh510880",
           "name": "红利ETF",
           "shares": 11500,
           "avg_cost": 3.4843,
-          "last_price": 3.474
+          "last_price": 3.491
         }
       },
       "peak_equity": 101213.9,
-      "prev_equity": 101213.9,
+      "prev_equity": 101015.0,
       "last_regime": "HEAVY",
       "last_target_weights": {
         "sh510880": 0.4,
@@ -67,18 +67,18 @@
           "name": "标普500ETF",
           "shares": 29300,
           "avg_cost": 2.5213,
-          "last_price": 2.608
+          "last_price": 2.591
         },
         "sh510880": {
           "code": "sh510880",
           "name": "红利ETF",
           "shares": 7700,
           "avg_cost": 3.4743,
-          "last_price": 3.474
+          "last_price": 3.491
         }
       },
       "peak_equity": 103343.37,
-      "prev_equity": 103343.37,
+      "prev_equity": 102976.17,
       "last_regime": "HEAVY",
       "last_target_weights": {
         "sh510880": 0.26,
@@ -95,16 +95,16 @@
           "name": "中证红利ETF",
           "shares": 36100,
           "avg_cost": 1.3848,
-          "last_price": 1.387
+          "last_price": 1.39
         }
       },
       "peak_equity": 100227.32,
-      "prev_equity": 99991.55,
+      "prev_equity": 100099.85,
       "last_regime": "BASE",
       "last_target_weights": {
         "sh515180": 0.5
       },
-      "last_reason": "S15目标=50% 515180 | PE-TTM=9.08 | 拥挤分位=80% (基准日:2026-12-24, 实盘:2026-12-25)"
+      "last_reason": "S15目标=50% 515180 | PE-TTM=9.18 | 拥挤分位=85% (基准日:2026-12-25, 实盘:2026-12-28)"
     },
     "ah_div20": {
       "initial_capital": 100000.0,
@@ -115,32 +115,32 @@
           "name": "招商银行",
           "shares": 700,
           "avg_cost": 42.7843,
-          "last_price": 44.1
+          "last_price": 44.16
         },
         "sh600887": {
           "code": "sh600887",
           "name": "伊利股份",
           "shares": 800,
           "avg_cost": 33.9034,
-          "last_price": 34.15
+          "last_price": 33.94
         },
         "sh600919": {
           "code": "sh600919",
           "name": "江苏银行",
           "shares": 1800,
           "avg_cost": 13.4013,
-          "last_price": 13.44
+          "last_price": 13.37
         },
         "sz000333": {
           "code": "sz000333",
           "name": "美的集团",
           "shares": 200,
           "avg_cost": 93.3093,
-          "last_price": 95.71
+          "last_price": 95.34
         }
       },
       "peak_equity": 101668.02,
-      "prev_equity": 101668.02,
+      "prev_equity": 101342.02,
       "last_regime": "HOLD",
       "last_target_weights": {
         "sh600919": 0.2249,
@@ -148,7 +148,7 @@
         "sz000333": 0.2204,
         "sh600036": 0.2945
       },
-      "last_reason": "V5+鳄鱼两精华[20d] Top4均息=4.30% | 广度=95%(满仓) | 池下行波动=4.76%(波动正常) | 中债10Y=1.54% | 距下次月度调仓4天",
+      "last_reason": "V5+鳄鱼两精华[20d] Top4均息=4.31% | 广度=95%(满仓) | 池下行波动=3.90%(波动正常) | 中债10Y=1.55% | 距下次月度调仓3天",
       "credited_dividends": []
     },
     "hs300_div20": {
@@ -160,7 +160,7 @@
           "name": "格力电器",
           "shares": 900,
           "avg_cost": 39.574,
-          "last_price": 39.62,
+          "last_price": 39.42,
           "lots": [
             {
               "buy_date": "2026-12-18",
@@ -174,7 +174,7 @@
           "name": "成都银行",
           "shares": 1400,
           "avg_cost": 20.7921,
-          "last_price": 21.24,
+          "last_price": 21.38,
           "lots": [
             {
               "buy_date": "2026-12-18",
@@ -188,7 +188,7 @@
           "name": "美的集团",
           "shares": 200,
           "avg_cost": 93.3093,
-          "last_price": 95.71,
+          "last_price": 95.34,
           "lots": [
             {
               "buy_date": "2026-12-18",
@@ -202,7 +202,7 @@
           "name": "山西汾酒",
           "shares": 100,
           "avg_cost": 149.0149,
-          "last_price": 153.15,
+          "last_price": 153.72,
           "lots": [
             {
               "buy_date": "2026-12-18",
@@ -213,7 +213,7 @@
         }
       },
       "peak_equity": 101562.16,
-      "prev_equity": 101562.16,
+      "prev_equity": 101561.16,
       "last_regime": "HOLD",
       "last_target_weights": {
         "sh601838": 0.2721,
@@ -221,49 +221,32 @@
         "sz000333": 0.2491,
         "sz000651": 0.3528
       },
-      "last_reason": "HS300-Pro[2026-05] Top4均息=5.75% | 250d回撤=+0.00% | 20d下行波动=5.29%(满仓) | 距下次调仓14天",
+      "last_reason": "HS300-Pro[2026-05] Top4均息=5.75% | 250d回撤=+0.00% | 20d下行波动=5.02%(满仓) | 距下次调仓13天",
       "credited_dividends": []
     }
   },
-  "updated_at_bjt": "2026-12-25 14:44:32",
+  "updated_at_bjt": "2026-12-28 14:40:43",
   "last_quote_source": "tencent",
   "combo_state": {
-    "prev_val": 102505.72,
+    "prev_val": 102159.1,
     "peak_val": 102505.72,
     "imbalance_active": false,
-    "leg_m4": 51671.71,
-    "leg_ah": 50834.0
+    "leg_m4": 51488.12,
+    "leg_ah": 50670.98
   },
   "combo_v2_state": {
-    "prev_val": 102452.7,
+    "prev_val": 102268.6,
     "peak_val": 102452.7,
     "imbalance_active": false,
-    "leg_m4": 51671.65,
-    "leg_hs300": 50781.05
+    "leg_m4": 51488.06,
+    "leg_hs300": 50780.54
   },
   "last_data_health": {
-    "ok": false,
-    "urgent_send": true,
-    "urgent_count": 1,
-    "warn_count": 1,
-    "issues": [
-      {
-        "severity": "ERROR",
-        "component": "hs300_kline",
-        "title": "策略⑥ 个股日K线更新失败(5只)",
-        "detail": "影响标的: sh601225, sh601166, sh600027, sh603369, sh600600；已回退本地旧缓存（示例: sh601225 K线在线刷新失败(HTTP request failed after 2 retries: https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=sh6012)，）",
-        "urgent": true,
-        "count": 5
-      },
-      {
-        "severity": "WARN",
-        "component": "us_ixic",
-        "title": "纳斯达克综指(IXIC)历史更新失败",
-        "detail": "us.IXIC 刷新失败(HTTP request failed after 2 retries: https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=us.IXI)；已回退缓存(2026-12-23)",
-        "urgent": false,
-        "count": 1
-      }
-    ],
-    "summary_line": "存在 1 项紧急异常、1 项一般提示"
+    "ok": true,
+    "urgent_send": false,
+    "urgent_count": 0,
+    "warn_count": 0,
+    "issues": [],
+    "summary_line": "全部数据源更新正常"
   }
 }
