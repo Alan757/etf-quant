@@ -769,9 +769,9 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     </div>
 
     <details class="card drawer-card">
-      <summary>📡 辅助行情：主流纳指 / 标普500 ETF 溢价率比价 &amp; 14 只监控 ETF 尾盘快照</summary>
+      <summary>📡 辅助行情：标普500 平替溢价对比 (513500 vs 513650) &amp; 14 只监控 ETF 尾盘快照</summary>
       <div class="drawer-body">
-        <div style="font-size:0.86rem;font-weight:600;margin-bottom:8px;color:#e2e8f0;">主流美股 ETF 实时溢价率比价（严控日成交 ≥1.0亿，优先选流动达标的最低溢价替代品）</div>
+        <div style="font-size:0.86rem;font-weight:600;margin-bottom:8px;color:#e2e8f0;">标普 500 实时溢价对比（仅保留经反过拟合验证的 513500 vs 513650，严控日成交 ≥1.0亿）</div>
         <div class="table-wrap" id="nasdaq-peers-table" style="margin-bottom:16px;"></div>
         <div style="font-size:0.86rem;font-weight:600;margin-bottom:8px;color:#e2e8f0;">全部监控 ETF 最新尾盘盘面快照（含买一 / 卖一 / 溢价率）</div>
         <div class="table-wrap" id="snapshots-table"></div>
@@ -1686,9 +1686,8 @@ function renderPaperSection() {
       }).join("")}</tbody></table>`;
   };
   const peerParts = [];
-  if (p.nasdaq_peers && p.nasdaq_peers.length > 0) peerParts.push(renderPeerTable("纳指 100 同类比价", p.nasdaq_peers));
-  if (p.sp500_peers && p.sp500_peers.length > 0) peerParts.push(renderPeerTable("标普 500 同类比价", p.sp500_peers));
-  document.getElementById("nasdaq-peers-table").innerHTML = peerParts.length > 0 ? peerParts.join("") : `<div class="empty-msg">暂无美股 ETF 比价数据</div>`;
+  if (p.sp500_peers && p.sp500_peers.length > 0) peerParts.push(renderPeerTable("标普 500 实盘平替对比 (513500 vs 513650)", p.sp500_peers));
+  document.getElementById("nasdaq-peers-table").innerHTML = peerParts.length > 0 ? peerParts.join("") : `<div class="empty-msg">暂无标普 500 对比数据</div>`;
 
   if (!p.snapshots || p.snapshots.length === 0) {
     document.getElementById("snapshots-table").innerHTML = `<div class="empty-msg">暂无行情快照</div>`;

@@ -186,48 +186,60 @@ class TestM4V2AndStructureCharts(unittest.TestCase):
         from etf_quant.paper_trader import build_notification_email
         from scripts.run_daily_paper import _build_replay_result_for_test
 
-        # 1) Config constants
-        self.assertIn("sz159513", NASDAQ_PEER_CODES)
-        self.assertIn("sh513650", SP500_PEER_CODES)
+        # 1) Config constants: only verified sh513500 <-> sh513650 retained
+        self.assertEqual(NASDAQ_PEER_CODES, [])
+        self.assertEqual(SP500_PEER_CODES, ["sh513500", "sh513650"])
         self.assertEqual(US_PEER_MIN_TURNOVER_RMB, 1.0e8)
 
-        # 2) Liquidity gate rejects cheaper illiquid ETF (<1.0亿) & picks cheapest liquid ETF (>=1.0亿)
-        sp_rows = [
-            {"code": "sz159655", "symbol": "159655", "name": "标普ETF华夏", "price": 1.99, "up_limit": 2.19, "premium_pct": 8.20, "turnover_rmb": 7.6e7},
-            {"code": "sh513650", "symbol": "513650", "name": "标普500ETF南方", "price": 1.96, "up_limit": 2.15, "premium_pct": 9.15, "turnover_rmb": 3.17e8},
-            {"code": "sh513500", "symbol": "513500", "name": "标普500ETF博时", "price": 2.61, "up_limit": 2.87, "premium_pct": 10.94, "turnover_rmb": 1.72e8},
+        # 2a) Liquid 513650 cheaper by >= 0.5% -> recommended
+        sp_rows_ok = [
+            {"code": "sh513650", "symbol": "513650", "name": "标普500ETF南方", "price": 1.96, "up_limit": 2.15, "premium_pct": 7.72, "turnover_rmb": 3.74e8},
+            {"code": "sh513500", "symbol": "513500", "name": "标普500ETF博时", "price": 2.59, "up_limit": 2.85, "premium_pct": 10.01, "turnover_rmb": 1.60e8},
         ]
-        rec_sp = recommend_us_peer_replacement("sh513500", sp_rows)
+        rec_sp = recommend_us_peer_replacement("sh513500", sp_rows_ok)
         self.assertIsNotNone(rec_sp)
         assert rec_sp is not None
         self.assertEqual(rec_sp["best_code"], "sh513650")
         self.assertTrue(rec_sp["recommend_replace"])
-        self.assertAlmostEqual(rec_sp["save_pct"], 1.79, places=2)
-        self.assertEqual(len(rec_sp["blocked_illiquid"]), 1)
-        self.assertEqual(rec_sp["blocked_illiquid"][0]["code"], "sz159655")
+        self.assertAlmostEqual(rec_sp["save_pct"], 2.29, places=2)
+        self.assertEqual(rec_sp["switch_min_save_pct"], 1.5)
+        self.assertEqual(rec_sp["blocked_illiquid"], [])
 
-        # 3) Up-limit guard & extreme/NaN premium guard
-        nq_rows = [
-            {"code": "sh513110", "symbol": "513110", "name": "纳指ETF华泰柏瑞", "price": 2.485, "up_limit": 2.490, "premium_pct": 15.67, "turnover_rmb": 1.67e8},  # locked near limit-up
-            {"code": "sz159513", "symbol": "159513", "name": "纳指100ETF大成", "price": 1.809, "up_limit": 1.990, "premium_pct": 36.50, "turnover_rmb": 2.41e8},  # >= 35% invalid
-            {"code": "sz159632", "symbol": "159632", "name": "纳斯达克ETF华安", "price": 2.486, "up_limit": 2.734, "premium_pct": float("nan"), "turnover_rmb": 2.07e8},  # NaN
-            {"code": "sh513300", "symbol": "513300", "name": "纳斯达克ETF华夏", "price": 2.765, "up_limit": 3.045, "premium_pct": 18.84, "turnover_rmb": 3.66e8},  # valid & liquid
-            {"code": "sh513100", "symbol": "513100", "name": "纳指ETF国泰", "price": 2.249, "up_limit": 2.463, "premium_pct": 20.33, "turnover_rmb": 5.32e8},
+        # 2b) Illiquid 513650 (<1.0亿) -> blocked into blocked_illiquid, falls back to 513500
+        sp_rows_illiquid = [
+            {"code": "sh513650", "symbol": "513650", "name": "标普500ETF南方", "price": 1.96, "up_limit": 2.15, "premium_pct": 7.50, "turnover_rmb": 0.72e8},
+            {"code": "sh513500", "symbol": "513500", "name": "标普500ETF博时", "price": 2.59, "up_limit": 2.85, "premium_pct": 10.01, "turnover_rmb": 1.60e8},
         ]
-        rec_nq = recommend_us_peer_replacement("sh513100", nq_rows)
-        self.assertIsNotNone(rec_nq)
-        assert rec_nq is not None
-        self.assertEqual(rec_nq["best_code"], "sh513300")
-        self.assertAlmostEqual(rec_nq["save_pct"], 1.49, places=2)
-        self.assertEqual(rec_nq["switch_min_save_pct"], 2.0)
+        rec_blk = recommend_us_peer_replacement("sh513500", sp_rows_illiquid)
+        self.assertIsNotNone(rec_blk)
+        assert rec_blk is not None
+        self.assertEqual(rec_blk["best_code"], "sh513500")
+        self.assertFalse(rec_blk["recommend_replace"])
+        self.assertEqual(len(rec_blk["blocked_illiquid"]), 1)
+        self.assertEqual(rec_blk["blocked_illiquid"][0]["code"], "sh513650")
 
-        # 4) Email integration: shows tip when M4 holds 513500; zero noise when M4 holds 511360/518880
+        # 3) Up-limit / extreme / NaN premium guards on 513650
+        for bad_row in [
+            {"code": "sh513650", "symbol": "513650", "name": "标普500ETF南方", "price": 2.145, "up_limit": 2.150, "premium_pct": 7.50, "turnover_rmb": 3.0e8},  # near limit-up
+            {"code": "sh513650", "symbol": "513650", "name": "标普500ETF南方", "price": 1.96, "up_limit": 2.15, "premium_pct": 36.50, "turnover_rmb": 3.0e8},   # >= 35% invalid
+            {"code": "sh513650", "symbol": "513650", "name": "标普500ETF南方", "price": 1.96, "up_limit": 2.15, "premium_pct": float("nan"), "turnover_rmb": 3.0e8},
+        ]:
+            rec_bad = recommend_us_peer_replacement(
+                "sh513500",
+                [bad_row, {"code": "sh513500", "symbol": "513500", "name": "标普500ETF博时", "price": 2.59, "up_limit": 2.85, "premium_pct": 10.01, "turnover_rmb": 1.60e8}],
+            )
+            self.assertIsNotNone(rec_bad)
+            assert rec_bad is not None
+            self.assertEqual(rec_bad["best_code"], "sh513500")
+            self.assertFalse(rec_bad["recommend_replace"])
+
+        # 4) Email integration: shows tip when M4 holds 513500; zero noise when M4 holds 513100 (Nasdaq!) or 511360
         replay = _build_replay_result_for_test()
         us_peers_mock = {
             "min_turnover_yi": 1.0,
-            "peers": nq_rows,
-            "sp500_peers": sp_rows,
-            "recommendations": {"sh513100": rec_nq, "sh513500": rec_sp},
+            "peers": [],
+            "sp500_peers": sp_rows_ok,
+            "recommendations": {"sh513500": rec_sp},
         }
         replay_sp = dict(replay)
         replay_sp["us_peers"] = us_peers_mock
@@ -240,27 +252,29 @@ class TestM4V2AndStructureCharts(unittest.TestCase):
             "trades": [],
         }
         _, txt_sp, html_sp = build_notification_email(replay_sp)
-        self.assertIn("② 美股低溢价平替", txt_sp)
+        self.assertIn("② 标普500低溢价平替", txt_sp)
         self.assertIn("513650", txt_sp)
-        self.assertIn("1.79%", txt_sp)
-        self.assertIn("sz159655"[2:], txt_sp)
-        self.assertIn("② 美股低溢价平替", html_sp)
+        self.assertIn("2.29%", txt_sp)
+        self.assertIn("② 标普500低溢价平替", html_sp)
         self.assertIn("513650", html_sp)
-        self.assertIn("1.79%", html_sp)
+        self.assertIn("2.29%", html_sp)
 
-        replay_bond = dict(replay)
-        replay_bond["us_peers"] = us_peers_mock
-        replay_bond["summary_by_strat"] = dict(replay["summary_by_strat"])
-        replay_bond["summary_by_strat"]["m4_weekly"] = {
-            **replay["summary_by_strat"]["m4_weekly"],
-            "actual_holding": "短融ETF(511360) 100%",
-            "actual_detail": "短融ETF(511360) 100%",
-            "target_weights": {"sh511360": 1.0},
-            "trades": [],
-        }
-        _, txt_b, html_b = build_notification_email(replay_bond)
-        self.assertNotIn("② 美股低溢价平替", txt_b)
-        self.assertNotIn("② 美股低溢价平替", html_b)
+        for quiet_code, quiet_label in [("sh513100", "纳指ETF(513100) 97%"), ("sh511360", "短融ETF(511360) 100%")]:
+            replay_q = dict(replay)
+            replay_q["us_peers"] = us_peers_mock
+            replay_q["summary_by_strat"] = dict(replay["summary_by_strat"])
+            replay_q["summary_by_strat"]["m4_weekly"] = {
+                **replay["summary_by_strat"]["m4_weekly"],
+                "actual_holding": quiet_label,
+                "actual_detail": quiet_label,
+                "target_weights": {quiet_code: 0.97},
+                "trades": [],
+            }
+            _, txt_q, html_q = build_notification_email(replay_q)
+            self.assertNotIn("② 标普500低溢价平替", txt_q)
+            self.assertNotIn("② 标普500低溢价平替", html_q)
+            self.assertNotIn("② 美股低溢价平替", txt_q)
+            self.assertNotIn("② 美股低溢价平替", html_q)
 
 
 if __name__ == "__main__":

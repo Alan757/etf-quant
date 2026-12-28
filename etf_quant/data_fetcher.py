@@ -1054,7 +1054,7 @@ def recommend_us_peer_replacement(
     sw_th = (
         float(switch_min_save_pct)
         if switch_min_save_pct is not None
-        else (US_PEER_NQ_SWITCH_MIN_SAVE_PCT if anchor_code == "sh513100" else US_PEER_SP_SWITCH_MIN_SAVE_PCT)
+        else US_PEER_SP_SWITCH_MIN_SAVE_PCT
     )
     anchor = next((r for r in peers if str(r.get("code", "")) == anchor_code), None)
     if not anchor:
@@ -1125,7 +1125,9 @@ def recommend_us_peer_replacement(
 
 
 def fetch_nasdaq_peer_quotes() -> list[dict]:
-    """Fetch live quotes for major Nasdaq ETFs sorted ascending by premium_pct."""
+    """Fetch live quotes for Nasdaq peers (disabled after 2026-12-28 anti-overfitting audit)."""
+    if not NASDAQ_PEER_CODES:
+        return []
     q_map = fetch_realtime_quotes(NASDAQ_PEER_CODES)
     rows = []
     for c in NASDAQ_PEER_CODES:
@@ -1151,9 +1153,8 @@ def fetch_sp500_peer_quotes() -> list[dict]:
 
 
 def fetch_us_peer_bundle() -> dict[str, Any]:
-    """Fetch Nasdaq + S&P 500 peer quotes in a single batch and compute liquidity-gated recommendations."""
-    all_codes = list(NASDAQ_PEER_CODES) + [c for c in SP500_PEER_CODES if c not in NASDAQ_PEER_CODES]
-    q_map = fetch_realtime_quotes(all_codes)
+    """Fetch verified S&P 500 peer quotes (sh513500 vs sh513650) and compute liquidity-gated recommendation."""
+    q_map = fetch_realtime_quotes(list(SP500_PEER_CODES))
 
     def _collect(codes: list[str]) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
@@ -1165,18 +1166,14 @@ def fetch_us_peer_bundle() -> dict[str, Any]:
         out.sort(key=lambda x: float(x.get("premium_pct", 999.0)))
         return out
 
-    nq_rows = _collect(NASDAQ_PEER_CODES)
     sp_rows = _collect(SP500_PEER_CODES)
     recs: dict[str, Any] = {}
-    rec_nq = recommend_us_peer_replacement("sh513100", nq_rows)
-    if rec_nq:
-        recs["sh513100"] = rec_nq
     rec_sp = recommend_us_peer_replacement("sh513500", sp_rows)
     if rec_sp:
         recs["sh513500"] = rec_sp
     return {
         "min_turnover_yi": round(US_PEER_MIN_TURNOVER_RMB / 1e8, 2),
-        "peers": nq_rows,
+        "peers": [],
         "sp500_peers": sp_rows,
         "recommendations": recs,
     }

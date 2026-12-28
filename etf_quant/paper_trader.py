@@ -1579,7 +1579,7 @@ def _build_m4_us_peer_advice(
     m4_summary: dict[str, Any] | None,
     us_peers: dict[str, Any] | None,
 ) -> tuple[list[str], str]:
-    """Build concise plain-text and HTML liquidity-gated US ETF peer replacement tips for Strategy ②."""
+    """Build concise plain-text and HTML liquidity-gated S&P 500 peer replacement tip (sh513500 -> sh513650)."""
     if not m4_summary or not us_peers:
         return [], ""
     tw = m4_summary.get("target_weights") or {}
@@ -1590,63 +1590,59 @@ def _build_m4_us_peer_advice(
         ]
     )
     trade_codes = {str(tr.get("code", "")) for tr in (m4_summary.get("trades") or [])}
-    active_anchors: list[str] = []
-    for ac in ("sh513100", "sh513500"):
-        sym = ac[2:]
-        if float(tw.get(ac, 0.0) or 0.0) >= 0.01 or ac in trade_codes or sym in txt_blob:
-            active_anchors.append(ac)
-    if not active_anchors:
+    ac = "sh513500"
+    sym = ac[2:]
+    if not (float(tw.get(ac, 0.0) or 0.0) >= 0.01 or ac in trade_codes or sym in txt_blob):
         return [], ""
 
     recs_map = us_peers.get("recommendations") or {}
     t_out: list[str] = []
     h_items: list[str] = []
-    for ac in active_anchors:
-        rec = recs_map.get(ac)
-        if not rec:
-            peer_list = us_peers.get("peers", []) if ac == "sh513100" else us_peers.get("sp500_peers", [])
-            rec = recommend_us_peer_replacement(ac, list(peer_list or []))
-        if not rec:
-            continue
-        min_yi = float(rec.get("min_turnover_yi", round(US_PEER_MIN_TURNOVER_RMB / 1e8, 2)))
-        sw_th = float(rec.get("switch_min_save_pct", 2.0 if ac == "sh513100" else 1.5))
-        anc_sym = ac[2:]
-        blocked = rec.get("blocked_illiquid") or []
-        blk_t = (
-            " | 已拦截流动性不足(<"
-            + f"{min_yi:.1f}亿): "
-            + "、".join(f"{b['code'][2:]}({b['premium_pct']:+.2f}%·{b['turnover_yi']:.2f}亿)" for b in blocked[:2])
-            if blocked
-            else ""
+    rec = recs_map.get(ac)
+    if not rec:
+        peer_list = us_peers.get("sp500_peers", [])
+        rec = recommend_us_peer_replacement(ac, list(peer_list or []))
+    if not rec:
+        return [], ""
+    min_yi = float(rec.get("min_turnover_yi", round(US_PEER_MIN_TURNOVER_RMB / 1e8, 2)))
+    sw_th = float(rec.get("switch_min_save_pct", 1.5))
+    anc_sym = ac[2:]
+    blocked = rec.get("blocked_illiquid") or []
+    blk_t = (
+        " | 已拦截流动性不足(<"
+        + f"{min_yi:.1f}亿): "
+        + "、".join(f"{b['code'][2:]}({b['premium_pct']:+.2f}%·{b['turnover_yi']:.2f}亿)" for b in blocked[:2])
+        if blocked
+        else ""
+    )
+    blk_h = (
+        f' <span style="color:#64748b;">（已拦截流动性不足 &lt;{min_yi:.1f}亿：'
+        + html.escape("、".join(f"{b['code'][2:]} {b['premium_pct']:+.2f}%/{b['turnover_yi']:.2f}亿" for b in blocked[:2]))
+        + "）</span>"
+        if blocked
+        else ""
+    )
+    if rec.get("recommend_replace"):
+        t_out.append(
+            f"  💡 ② 标普500低溢价平替（严控成交 ≥{min_yi:.1f}亿）：标尺 {anc_sym} {rec['anchor_name']}({rec['anchor_prem_pct']:+.2f}%) "
+            f"→ 新买入推荐买同指数 {rec['best_symbol']} {rec['best_name']}({rec['best_prem_pct']:+.2f}%，立省 {rec['save_pct']:.2f}% · 成交 {rec['best_turn_yi']:.2f}亿)；"
+            f"已持同指数仅在更便宜 ≥{sw_th:.1f}% 且成交 ≥{min_yi:.1f}亿时切换。{blk_t}"
         )
-        blk_h = (
-            f' <span style="color:#64748b;">（已拦截流动性不足 &lt;{min_yi:.1f}亿：'
-            + html.escape("、".join(f"{b['code'][2:]} {b['premium_pct']:+.2f}%/{b['turnover_yi']:.2f}亿" for b in blocked[:2]))
-            + "）</span>"
-            if blocked
-            else ""
+        h_items.append(
+            f'<div><b>💡 ② 标普500低溢价平替（严控成交 ≥{min_yi:.1f}亿）：</b>'
+            f'标尺 <b>{html.escape(anc_sym)} {html.escape(str(rec["anchor_name"]))}</b>({rec["anchor_prem_pct"]:+.2f}%) → '
+            f'新买入推荐买同指数 <b style="color:#15803d;">{html.escape(str(rec["best_symbol"]))} {html.escape(str(rec["best_name"]))}</b>'
+            f'({rec["best_prem_pct"]:+.2f}%，立省 <b>{rec["save_pct"]:.2f}%</b> · 成交 {rec["best_turn_yi"]:.2f}亿)；'
+            f'已持同指数仅在更便宜 ≥{sw_th:.1f}% 且成交 ≥{min_yi:.1f}亿时切换。{blk_h}</div>'
         )
-        if rec.get("recommend_replace"):
-            t_out.append(
-                f"  💡 ② 美股低溢价平替（严控成交 ≥{min_yi:.1f}亿）：标尺 {anc_sym} {rec['anchor_name']}({rec['anchor_prem_pct']:+.2f}%) "
-                f"→ 新买入推荐买同指数 {rec['best_symbol']} {rec['best_name']}({rec['best_prem_pct']:+.2f}%，立省 {rec['save_pct']:.2f}% · 成交 {rec['best_turn_yi']:.2f}亿)；"
-                f"已持同指数仅在更便宜 ≥{sw_th:.1f}% 且成交 ≥{min_yi:.1f}亿时切换。{blk_t}"
-            )
-            h_items.append(
-                f'<div><b>💡 ② 美股低溢价平替（严控成交 ≥{min_yi:.1f}亿）：</b>'
-                f'标尺 <b>{html.escape(anc_sym)} {html.escape(str(rec["anchor_name"]))}</b>({rec["anchor_prem_pct"]:+.2f}%) → '
-                f'新买入推荐买同指数 <b style="color:#15803d;">{html.escape(str(rec["best_symbol"]))} {html.escape(str(rec["best_name"]))}</b>'
-                f'({rec["best_prem_pct"]:+.2f}%，立省 <b>{rec["save_pct"]:.2f}%</b> · 成交 {rec["best_turn_yi"]:.2f}亿)；'
-                f'已持同指数仅在更便宜 ≥{sw_th:.1f}% 且成交 ≥{min_yi:.1f}亿时切换。{blk_h}</div>'
-            )
-        else:
-            t_out.append(
-                f"  💡 ② 美股低溢价平替（严控成交 ≥{min_yi:.1f}亿）：当前标尺 {anc_sym} {rec['anchor_name']}({rec['anchor_prem_pct']:+.2f}%) 已是达标流动池最优，无需平替。{blk_t}"
-            )
-            h_items.append(
-                f'<div><b>💡 ② 美股低溢价平替（严控成交 ≥{min_yi:.1f}亿）：</b>'
-                f'当前标尺 <b>{html.escape(anc_sym)} {html.escape(str(rec["anchor_name"]))}</b>({rec["anchor_prem_pct"]:+.2f}%) 已是达标流动池最优，无需平替。{blk_h}</div>'
-            )
+    else:
+        t_out.append(
+            f"  💡 ② 标普500低溢价平替（严控成交 ≥{min_yi:.1f}亿）：当前标尺 {anc_sym} {rec['anchor_name']}({rec['anchor_prem_pct']:+.2f}%) 已是达标流动池最优，无需平替。{blk_t}"
+        )
+        h_items.append(
+            f'<div><b>💡 ② 标普500低溢价平替（严控成交 ≥{min_yi:.1f}亿）：</b>'
+            f'当前标尺 <b>{html.escape(anc_sym)} {html.escape(str(rec["anchor_name"]))}</b>({rec["anchor_prem_pct"]:+.2f}%) 已是达标流动池最优，无需平替。{blk_h}</div>'
+        )
     if not h_items:
         return [], ""
     html_box = (
