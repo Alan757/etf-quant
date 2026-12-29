@@ -63,19 +63,6 @@ TRADABLE_CODES: list[str] = OFFENSIVE_CODES + DEFENSIVE_CODES
 BENCHMARK_CODE = "sh510300"
 CSI_DIV_ETF_CODE = "sh515180"  # 中证红利ETF (used by S15 paper trading; NOT added to TRADABLE_CODES)
 
-# Peer US-equity ETFs for live liquidity-gated lowest-premium comparison
-# 注：2026-12-28 反证与反过拟合复核后，已移除纳指 6 选 1（sz159513 底层 NAV 年化慢 -1.16%、2025-2026 溢价分化加深回撤）
-#     及 sz159655（流动性最低跌至 0.03 亿），仅保留经结构性验证的标普500平替对 sh513500 -> sh513650。
-NASDAQ_PEER_CODES: list[str] = []
-SP500_PEER_CODES: list[str] = [
-    "sh513500",  # 标普500ETF博时 (标尺)
-    "sh513650",  # 标普500ETF南方 (经反过拟合验证唯一平替)
-]
-US_PEER_MIN_TURNOVER_RMB = 1.0e8        # 严格流动性门禁：日成交额 >= 1.0 亿元才允许作为平替标的
-US_PEER_ENTRY_MIN_SAVE_PCT = 0.50       # 新买入时至少便宜 >= 0.5% 才建议改买同类平替
-US_PEER_NQ_SWITCH_MIN_SAVE_PCT = 2.00   # 保留常量兼容旧接口
-US_PEER_SP_SWITCH_MIN_SAVE_PCT = 1.50   # 已持有标普时，同类便宜 >= 1.5% 才建议切换
-
 # Historical split dates (strict train / validation / out-of-sample)
 DATA_START_DATE = "2017-01-01"
 TRAIN_START_DATE = "2017-06-01"
