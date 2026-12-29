@@ -1,21 +1,21 @@
 {
   "initial_capital": 100000.0,
   "start_date": "2026-12-18",
-  "last_run_date": "2026-12-28",
+  "last_run_date": "2026-12-29",
   "bench_state": {
     "bench_513100": {
       "base_px": 2.145,
-      "prev_val": 103263.4,
+      "prev_val": 103682.98,
       "peak_val": 104615.38
     },
     "bench_513500": {
       "base_px": 2.52,
-      "prev_val": 102817.46,
+      "prev_val": 103253.97,
       "peak_val": 103492.06
     },
     "bench_510300": {
       "base_px": 4.078,
-      "prev_val": 97474.25,
+      "prev_val": 97768.51,
       "peak_val": 100000.0
     },
     "bench_515180": {
@@ -25,38 +25,30 @@
     },
     "bench_ixic": {
       "base_px": 24888.18,
-      "prev_val": 101201.25,
+      "prev_val": 100813.44,
       "peak_val": 101201.25
     }
   },
   "accounts": {
     "m1_daily": {
       "initial_capital": 100000.0,
-      "cash": 757.3,
+      "cash": 51.59,
       "positions": {
         "sh513500": {
           "code": "sh513500",
           "name": "标普500ETF",
-          "shares": 23200,
-          "avg_cost": 2.5533,
-          "last_price": 2.591
-        },
-        "sh510880": {
-          "code": "sh510880",
-          "name": "红利ETF",
-          "shares": 11500,
-          "avg_cost": 3.4843,
-          "last_price": 3.491
+          "shares": 38900,
+          "avg_cost": 2.5735,
+          "last_price": 2.602
         }
       },
-      "peak_equity": 101213.9,
-      "prev_equity": 101015.0,
+      "peak_equity": 101269.39,
+      "prev_equity": 101269.39,
       "last_regime": "HEAVY",
       "last_target_weights": {
-        "sh510880": 0.4,
-        "sh513500": 0.6
+        "sh513500": 1.0
       },
-      "last_reason": "M1[daily] 持仓:513500,510880(100%)"
+      "last_reason": "M1[daily] 持仓:513500,513500(100%)"
     },
     "m4_weekly": {
       "initial_capital": 100000.0,
@@ -67,18 +59,18 @@
           "name": "标普500ETF",
           "shares": 29300,
           "avg_cost": 2.5213,
-          "last_price": 2.591
+          "last_price": 2.602
         },
         "sh510880": {
           "code": "sh510880",
           "name": "红利ETF",
           "shares": 7700,
           "avg_cost": 3.4743,
-          "last_price": 3.491
+          "last_price": 3.494
         }
       },
       "peak_equity": 103343.37,
-      "prev_equity": 102976.17,
+      "prev_equity": 103321.57,
       "last_regime": "HEAVY",
       "last_target_weights": {
         "sh510880": 0.26,
@@ -104,7 +96,7 @@
       "last_target_weights": {
         "sh515180": 0.5
       },
-      "last_reason": "S15目标=50% 515180 | PE-TTM=9.18 | 拥挤分位=85% (基准日:2026-12-25, 实盘:2026-12-28)"
+      "last_reason": "S15目标=50% 515180 | PE-TTM=9.19 | 拥挤分位=86% (基准日:2026-12-28, 实盘:2026-12-29)"
     },
     "ah_div20": {
       "initial_capital": 100000.0,
@@ -115,21 +107,21 @@
           "name": "招商银行",
           "shares": 700,
           "avg_cost": 42.7843,
-          "last_price": 44.16
+          "last_price": 44.89
         },
         "sh600887": {
           "code": "sh600887",
           "name": "伊利股份",
           "shares": 800,
           "avg_cost": 33.9034,
-          "last_price": 33.94
+          "last_price": 34.18
         },
         "sh600919": {
           "code": "sh600919",
           "name": "江苏银行",
           "shares": 1800,
           "avg_cost": 13.4013,
-          "last_price": 13.37
+          "last_price": 13.76
         },
         "sz000333": {
           "code": "sz000333",
@@ -139,8 +131,8 @@
           "last_price": 95.34
         }
       },
-      "peak_equity": 101668.02,
-      "prev_equity": 101342.02,
+      "peak_equity": 102747.02,
+      "prev_equity": 102747.02,
       "last_regime": "HOLD",
       "last_target_weights": {
         "sh600919": 0.2249,
@@ -148,7 +140,7 @@
         "sz000333": 0.2204,
         "sh600036": 0.2945
       },
-      "last_reason": "V5+鳄鱼两精华[20d] Top4均息=4.31% | 广度=95%(满仓) | 池下行波动=3.90%(波动正常) | 中债10Y=1.55% | 距下次月度调仓3天",
+      "last_reason": "V5+鳄鱼两精华[20d] Top4均息=4.26% | 广度=95%(满仓) | 池下行波动=3.90%(波动正常) | 中债10Y=1.55% | 距下次月度调仓2天",
       "credited_dividends": []
     },
     "hs300_div20": {
@@ -160,7 +152,7 @@
           "name": "格力电器",
           "shares": 900,
           "avg_cost": 39.574,
-          "last_price": 39.42,
+          "last_price": 39.75,
           "lots": [
             {
               "buy_date": "2026-12-18",
@@ -174,7 +166,7 @@
           "name": "成都银行",
           "shares": 1400,
           "avg_cost": 20.7921,
-          "last_price": 21.38,
+          "last_price": 21.78,
           "lots": [
             {
               "buy_date": "2026-12-18",
@@ -202,7 +194,7 @@
           "name": "山西汾酒",
           "shares": 100,
           "avg_cost": 149.0149,
-          "last_price": 153.72,
+          "last_price": 155.1,
           "lots": [
             {
               "buy_date": "2026-12-18",
@@ -212,8 +204,8 @@
           ]
         }
       },
-      "peak_equity": 101562.16,
-      "prev_equity": 101561.16,
+      "peak_equity": 102556.16,
+      "prev_equity": 102556.16,
       "last_regime": "HOLD",
       "last_target_weights": {
         "sh601838": 0.2721,
@@ -221,25 +213,25 @@
         "sz000333": 0.2491,
         "sz000651": 0.3528
       },
-      "last_reason": "HS300-Pro[2026-05] Top4均息=5.75% | 250d回撤=+0.00% | 20d下行波动=5.02%(满仓) | 距下次调仓13天",
+      "last_reason": "HS300-Pro[2026-05] Top4均息=5.69% | 250d回撤=+0.00% | 20d下行波动=5.02%(满仓) | 距下次调仓12天",
       "credited_dividends": []
     }
   },
-  "updated_at_bjt": "2026-12-28 14:40:43",
+  "updated_at_bjt": "2026-12-29 14:40:50",
   "last_quote_source": "tencent",
   "combo_state": {
-    "prev_val": 102159.1,
-    "peak_val": 102505.72,
+    "prev_val": 103034.29,
+    "peak_val": 103034.29,
     "imbalance_active": false,
-    "leg_m4": 51488.12,
-    "leg_ah": 50670.98
+    "leg_m4": 51660.81,
+    "leg_ah": 51373.48
   },
   "combo_v2_state": {
-    "prev_val": 102268.6,
-    "peak_val": 102452.7,
+    "prev_val": 102938.79,
+    "peak_val": 102938.79,
     "imbalance_active": false,
-    "leg_m4": 51488.06,
-    "leg_hs300": 50780.54
+    "leg_m4": 51660.75,
+    "leg_hs300": 51278.04
   },
   "last_data_health": {
     "ok": true,
