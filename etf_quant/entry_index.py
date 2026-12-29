@@ -1,10 +1,11 @@
 """Live production calculator for Strategy ⑦ (Dual-Core Pro) Entry Recommendation Index (0–100).
 
-Formula: W9_Orth3_Val50_z_cdf_ema3 (strictly causal, orthogonal 3 pillars, 5y=1260d smooth Normal Z-CDF + EMA(3)):
-  - 50% ⑥ 母池股息利差 (dy_pct - cn10y, 5y Z-CDF)      -> 长期赔率分 (val_odds_score)
-  - 25% ② 250日均线降温 (-(nav_m4/MA250-1), 5y Z-CDF)   \\
-  - 25% ⑥ 250日均线降温 (-(nav6/MA250-1), 5y Z-CDF)      -> 双腿均值 = 短期防坑分 (dd_safety_score)
-  Total score = EMA(3) of (0.50 * p_val + 0.25 * p_m4 + 0.25 * p_d6)
+Formula: V2_DualAnchor_Val50_ema3 (strictly causal, orthogonal 3 pillars, dual-anchor 50% fixed economic/mean
+anchor + 50% 5y=1260d smooth Normal Z-CDF + EMA(3)):
+  - 50% ⑥ 母池股息利差 (dy_pct - cn10y, mid=+1.5%, scale=1.5%)   -> 长期赔率分 (val_odds_score)
+  - 25% ② 250日均线降温 (-(nav_m4/MA250-1), mid=-8%, scale=10%)  \\
+  - 25% ⑦ 整体250日均线降温 (-(nav7/MA250-1), mid=-7%, scale=8%)  -> 双腿均值 = 短期防坑分 (dd_safety_score)
+  Total score = EMA(3) of (0.50 * p_val + 0.25 * p_m4 + 0.25 * p_c7)
 
 Chain-links daily live equity returns from paper_trading/multi_equity_curve.csv onto the frozen
 seed_daily baseline (reports/combo7_entry_index.json), and stores live pool_ds_med history idempotently
@@ -37,13 +38,36 @@ def _norm_cdf_vec(z: np.ndarray) -> np.ndarray:
     return out
 
 
-def _transform_series(s: pd.Series, kind: str, window: int = 1260, min_periods: int = 252) -> pd.Series:
+def _fixed_cdf_series(s: pd.Series, mid: float, scale: float, clip: float = 3.0) -> pd.Series:
+    """Strictly causal fixed economic/mean anchor mapped to [0, 100] via Normal CDF."""
+    z = ((s - float(mid)) / float(scale)).clip(-clip, clip).to_numpy(dtype=np.float64)
+    return pd.Series(_norm_cdf_vec(z) * 100.0, index=s.index)
+
+
+def _transform_series(
+    s: pd.Series,
+    kind: str,
+    window: int = 1260,
+    min_periods: int = 252,
+    *,
+    anchor_mid: float | None = None,
+    anchor_scale: float | None = None,
+    anchor_weight: float = 0.5,
+) -> pd.Series:
     """Strictly causal rolling transform mapped to [0, 100]."""
     if kind == "z_cdf":
         mu = s.rolling(window, min_periods=min_periods).mean()
         sd = s.rolling(window, min_periods=min_periods).std(ddof=1).replace(0.0, np.nan)
         z = ((s - mu) / sd).clip(-3.0, 3.0).to_numpy(dtype=np.float64)
         return pd.Series(_norm_cdf_vec(z) * 100.0, index=s.index)
+    if kind == "dual_anchor":
+        roll_s = _transform_series(s, "z_cdf", window, min_periods)
+        if anchor_mid is not None and anchor_scale is not None and float(anchor_scale) > 0.0:
+            aw = float(np.clip(anchor_weight, 0.0, 1.0))
+            fix_s = _fixed_cdf_series(s, float(anchor_mid), float(anchor_scale))
+            out = (1.0 - aw) * roll_s + aw * fix_s
+            return out.where(roll_s.notna(), np.nan)
+        return roll_s
     if kind == "pct":
         arr = s.to_numpy(dtype=np.float64)
         out = np.full(len(arr), np.nan, dtype=np.float64)
@@ -245,7 +269,7 @@ def _build_plain_explanations(
         hist = ""
 
     method = (
-        "说明：0–100分由「⑥股息利差(50%) + ②年线降温(25%) + ⑥年线降温(25%)」经5年平滑Z分布+EMA(3)合成（权重仅看2009–2017、2018–2026样本外验证）。"
+        "说明：0–100分由「⑥股息利差(50%) + ②年线降温(25%) + ⑦整体年线降温(25%)」经双锚混合(50%经济固定锚+50%5年平滑Z)+EMA(3)合成（固定锚与权重保持简洁整数刻度，2009–2017/2018–2025双段验证）。"
         "按满仓原则直接跟策略⑦，现金完全跟随策略自身风控；18年回测显示偏热区持币等高分在1年/2年维度几乎全部跑输直接满仓。"
     )
     return reason, hist, method
@@ -358,11 +382,36 @@ def update_and_evaluate_entry_index(
     tf_kind = str(base.get("transform", "z_cdf"))
     ema_span = int(base.get("ema_span", 3))
 
+    pillars_cfg = list(base.get("pillars") or [])
+    anchor_by_bk: dict[str, tuple[float | None, float | None, float]] = {}
+    for pdef in pillars_cfg:
+        bk = str(pdef.get("block_key", ""))
+        am = pdef.get("anchor_mid")
+        asc = pdef.get("anchor_scale")
+        aw = pdef.get("anchor_weight", 0.5)
+        anchor_by_bk[bk] = (
+            float(am) if am is not None else None,
+            float(asc) if asc is not None else None,
+            float(aw) if aw is not None else 0.5,
+        )
+
+    def _tf(series: pd.Series, bk: str) -> pd.Series:
+        am, asc, aw = anchor_by_bk.get(bk, (None, None, 0.5))
+        return _transform_series(
+            series,
+            tf_kind,
+            win_d,
+            min_p,
+            anchor_mid=am,
+            anchor_scale=asc,
+            anchor_weight=aw,
+        )
+
     tblocks = {
-        "B1_val": _transform_series(s_ds, tf_kind, win_d, min_p),
-        "B2_m4": _transform_series(-ext250_m4, tf_kind, win_d, min_p),
-        "B3_d6": _transform_series(-ext250_6, tf_kind, win_d, min_p),
-        "B4_c7": _transform_series(-ext250_7, tf_kind, win_d, min_p),
+        "B1_val": _tf(s_ds, "B1_val"),
+        "B2_m4": _tf(-ext250_m4, "B2_m4"),
+        "B3_d6": _tf(-ext250_6, "B3_d6"),
+        "B4_c7": _tf(-ext250_7, "B4_c7"),
         "B5_dd": ((-dd250_7) / 0.12).clip(0.0, 1.0) * 100.0,
     }
     raw_map = {
@@ -373,7 +422,6 @@ def update_and_evaluate_entry_index(
         "B5_dd": float(dd250_7.iloc[-1] * 100.0),
     }
 
-    pillars_cfg = list(base.get("pillars") or [])
     tot_w = sum(float(p["weight"]) for p in pillars_cfg) or 1.0
     comp_series = None
     for pdef in pillars_cfg:

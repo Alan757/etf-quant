@@ -27,8 +27,8 @@ class TestCombo7EntryIndex(unittest.TestCase):
     def test_01_baseline_schema_and_statistical_gates(self) -> None:
         self.assertTrue(ENTRY_BASELINE_PATH.exists())
         base = json.loads(ENTRY_BASELINE_PATH.read_text(encoding="utf-8"))
-        self.assertEqual(base["formula_id"], "W9_Orth3_Val50_z_cdf_ema3")
-        self.assertEqual(base["transform"], "z_cdf")
+        self.assertEqual(base["formula_id"], "V2_DualAnchor_Val50_ema3")
+        self.assertEqual(base["transform"], "dual_anchor")
         self.assertEqual(base["ema_span"], 3)
         self.assertGreaterEqual(len(base["seed_daily"]["dates"]), 1500)
 
@@ -51,13 +51,10 @@ class TestCombo7EntryIndex(unittest.TestCase):
             self.assertLess(full_rows[i]["lifetime"]["mean_loss"], full_rows[i + 1]["lifetime"]["mean_loss"])
             self.assertGreater(full_rows[i]["lifetime"]["rec_med_td"], full_rows[i + 1]["lifetime"]["rec_med_td"])
             self.assertGreater(full_rows[i]["lifetime"]["p_trapped_20d"], full_rows[i + 1]["lifetime"]["p_trapped_20d"])
-        # For single-spell mean durations, hot > middle tiers > gold (30-50 slightly shorter than 50-70 due to 2011-2012)
+        # V2 achieves STRICT monotonicity across all 4 tiers on BOTH mean & median recovery durations
         for key in ("rec_mean_td", "trapped20_rec_mean_td"):
-            self.assertGreater(full_rows[0]["lifetime"][key], full_rows[1]["lifetime"][key])
-            self.assertGreater(full_rows[0]["lifetime"][key], full_rows[2]["lifetime"][key])
-            self.assertGreater(full_rows[1]["lifetime"][key], full_rows[3]["lifetime"][key])
-            self.assertGreater(full_rows[2]["lifetime"][key], full_rows[3]["lifetime"][key])
-            self.assertGreater(full_rows[0]["lifetime"][key], full_rows[3]["lifetime"][key])
+            for i in range(3):
+                self.assertGreater(full_rows[i]["lifetime"][key], full_rows[i + 1]["lifetime"][key])
         for wk in ("full", "early", "recent"):
             self.assertIn(wk, base["scorecard"]["unconditional_lifetime"])
             for r in base["scorecard"][wk]:
@@ -77,11 +74,11 @@ class TestCombo7EntryIndex(unittest.TestCase):
         edf = pd.read_csv(MULTI_EQUITY_PATH)
         r21 = update_and_evaluate_entry_index(trade_date="2026-12-21", eq_df=edf, persist=False)
         self.assertIsNotNone(r21)
-        self.assertAlmostEqual(r21["score"], 57.0, delta=0.1)
+        self.assertAlmostEqual(r21["score"], 71.3, delta=0.1)
         pmap = {p["id"]: p["score"] for p in r21["pillars"]}
-        self.assertAlmostEqual(pmap["p_val"], 44.2, delta=0.2)
-        self.assertAlmostEqual(pmap["p_m4"], 86.1, delta=0.2)
-        self.assertAlmostEqual(pmap["p_d6"], 59.5, delta=0.2)
+        self.assertAlmostEqual(pmap["p_val"], 65.2, delta=0.2)
+        self.assertAlmostEqual(pmap["p_m4"], 81.9, delta=0.2)
+        self.assertAlmostEqual(pmap["p_c7"], 73.4, delta=0.2)
 
         r24_a = update_and_evaluate_entry_index(trade_date="2026-12-24", eq_df=edf, persist=False)
         r24_b = update_and_evaluate_entry_index(trade_date="2026-12-24", eq_df=edf, persist=False)
@@ -157,7 +154,7 @@ class TestCombo7EntryIndex(unittest.TestCase):
             'id="entry-idx-tiers-table"',
             'id="entry-idx-wait-table"',
             'id="entry-idx-guide-summary"',
-            "W9_Orth3_Val50_z_cdf_ema3",
+            "V2_DualAnchor_Val50_ema3",
             "stroke-dasharray=\"5,4\"",
             "history_monthly_19y",
             "长期赔率分",

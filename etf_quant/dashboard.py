@@ -3252,7 +3252,7 @@ function renderEntryIdxLiveCard() {
   }).join("");
 
   const p8Col = lt ? (Number(lt.p_loss_le8) >= 10 ? "#ef4444" : (Number(lt.p_loss_le8) > 0 ? "#f59e0b" : "#22c55e")) : "#e2e8f0";
-  const trCol = lt ? (Number(lt.p_trapped_20d) >= 46 ? "#ef4444" : (Number(lt.p_trapped_20d) >= 44 ? "#f59e0b" : (Number(lt.p_trapped_20d) >= 36 ? "#38bdf8" : "#22c55e"))) : "#e2e8f0";
+  const trCol = lt ? (Number(lt.p_trapped_20d) >= 55 ? "#ef4444" : (Number(lt.p_trapped_20d) >= 42 ? "#f59e0b" : (Number(lt.p_trapped_20d) >= 30 ? "#38bdf8" : "#22c55e"))) : "#e2e8f0";
   const histMini = (h250.win_rate !== undefined && lt)
     ? `<div style="display:flex;gap:14px;flex-wrap:wrap;font-size:0.78rem;margin-top:8px;padding:7px 10px;background:rgba(15,23,42,0.55);border-radius:6px;border:1px solid var(--border);">
         <span>当前档位18年满仓实测：</span>
@@ -3514,7 +3514,7 @@ function renderEntryIdxSection() {
   const curScTxt = (ei.score !== undefined) ? `当前最新读数 <b>${Number(ei.score).toFixed(1)} 分（${(ei.tier || {}).short_label || ""}）</b>。` : "";
   if (sumEl) {
     sumEl.innerHTML = `<b>30 秒看懂指数怎么算、怎么用：</b>` +
-      `本指数按 <b>「50% ⑥母池股息利差 + 25% ②年线降温 + 25% ⑥年线降温」</b>（统一 5 年平滑正态 Z 分布 + EMA(3) 防抖）合成 0–100 分；相比简单等权，<b>样本外 2018–2026 综合 IC 从 ${Number(abl.ew_oos_comp || 0).toFixed(3)} 提升到 ${Number(abl.win_oos_comp || 0).toFixed(3)}</b>，档位抖动从 ${abl.ew_crossings_per_yr || 20.7} 次/年压到 <b>${abl.win_crossings_per_yr || 9.6} 次/年</b>。` +
+      `本指数按 <b>「50% ⑥母池股息利差 + 25% ②年线降温 + 25% ⑦整体年线降温」</b>（双锚混合：50% 经济固定锚 + 50% 5 年平滑正态 Z 分布 + EMA(3) 防抖）合成 0–100 分；相比旧版纯 5 年滚动（W9），<b>全 18 年综合 IC 从 ${Number(abl.ew_full_comp || 0).toFixed(3)} 提升到 ${Number(abl.win_full_comp || 0).toFixed(3)}、样本外 2018–2026 综合 IC 从 ${Number(abl.ew_oos_comp || 0).toFixed(3)} 提升到 ${Number(abl.win_oos_comp || 0).toFixed(3)}</b>，换档频率仅 <b>${abl.win_crossings_per_yr || 9.1} 次/年</b>。` +
       `${curScTxt}<br/><b>用法只有一条：</b>无论几分都按策略 ⑦ 直接满仓跟进（现金跟随策略风控），高分（≥70）是加仓/大额建仓的黄金窗口，低分（&lt;30）只用来提示“前半年多扛点波动”。`;
   }
 
@@ -3604,7 +3604,11 @@ function renderEntryIdxSection() {
   if (noteEl) {
     const m5 = ic.med5_full || {};
     const m5r = ic.med5_recent || {};
-    noteEl.innerHTML = `<b>统计与口径说明：</b><b>总体最大浮亏</b> = 入场后一直持有到底相对入场本金出现过的最深浮亏（未破本金记 0.00%）；<b>单次最长水下（全样本）</b> = 入场后单次连续低于入场本金的最长交易日数（未破本金记 0 天）；<b>被套概率（连续20天不回本是被套）</b> = 入场后出现过连续超过 20 个交易日低于本金的占比；<b>若被套单次回本</b> = 对这些出现过连续超 20 天水下的样本，取其单次最长连续水下区间的回本天数（中间一旦回本即断开，不算同一段）。后验截止 <b>2025-12-21</b> 确保至少 1 年观察期。5 偏移全周期中位 IC：6m=<b>${m5.r120 >= 0 ? "+" : ""}${Number(m5.r120 || 0).toFixed(3)}</b> / 1y=<b>${m5.r250 >= 0 ? "+" : ""}${Number(m5.r250 || 0).toFixed(3)}</b> / 少浮亏=<b>${m5.dd120 >= 0 ? "+" : ""}${Number(m5.dd120 || 0).toFixed(3)}</b>；后半样本外(2018–2026)：6m=<b>+${Number(m5r.r120 || 0).toFixed(3)}</b> / 1y=<b>+${Number(m5r.r250 || 0).toFixed(3)}</b> / 少浮亏=<b>+${Number(m5r.dd120 || 0).toFixed(3)}</b>。注：等≥70分(最长120天)的 6m 差为轻微正值仅因均等 114.4 天几乎全是现金息，拉长至 1 年/2 年均显著跑输直接满仓（<b>-3.38pp / -3.97pp</b>）。`;
+    const wLast = wrows.length ? wrows[wrows.length - 1] : null;
+    const waitTail = wLast
+      ? `注：偏热区(&lt;${wobj.low_cutoff || 30}分)若硬等≥${Number(wLast.target_thresh).toFixed(0)}分（最长${wLast.max_wait_td}天），均等 <b>${Number(wLast.avg_wait_td).toFixed(1)} 天</b>，<b>${Number(wLast.pct_hit_max_wait).toFixed(1)}%</b> 超时强追，6m / 1y / 2y 平均财富差全部跑输直接满仓（<b>${Number(wLast.h120_mean_diff_pp).toFixed(2)}pp / ${Number(wLast.h250_mean_diff_pp).toFixed(2)}pp / ${Number(wLast.h500_mean_diff_pp).toFixed(2)}pp</b>）。`
+      : "";
+    noteEl.innerHTML = `<b>统计与口径说明：</b><b>总体最大浮亏</b> = 入场后一直持有到底相对入场本金出现过的最深浮亏（未破本金记 0.00%）；<b>单次最长水下（全样本）</b> = 入场后单次连续低于入场本金的最长交易日数（未破本金记 0 天）；<b>被套概率（连续20天不回本是被套）</b> = 入场后出现过连续超过 20 个交易日低于本金的占比；<b>若被套单次回本</b> = 对这些出现过连续超 20 天水下的样本，取其单次最长连续水下区间的回本天数（中间一旦回本即断开，不算同一段）。后验截止 <b>2025-12-21</b> 确保至少 1 年观察期。5 偏移全周期中位 IC：6m=<b>${m5.r120 >= 0 ? "+" : ""}${Number(m5.r120 || 0).toFixed(3)}</b> / 1y=<b>${m5.r250 >= 0 ? "+" : ""}${Number(m5.r250 || 0).toFixed(3)}</b> / 少浮亏=<b>${m5.dd120 >= 0 ? "+" : ""}${Number(m5.dd120 || 0).toFixed(3)}</b>；后半样本外(2018–2026)：6m=<b>+${Number(m5r.r120 || 0).toFixed(3)}</b> / 1y=<b>+${Number(m5r.r250 || 0).toFixed(3)}</b> / 少浮亏=<b>+${Number(m5r.dd120 || 0).toFixed(3)}</b>。${waitTail}`;
   }
 }
 
