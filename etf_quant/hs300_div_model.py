@@ -1068,7 +1068,7 @@ def render_hs300_html_page(live_payload: dict[str, Any]) -> Path:
       <h1>策略⑥ 沪深300动态20 高股息 Top4 (Pro · 纯现金双盾)</h1>
       <div class="sub">信号日: {html.escape(live_payload['signal_date'])} · 动态池期次: {html.escape(live_payload['pool_reset_tag'])} (下次换血: {html.escape(live_payload['next_reset_hint'])}) · 更新: {html.escape(live_payload['generated_at_bjt'])} BJT{board_badge}</div>
     </div>
-    <a class="btn" href="index.html">← 返回 七策略总览看板</a>
+    <a class="btn" href="index.html">← 返回 八策略总览看板</a>
   </div>
   <div class="kpis">
     <div class="kpi"><div class="kpi-lbl">10年期国债 ({html.escape(macro['bond_date'])})</div><div class="kpi-val">{macro['cn10y']:.2f}%</div></div>

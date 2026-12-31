@@ -348,8 +348,14 @@ class TestStrategy8Ultra(unittest.TestCase):
             "纯结构三核 · 无长债",
             "大白话看懂：策略⑧ 和 策略⑦ 到底哪里不一样？",
             "关键数据正面对比：🚀⑦ 双核Pro vs 💎⑧ 错峰Ultra",
+            "row-combo-u8",
+            "g-ultra8",
+            "imbuBanner",
+            "对照 / 旧版 19y (年化/MDD/Sh)",
         ):
             self.assertIn(needle, html_txt)
+        for stale in ("七大策略", "七策略", "四策略", "五策略", "(N5)"):
+            self.assertNotIn(stale, html_txt)
 
         # Ensure sh511010 does NOT leak into live holdings/positions or universe metadata
         m_js = re.search(r"<script>\s*(.*)\s*</script>", html_txt, flags=re.S)
@@ -372,13 +378,52 @@ class TestStrategy8Ultra(unittest.TestCase):
                 self.assertGreater(float(pt_row[col]), 90000.0)
         self.assertEqual(((data_obj.get("strategy8") or {}).get("live") or {}).get("signal_date"), "2026-12-31")
 
-        # Email rendering & isolated Strategy 8 crash alert
+        # Email rendering (live S8 payload + Section 3 parity + imbalance subject + isolated crash alert)
         replay = rdp._build_replay_result_for_test()
+        replay["summary_by_strat"]["m4_ultra_wf"] = {
+            "name": "⑧-ETF腿 M4-Ultra错峰", "equity": 100803.19, "cum_ret": 0.008032,
+            "daily_ret": -0.010564, "dd": -0.016301, "trades_count": 0, "trades": [],
+            "actual_holding": "513500 87% + 510880 13%", "actual_detail": "标普500 87% + 红利 13%",
+        }
+        replay["summary_by_strat"]["hs300_ultra"] = {
+            "name": "⑧-股票腿 HS300-Ultra", "equity": 102084.14, "cum_ret": 0.020841,
+            "daily_ret": -0.010027, "dd": -0.010027, "trades_count": 0, "trades": [],
+            "actual_holding": "601838 30.7% + 000651 30.2%", "actual_detail": "成都银行 30.7% + 格力电器 30.2%",
+        }
+        replay["strategy8_result"] = {
+            "status": "EXECUTED",
+            "live": {
+                "m4_ultra": {"weights": {"sh513500": 0.87, "sh510880": 0.13}, "w_wed": {"sh513500": 1.0}, "w_fri": {"sh513500": 0.74, "sh510880": 0.26}},
+                "hs300_ultra": {"comparison": [{"rank": 1, "name": "成都银行", "symbol": "601838", "sector": "银行", "price": 21.55, "dy_pct": 6.54, "w_s6": 0.2721, "w_s8": 0.3071}]},
+            },
+        }
         subj, txt_b, html_b = pt.build_notification_email(replay, is_heartbeat=True)
         self.assertIn("⑧", html_b)
         self.assertIn("#ultra8", html_b)
+        self.assertIn("⑧-ETF腿当前持仓", html_b)
+        self.assertIn("⑧-股票腿当前持仓", html_b)
+        self.assertIn("成都银行", html_b)
         self.assertNotIn("511010", html_b)
+        for stale in ("七大策略", "七策略", "四策略", "五策略"):
+            self.assertNotIn(stale, subj)
+            self.assertNotIn(stale, txt_b)
+            self.assertNotIn(stale, html_b)
+        sec3_txt = txt_b.split("=== 三、八大策略")[1]
+        self.assertIn("⑧-ETF腿 M4-Ultra错峰", sec3_txt)
+        self.assertIn("⑧-股票腿 HS300-Ultra", sec3_txt)
         self.assertTrue(len(subj) > 5 and len(txt_b) > 100)
+
+        # Imbalance prefix test for Strategy 8
+        replay_imb = dict(replay)
+        replay_imb["summary_by_strat"] = dict(replay["summary_by_strat"])
+        replay_imb["summary_by_strat"]["m4_ultra_wf"] = dict(replay["summary_by_strat"]["m4_ultra_wf"], trades_count=0, trades=[])
+        replay_imb["summary_by_strat"]["hs300_ultra"] = dict(replay["summary_by_strat"]["hs300_ultra"], trades_count=0, trades=[])
+        replay_imb["executed_trades"] = []
+        cu_imb = pt.compute_combo_balance(125000.0, 80000.0, m4_label="⑧-ETF腿", light_label="⑧-股票腿")
+        subj_imb, txt_imb, html_imb = pt.build_notification_email(replay_imb, combo_ultra_balance=cu_imb)
+        self.assertIn("仓位失衡⑧61/39", subj_imb)
+        self.assertIn("⑧ 双核Ultra 50/50 仓位失衡提醒", txt_imb)
+        self.assertIn("⑧ 双核Ultra 50/50 仓位失衡提醒", html_imb)
 
         replay_err = dict(replay)
         replay_err["strategy8_result"] = {"status": "ERROR", "error": "boom-s8"}

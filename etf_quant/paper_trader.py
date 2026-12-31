@@ -1,6 +1,6 @@
-"""100,000 RMB 7-strategy live tail-session paper trading engine + pure SMTP email alerts.
+"""100,000 RMB 8-strategy live tail-session paper trading engine + pure SMTP email alerts.
 
-Tracks 5 live trading accounts (100,000 RMB each) + 2 pure weighted composite curves vs 5 live benchmarks:
+Tracks 7 live trading accounts (100,000 RMB each) + 3 pure weighted composite curves vs 5 live benchmarks:
   1. m1_daily       - 日频冠军 (M1-SlopeR2+智能溢价替代)
   2. m4_weekly      - 周频冠军 (M4-自适应核卫, 仅周五或满5交易日调仓)
   3. s15_dividend   - 中证红利冠军 (S15, 映射场内 515180 中证红利ETF)
@@ -8,6 +8,7 @@ Tracks 5 live trading accounts (100,000 RMB each) + 2 pure weighted composite cu
   5. combo_m4_ah    - ⭐ 原生双核组合 50/50 (50% ②M4 + 50% ④原生高股息, 60/40再平衡)
   6. hs300_div20    - 沪深300高股息 Top4(Pro: 1/5月动态20池 + P1回撤刹车 + 22/16%急杀熔断)
   7. combo_m4_hs300 - 🚀 双核组合 Pro 50/50 (50% ②M4 + 50% ⑥沪深300高股息Pro, 60/40再平衡)
+  8. combo_ultra    - 💎 双核 Ultra 错峰 50/50 (纯结构三核无长债: 50% m4_ultra_wf + 50% hs300_ultra, 60/40再平衡)
 
 Benchmarks normalized to 100,000 RMB on Day 1:
   bench_513100 (纳指ETF 513100), bench_ixic (纳斯达克综指 IXIC),
@@ -2045,6 +2046,12 @@ def build_notification_email(
             },
         )
     s8_res = result.get("strategy8_result") or {}
+    s8_live: dict[str, Any] = {}
+    if s8_res and s8_res.get("status") != "ERROR":
+        if isinstance(s8_res.get("live"), dict):
+            s8_live = s8_res["live"]
+        elif "m4_ultra" in s8_res or "hs300_ultra" in s8_res:
+            s8_live = s8_res
     if s8_res.get("status") == "ERROR" and "strategy8_model" not in seen_comps:
         dh_issues.insert(
             0,
@@ -2156,7 +2163,7 @@ def build_notification_email(
         top_titles = " / ".join(str(x.get("title", "数据异常")) for x in dh_urgent_issues[:2])
         subject = f"[⚠️数据更新异常] {trade_date} | {top_titles}"
     else:
-        subject = f"[七策略日报·主力不动] {trade_date} | 今日无调仓"
+        subject = f"[八策略日报·主力不动] {trade_date} | 今日无调仓"
 
     if has_urgent_data_alert and not subject.startswith("[⚠️数据更新异常]"):
         subject += f" | ⚠️数据更新异常({len(dh_urgent_issues)}项)"
@@ -2165,9 +2172,15 @@ def build_notification_email(
         subject += f" · ⚠️60天续期剩{inact_left}天"
     if pat_warn and not subject.startswith(("[🔑cron-job Token", "[🚨cron-job Token")):
         subject += f" · 🔑Token剩{pat_left}天" if pat_left > 0 else " · 🚨Token已过期"
-    if (imb_warn or imb2_warn) and not subject.startswith("[⚖️双核50/50仓位失衡提醒]"):
-        tag = f"⑤{imb_short}" if (imb_warn and not imb2_warn) else (f"⑦{imb2_short}" if (imb2_warn and not imb_warn) else f"⑤{imb_short}/⑦{imb2_short}")
-        subject = f"[⚖️仓位失衡{tag}] " + subject
+    if (imbu_warn or imb2_warn or imb_warn) and not subject.startswith("[⚖️双核50/50仓位失衡提醒]"):
+        _imb_tags: list[str] = []
+        if imbu_warn:
+            _imb_tags.append(f"⑧{imbu_short}")
+        if imb2_warn:
+            _imb_tags.append(f"⑦{imb2_short}")
+        if imb_warn:
+            _imb_tags.append(f"⑤{imb_short}")
+        subject = f"[⚖️仓位失衡{'/'.join(_imb_tags)}] " + subject
 
     # Benchmark reference returns for excess-return columns
     nq_cum = float(bmap.get("bench_513100", {}).get("cum_ret", 0.0))
@@ -2202,6 +2215,24 @@ def build_notification_email(
             "前往 https://console.cron-job.org/jobs 替换 Header 中的 Authorization: Bearer ...，"
             "并在 https://github.com/Alan757/etf-quant/settings/variables/actions 更新 CRON_PAT_EXPIRE_DATE。"
         )
+    if imbu_warn:
+        t_lines.append(
+            f"⚖️ ⑧ 双核Ultra 50/50 仓位失衡提醒: 当前实时配比 ⑧-ETF {imbu_w_m4:.1f}% / ⑧-股票 {imbu_w_hs:.1f}%（已偏离 60/40 边界）。"
+            f"建议将超配的 {cu_bal['heavy_side']} 约 {cu_bal['transfer_pct']:.1f}% 总资金划转至 {cu_bal['light_side']}，恢复 50/50 平衡。"
+        )
+    elif imbu_near:
+        t_lines.append(
+            f"💡 ⑧ 双核Ultra 50/50 配比接近 60/40（当前 ⑧-ETF {imbu_w_m4:.1f}% / ⑧-股票 {imbu_w_hs:.1f}%）：暂未触发硬再平衡，如有新资金可优先补弱腿（{cu_bal['light_side']}）。"
+        )
+    if imb2_warn:
+        t_lines.append(
+            f"⚖️ ⑦ 双核Pro 50/50 仓位失衡提醒: 当前实时配比 ② M4 {imb2_w_m4:.1f}% / ⑥ HS300-Pro {imb2_w_hs:.1f}%（已偏离 60/40 边界）。"
+            f"建议将超配的 {c2_bal['heavy_side']} 约 {c2_bal['transfer_pct']:.1f}% 总资金划转至 {c2_bal['light_side']}，恢复 50/50 平衡。"
+        )
+    elif imb2_near:
+        t_lines.append(
+            f"💡 ⑦ 双核Pro 50/50 配比接近 60/40（当前 ② M4 {imb2_w_m4:.1f}% / ⑥ HS300-Pro {imb2_w_hs:.1f}%）：暂未触发硬再平衡，如有新资金可优先补弱腿（{c2_bal['light_side']}）。"
+        )
     if imb_warn:
         t_lines.append(
             f"⚖️ 双核 50/50 仓位失衡提醒: 当前实时配比 ② M4 {imb_w_m4:.1f}% / ④ 高股息 {imb_w_ah:.1f}%（已偏离 60/40 边界）。"
@@ -2212,7 +2243,7 @@ def build_notification_email(
             f"💡 双核 50/50 配比接近 60/40（当前 ② M4 {imb_w_m4:.1f}% / ④ 高股息 {imb_w_ah:.1f}%）：暂未触发硬再平衡，如有新资金可优先补弱腿（{c_bal['light_side']}）。"
         )
     if dash_url:
-        t_lines.append(f"在线看板(含四策略白话详解): {dash_url}")
+        t_lines.append(f"在线看板(含八策略白话详解与策略⑧专页): {dash_url}")
     def _append_trade_lines(lines: list[str], si: dict[str, Any]) -> None:
         lines.append(f"\n[{si['name']}]")
         lines.append(f"  调仓前: {si.get('before_detail', si.get('before_holding', '-'))}")
@@ -2227,7 +2258,7 @@ def build_notification_email(
         lines.append(f"  调仓后: {si.get('actual_detail', si.get('actual_holding', '-'))}")
         lines.append(f"  原因: {si.get('reason', '-')}")
 
-    t_lines.append("\n=== 一、主力组合专区（3秒速览）：策略 ② + 策略 ⑥ + 策略 ⑦ ===")
+    t_lines.append("\n=== 一、主力组合专区（3秒速览）：💎⑧ Ultra 错峰 & 🚀⑦ 双核 Pro ===")
     if focus_has_action:
         t_timing = "⚠️已过15:00收盘，请于次日 09:30 开盘5分钟内补单" if delayed else "请于 15:00 收盘前按限价单执行"
         if focus_trades_count > 0:
@@ -2252,7 +2283,7 @@ def build_notification_email(
             else (" ｜ ④观察池有事件（见分界线下方）" if ah_has_real_action else "")
         )
         t_delay = " · 定时略延迟，今日无主力指令无需补单" if delayed else ""
-        t_lines.append(f"✅ 今日主力无需动手（② M4 / ⑥ HS300-Pro 稳态持有 · ⑦ 配比 {imb2_w_m4:.0f}/{imb2_w_hs:.0f}{t_days}{t_delay}）{t_other}")
+        t_lines.append(f"✅ 今日主力无需动手（⑧ Ultra / ⑦ Pro 稳态持有 · ⑧配比 {imbu_w_m4:.0f}/{imbu_w_hs:.0f} · ⑦配比 {imb2_w_m4:.0f}/{imb2_w_hs:.0f}{t_days}{t_delay}）{t_other}")
 
     for sid in focus_sids:
         si = smap.get(sid)
@@ -2302,6 +2333,42 @@ def build_notification_email(
         if entry_idx.get("history_summary"):
             t_lines.append(f"{entry_idx.get('history_summary', '')}")
         t_lines.append("18年回测显示偏热区持币等高分在1年/2年维度几乎全部跑输直接满仓。")
+
+    def _fmt_w_brief(wm: dict[str, Any] | None) -> str:
+        if not wm:
+            return "-"
+        items = sorted(
+            ((str(k), float(v)) for k, v in wm.items() if float(v) >= 0.005),
+            key=lambda x: x[1],
+            reverse=True,
+        )
+        parts = [f"{_etf_name(c)}({c[2:]}) {v*100:.0f}%" for c, v in items]
+        tot_w = sum(v for _, v in items)
+        if tot_w < 0.99:
+            parts.append(f"现金 {(1.0 - tot_w)*100:.0f}%")
+        return " + ".join(parts) if parts else "100%现金"
+
+    s8_m4u = (s8_live.get("m4_ultra") or {}) if isinstance(s8_live, dict) else {}
+    s8_hsu = (s8_live.get("hs300_ultra") or {}) if isinstance(s8_live, dict) else {}
+    s8_hsu_cmp = list(s8_hsu.get("comparison") or [])
+
+    if smap.get("m4_ultra_wf"):
+        t_lines.append(f"\n💎 ⑧-ETF 错峰当前持仓(纯短融511360防守): {smap['m4_ultra_wf'].get('actual_detail', smap['m4_ultra_wf'].get('actual_holding', '-'))}")
+        if s8_m4u.get("weights"):
+            t_lines.append(
+                f"  周三/周五合并目标: 周三[{_fmt_w_brief(s8_m4u.get('w_wed'))}] · "
+                f"周五[{_fmt_w_brief(s8_m4u.get('w_fri'))}] → 合并[{_fmt_w_brief(s8_m4u.get('weights'))}]"
+            )
+    if smap.get("hs300_ultra"):
+        t_lines.append(f"💎 ⑧-股票 Ultra 当前持仓(Score/vol60·纯现金防守): {smap['hs300_ultra'].get('actual_detail', smap['hs300_ultra'].get('actual_holding', '-'))}")
+        for r in s8_hsu_cmp:
+            ws8 = float(r.get("w_s8", 0.0))
+            ws6 = float(r.get("w_s6", 0.0))
+            t_lines.append(
+                f"  #{r.get('rank','-')} {r.get('name','')}({r.get('symbol','')}) [{r.get('sector','')}] "
+                f"⑧ {ws8*100:.1f}% (vs⑥ {ws6*100:.1f}%) · 10万 {ws8*100000:,.0f} / 1万 {ws8*10000:,.0f} | "
+                f"现价 {float(r.get('price',0.0)):.2f} | 股息 {float(r.get('dy_pct',0.0)):.2f}%"
+            )
 
     if smap.get("m4_weekly"):
         t_lines.append(f"\n② M4 周频当前持仓: {smap['m4_weekly'].get('actual_detail', smap['m4_weekly'].get('actual_holding', '-'))}")
@@ -2356,8 +2423,8 @@ def build_notification_email(
     if (not other_moved_sids) and (not ah_has_real_action) and (ah_status != "ERROR"):
         t_lines.append("✅ 非主力观察池（① M1 / ③ S15 / ④ 原生高股息）今日均无买卖操作，最新持仓见下表。")
 
-    t_lines.append("\n=== 三、七大策略 & 基准完整收益与当前持仓总表（同起点 100,000 元） ===")
-    for sid in ("m4_weekly", "hs300_div20"):
+    t_lines.append("\n=== 三、八大策略 & 基准完整收益与当前持仓总表（同起点 100,000 元） ===")
+    for sid in focus_sids:
         si = smap.get(sid)
         if not si:
             continue
@@ -2719,10 +2786,65 @@ def build_notification_email(
         delay_hint = " · 定时略延迟，今日无主力指令无需补单" if delayed else ""
         focus_verdict_html = (
             f'<div style="background:#ecfdf5;border:1px solid #bbf7d0;border-left:4px solid #16a34a;border-radius:6px;padding:8px 12px;margin-bottom:10px;font-size:12.5px;color:#166534;">'
-            f'<b>✅ 今日主力无需动手</b>（② M4 / ⑥ HS300-Pro 稳态持有 · ⑦ 配比 {imb2_w_m4:.0f}/{imb2_w_hs:.0f}{days_str}{delay_hint}）{other_hint}'
+            f'<b>✅ 今日主力无需动手</b>（⑧ Ultra / ⑦ Pro 稳态持有 · ⑧配比 {imbu_w_m4:.0f}/{imbu_w_hs:.0f} · ⑦配比 {imb2_w_m4:.0f}/{imb2_w_hs:.0f}{days_str}{delay_hint}）{other_hint}'
             f'</div>'
         )
         focus_trades_html = ""
+
+    u8_pos_html = ""
+    if smap.get("m4_ultra_wf") or smap.get("hs300_ultra"):
+        u8_parts: list[str] = []
+        if smap.get("m4_ultra_wf"):
+            m4u_si = smap["m4_ultra_wf"]
+            u8_wf_line = ""
+            if s8_m4u.get("weights"):
+                u8_wf_line = (
+                    f'<div style="font-size:11px;color:#115e59;margin-top:3px;">'
+                    f'周三轨道: {html.escape(_fmt_w_brief(s8_m4u.get("w_wed")))} · '
+                    f'周五轨道: {html.escape(_fmt_w_brief(s8_m4u.get("w_fri")))} → '
+                    f'合并目标: <b>{html.escape(_fmt_w_brief(s8_m4u.get("weights")))}</b></div>'
+                )
+            u8_parts.append(
+                f'<div style="font-size:12px;color:#134e4a;">'
+                f'<b>💎 ⑧-ETF腿当前持仓（周三+周五错峰 · 2%防碎单 · 短融511360防守）：</b>'
+                f'{html.escape(str(m4u_si.get("actual_detail", m4u_si.get("actual_holding", "-"))))}'
+                f'{u8_wf_line}</div>'
+            )
+        if smap.get("hs300_ultra"):
+            hsu_si = smap["hs300_ultra"]
+            u8_parts.append(
+                f'<div style="font-size:12px;color:#134e4a;margin-top:6px;">'
+                f'<b>💎 ⑧-股票腿当前持仓（Score/vol60 · 纯现金防守）：</b>'
+                f'{html.escape(str(hsu_si.get("actual_detail", hsu_si.get("actual_holding", "-"))))}'
+                f'</div>'
+            )
+            if s8_hsu_cmp:
+                u8_stk_rows = "".join(
+                    f'<tr>'
+                    f'<td style="padding:4px 7px;border:1px solid #99f6e4;font-weight:700;white-space:nowrap;">#{r.get("rank","-")} {html.escape(str(r.get("name","")))}({html.escape(str(r.get("symbol","")))}) <span style="font-weight:400;color:#475569;">{html.escape(str(r.get("sector","")))}</span></td>'
+                    f'<td style="padding:4px 7px;border:1px solid #99f6e4;text-align:right;font-weight:700;white-space:nowrap;">{float(r.get("w_s8",0.0))*100:.1f}% <span style="font-weight:400;color:#64748b;">(vs {float(r.get("w_s6",0.0))*100:.1f}%)</span></td>'
+                    f'<td style="padding:4px 7px;border:1px solid #99f6e4;text-align:right;white-space:nowrap;">{float(r.get("w_s8",0.0))*100000:,.0f} / {float(r.get("w_s8",0.0))*10000:,.0f}</td>'
+                    f'<td style="padding:4px 7px;border:1px solid #99f6e4;text-align:right;">{float(r.get("price",0.0)):.2f}</td>'
+                    f'<td style="padding:4px 7px;border:1px solid #99f6e4;text-align:right;">{float(r.get("dy_pct",0.0)):.2f}%</td>'
+                    f'</tr>'
+                    for r in s8_hsu_cmp
+                )
+                u8_parts.append(
+                    f'<div class="m-swipe-hint" style="display:none;font-size:10.5px;color:#64748b;margin:4px 0 2px 0;">← 左右滑动查看完整列 →</div>'
+                    f'<div style="overflow-x:auto;-webkit-overflow-scrolling:touch;margin-top:6px;">'
+                    f'<table style="width:100%;border-collapse:collapse;font-size:11.5px;background:#ffffff;">'
+                    f'<thead><tr style="background:#0f766e;color:#ffffff;">'
+                    f'<th style="padding:4px 7px;text-align:left;">标的 &amp; 行业</th>'
+                    f'<th style="padding:4px 7px;text-align:right;">⑧权重 (vs ⑥)</th>'
+                    f'<th style="padding:4px 7px;text-align:right;">10万 / 1万参考</th>'
+                    f'<th style="padding:4px 7px;text-align:right;">现价</th>'
+                    f'<th style="padding:4px 7px;text-align:right;">股息</th>'
+                    f'</tr></thead><tbody>{u8_stk_rows}</tbody></table></div>'
+                )
+        u8_pos_html = (
+            f'<div style="background:#f0fdfa;border:1px solid #99f6e4;border-left:3px solid #0d9488;border-radius:6px;padding:8px 11px;margin-top:10px;margin-bottom:8px;">'
+            f'{"".join(u8_parts)}</div>'
+        )
 
     m4_pos_html = ""
     if smap.get("m4_weekly"):
@@ -3199,6 +3321,11 @@ def build_notification_email(
             f'</div>'
         )
 
+    hb_combou_status = (
+        "⚠️已超60/40阈值"
+        if imbu_warn
+        else ("💡接近60/40，如有新资金可优先补弱腿" if imbu_near else "正常")
+    )
     hb_combo_status = (
         "⚠️已超60/40阈值"
         if imb_warn
@@ -3210,7 +3337,8 @@ def build_notification_email(
         else ("💡接近60/40，如有新资金可优先补弱腿" if imb2_near else "正常")
     )
     hb_combo_txt = (
-        f" ⑤原生双核配比 M4 {imb_w_m4:.1f}% / 高股息④ {imb_w_ah:.1f}%（{hb_combo_status}）；"
+        f" ⑧双核Ultra配比 ⑧-ETF {imbu_w_m4:.1f}% / ⑧-股票 {imbu_w_hs:.1f}%（{hb_combou_status}）；"
+        f"⑤原生双核配比 M4 {imb_w_m4:.1f}% / 高股息④ {imb_w_ah:.1f}%（{hb_combo_status}）；"
         f"⑦双核Pro配比 M4 {imb2_w_m4:.1f}% / HS300-Pro⑥ {imb2_w_hs:.1f}%（{hb_combo2_status}）。"
     )
     hb_dh_txt = (
@@ -3224,7 +3352,7 @@ def build_notification_email(
     )
     hb_note = (
         '<div style="margin-top:10px;font-size:11px;color:#64748b;">'
-        f"💓 周五存活心跳：七策略系统运行正常。{hb_inact_txt}{hb_pat_txt}{hb_combo_txt}{hb_dh_txt}"
+        f"💓 周五存活心跳：八策略系统运行正常。{hb_inact_txt}{hb_pat_txt}{hb_combo_txt}{hb_dh_txt}"
         "</div>"
         if is_heartbeat
         else ""
@@ -3283,6 +3411,7 @@ def build_notification_email(
       {focus_ultra_html}
       {focus_strip_html}
       {entry_idx_html}
+      {u8_pos_html}
       {m4_pos_html}
       {hs_inner_html}
     </div>"""
@@ -3334,7 +3463,7 @@ def build_notification_email(
     {divider_html}
     {sec2_other_html}
 
-    <div style="font-size:14px;font-weight:700;color:#0f172a;margin:14px 0 6px 0;">三、七大策略 &amp; 基准完整收益与当前持仓总表（同起点 100,000 元）</div>
+    <div style="font-size:14px;font-weight:700;color:#0f172a;margin:14px 0 6px 0;">三、八大策略 &amp; 基准完整收益与当前持仓总表（同起点 100,000 元）</div>
     <div class="m-swipe-hint" style="display:none;font-size:10.5px;color:#64748b;margin:0 0 3px 0;">← 左右滑动查看完整列 →</div>
     <div style="overflow-x:auto;-webkit-overflow-scrolling:touch;">
       <table style="width:100%;border-collapse:collapse;font-size:12px;">
@@ -3356,7 +3485,7 @@ def build_notification_email(
     {ah_section_html}
     {hb_note}
     <div style="margin-top:12px;padding-top:8px;border-top:1px solid #e2e8f0;font-size:11px;color:#94a3b8;">
-      免责声明：本邮件由自动化模拟盘脚本生成，仅用于量化策略跟踪与复盘研究，不构成任何投资建议。网站内附「七大策略白话详解」与两套 20 股完整排位表。
+      免责声明：本邮件由自动化模拟盘脚本生成，仅用于量化策略跟踪与复盘研究，不构成任何投资建议。网站内附「八策略白话详解」与两套 20 股完整排位表。
     </div>
     </div>
   </div>

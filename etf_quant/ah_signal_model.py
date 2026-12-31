@@ -1842,7 +1842,7 @@ def generate_ah_signals_html(
       <h1>A股高股息 20 龙头月度选股看板 ({html.escape(MODEL_DISPLAY_NAME)})</h1>
       <div class="sub">信号日期: {html.escape(live_payload['signal_date'])} · 更新时间: {html.escape(live_payload['generated_at_bjt'])} BJT · 1/3价值(含3年股息分位) + 1/3分红质量 + 1/3平滑趋势 · 超涨减半轮换 · Top4/缓冲Top7/单行业≤2只 + 双护盾(MA120广度+20股池下行波动熔断)</div>
     </div>
-    <a class="btn" href="index.html">← 返回 五策略总览与白话详解看板</a>
+    <a class="btn" href="index.html">← 返回 八策略总览看板</a>
   </div>
 
   <div class="kpis">
