@@ -111,11 +111,23 @@ def _fetch_tencent_kline_chunk(
     Note: Tencent array format is [date, open, close, high, low, volume].
     """
     _throttle_host("tx_kline", 0.12)
-    url = (
+    tx_urls = (
+        f"https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get"
+        f"?param={code},day,{start_date},{end_date},800,{adj}",
         f"https://web.ifzq.gtimg.cn/appstock/app/fqkline/get"
-        f"?param={code},day,{start_date},{end_date},800,{adj}"
+        f"?param={code},day,{start_date},{end_date},800,{adj}",
     )
-    payload = _request_with_retry(url, timeout=8, retries=retries).json()
+    payload: dict[str, Any] | None = None
+    last_err: Exception | None = None
+    for url in tx_urls:
+        try:
+            payload = _request_with_retry(url, timeout=8, retries=retries).json()
+            if isinstance(payload, dict) and payload.get("data", {}).get(code):
+                break
+        except Exception as exc:
+            last_err = exc
+    if payload is None:
+        raise RuntimeError(f"Tencent kline failed on both proxy and web hosts for {code}") from last_err
     node = payload.get("data", {}).get(code, {})
     key = f"{adj}day" if adj else "day"
     rows = node.get(key) or node.get("day") or []
@@ -306,7 +318,7 @@ def fetch_fund_nav_history(symbol: str, use_cache: bool = True) -> pd.DataFrame:
 
 def _fetch_sina_plus_eastmoney_history(code: str, symbol: str | None = None) -> pd.DataFrame:
     """Fetch raw OHLCV from Sina CN_MarketData and adjust using Eastmoney NAV equityReturn."""
-    sym = symbol or ETF_MAP[code].symbol
+    sym = symbol or (ETF_MAP[code].symbol if code in ETF_MAP else str(code)[2:])
     url = (
         f"https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/"
         f"CN_MarketData.getKLineData?symbol={code}&scale=240&ma=no&datalen=2650"

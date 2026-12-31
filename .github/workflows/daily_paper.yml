@@ -1,4 +1,4 @@
-name: Daily 7-Strategy Quant Paper Trading & Alerts
+name: Daily 8-Strategy Quant Paper Trading & Alerts
 
 on:
   schedule:
@@ -14,7 +14,7 @@ on:
         required: false
         default: "false"
       test_email:
-        description: "Send unified 7-strategy SMTP test email without modifying ledgers"
+        description: "Send unified 8-strategy SMTP test email without modifying ledgers"
         required: false
         default: "false"
       exclude_star_chinext:
@@ -51,7 +51,7 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Run 7-strategy live paper trade (5x100k RMB + 2x 50/50 combos) & unified SMTP alert
+      - name: Run 8-strategy live paper trade (7x100k RMB + 3x 50/50 combos) & unified SMTP alert
         env:
           SMTP_HOST: ${{ secrets.SMTP_HOST }}
           SMTP_PORT: ${{ secrets.SMTP_PORT }}
@@ -77,11 +77,11 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add paper_trading/ docs/index.html docs/ah_signals.html docs/hs300_div_signals.html data/cache/ reports/ah_signal_validation.json reports/ah_signal_validation.md
+          git add paper_trading/ docs/index.html docs/ah_signals.html docs/hs300_div_signals.html data/cache/ reports/ah_signal_validation.json reports/ah_signal_validation.md reports/strategy8_ultra_19y.json
           if git diff --staged --quiet; then
             echo "No changes to commit."
           else
-            git commit -m "chore: daily 7-strategy paper trade & dual high-div update ($(TZ=Asia/Shanghai date +%Y-%m-%d))"
+            git commit -m "chore: daily 8-strategy paper trade & ultra update ($(TZ=Asia/Shanghai date +%Y-%m-%d))"
             git pull --rebase --autostash origin main
             git push
           fi

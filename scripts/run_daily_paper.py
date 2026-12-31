@@ -24,6 +24,7 @@ from etf_quant.hs300_div_model import HS300_STATE_PATH, MODEL_DISPLAY_NAME as HS
 from etf_quant.paper_trader import (
     BENCH_SPECS,
     COMBO_SPEC,
+    COMBO_ULTRA_SPEC,
     COMBO_V2_SPEC,
     MULTI_DECISIONS_PATH,
     MULTI_EQUITY_PATH,
@@ -139,6 +140,15 @@ def _build_replay_result_for_test() -> dict:
         "daily_ret": float(eq_last.get("combo_m4_hs300_daily_ret", 0.0) or 0.0),
         "dd": float(eq_last.get("combo_m4_hs300_dd", 0.0) or 0.0),
     }
+    combo_ultra_summary = {
+        "id": COMBO_ULTRA_SPEC[0],
+        "name": COMBO_ULTRA_SPEC[1],
+        "formula": COMBO_ULTRA_SPEC[2],
+        "equity": float(eq_last.get("combo_ultra_equity", 100000.0) or 100000.0),
+        "cum_ret": float(eq_last.get("combo_ultra_cum_ret", 0.0) or 0.0),
+        "daily_ret": float(eq_last.get("combo_ultra_daily_ret", 0.0) or 0.0),
+        "dd": float(eq_last.get("combo_ultra_dd", 0.0) or 0.0),
+    }
 
     hs_replay = _load_hs300_replay_for_test()
     entry_idx_replay = None
@@ -164,6 +174,7 @@ def _build_replay_result_for_test() -> dict:
         "summary_by_strat": smap,
         "combo_summary": combo_summary,
         "combo_v2_summary": combo_v2_summary,
+        "combo_ultra_summary": combo_ultra_summary,
         "bench_summary": bmap,
         "prem_513100": float(d_sub["prem_513100"].iloc[0]),
         "prem_513500": float(d_sub["prem_513500"].iloc[0]),

@@ -218,6 +218,7 @@ class TestEveningSelectiveBackfill(unittest.TestCase):
         csv_txt = f"date,close\n{hist_s},1.0\n"
         for sp in cfg.ETF_UNIVERSE:
             (cache_dir / f"{sp.code}.csv").write_text(csv_txt, encoding="utf-8")
+        (cache_dir / f"{cfg.GOV5Y_ETF_CODE}.csv").write_text(csv_txt, encoding="utf-8")
         (cache_dir / "us_IXIC.csv").write_text(csv_txt, encoding="utf-8")
         for csi_code in ("H00922", "000922", "H00300"):
             (cache_dir / f"csi_{csi_code}.csv").write_text(csv_txt, encoding="utf-8")

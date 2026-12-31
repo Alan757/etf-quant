@@ -208,8 +208,9 @@ class TestCombo7EntryIndex(unittest.TestCase):
             s_item["trades_count"] = 0
             s_item["trades"] = []
         subj_a, text_a, html_a = build_notification_email(r_clean, is_heartbeat=True, ah_result=ah, hs300_result=hs)
-        self.assertIn("[七策略周报·主力不动]", subj_a)
-        self.assertIn("系统正常", subj_a)
+        self.assertIn("[八策略周报·主力不动]", subj_a)
+        self.assertIn("⑧Ultra", subj_a)
+        self.assertIn("⑦Pro", subj_a)
         self.assertNotIn("推荐入市指数", subj_a)
         self.assertIn("今日主力无需动手", html_a)
         self.assertNotIn("本日无动态池换血", html_a)

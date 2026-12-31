@@ -84,12 +84,20 @@ def _is_near_semi_annual_reset(today_dt: date, lookahead_days: int = 5) -> bool:
 def _collect_priority_codes(state: dict[str, Any]) -> dict[str, list[str]]:
     accts = state.get("accounts") or {}
     etf_prio: list[str] = []
-    for sid in ("m1_daily", "m4_weekly", "s15_dividend"):
+    for sid in ("m1_daily", "m4_weekly", "s15_dividend", "m4_ultra_wf"):
         pos = (accts.get(sid) or {}).get("positions") or {}
         etf_prio.extend(str(c) for c in pos.keys())
+    hs_ultra_pos = (accts.get("hs300_ultra") or {}).get("positions") or {}
+    if cfg.GOV5Y_ETF_CODE in hs_ultra_pos:
+        etf_prio.append(cfg.GOV5Y_ETF_CODE)
     ah_prio = [str(c) for c in ((accts.get("ah_div20") or {}).get("positions") or {}).keys()]
     hs_prio = [str(c) for c in ((accts.get("hs300_div20") or {}).get("positions") or {}).keys()]
-    return {"etf": etf_prio, "ah": ah_prio, "hs": hs_prio}
+    hs_prio.extend(str(c) for c in hs_ultra_pos.keys() if str(c) != cfg.GOV5Y_ETF_CODE)
+    return {
+        "etf": list(dict.fromkeys(etf_prio)),
+        "ah": list(dict.fromkeys(ah_prio)),
+        "hs": list(dict.fromkeys(hs_prio)),
+    }
 
 
 def inspect_evening_triggers(
@@ -145,10 +153,13 @@ def inspect_evening_triggers(
             reset_overdue = False
 
     stale_etfs: list[str] = []
-    for sp in cfg.ETF_UNIVERSE:
-        ld = _csv_last_date(cfg.DATA_CACHE_DIR / f"{sp.code}.csv")
+    etf_watch_codes = [sp.code for sp in cfg.ETF_UNIVERSE]
+    if cfg.GOV5Y_ETF_CODE not in etf_watch_codes:
+        etf_watch_codes.append(cfg.GOV5Y_ETF_CODE)
+    for e_code in etf_watch_codes:
+        ld = _csv_last_date(cfg.DATA_CACHE_DIR / f"{e_code}.csv")
         if (not ld) or ld < expected_hist:
-            stale_etfs.append(sp.code)
+            stale_etfs.append(e_code)
 
     ixic_last = _csv_last_date(cfg.DATA_CACHE_DIR / "us_IXIC.csv")
     ixic_stale = (not ixic_last) or dh.is_date_stale(ixic_last, expected_hist, max_lag_days=3)

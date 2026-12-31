@@ -41,6 +41,7 @@ from etf_quant.config import (
     CSI_DIV_ETF_CODE,
     ETF_MAP,
     ETF_UNIVERSE,
+    GOV5Y_ETF_CODE,
     INITIAL_PAPER_CAPITAL,
     LOT_SIZE,
     MIN_COMMISSION_RMB,
@@ -51,6 +52,7 @@ from etf_quant.config import (
 from etf_quant.csi_dividend import generate_csi_strategy, load_csi_dividend_dataset
 from etf_quant.data_fetcher import (
     build_live_panel,
+    fetch_etf_history,
     fetch_nasdaq_index_history,
     fetch_realtime_quotes,
     validate_live_quotes,
@@ -86,6 +88,8 @@ STRATEGY_SPECS: list[tuple[str, str]] = [
     ("s15_dividend", "红利冠军 S15"),
     ("ah_div20", "高股息 Top4(双护盾)"),
     ("hs300_div20", "沪深300高股息 Top4(Pro)"),
+    ("m4_ultra_wf", "⑧-ETF腿 M4-Ultra错峰"),
+    ("hs300_ultra", "⑧-股票腿 HS300-Ultra"),
 ]
 
 # Pure weighted composite curves (NO separate holdings/trades/decisions)
@@ -98,6 +102,11 @@ COMBO_V2_SPEC: tuple[str, str, str] = (
     "combo_m4_hs300",
     "双核组合 Pro 50/50",
     "50% 周频冠军M4 + 50% 沪深300高股息Top4(Pro)",
+)
+COMBO_ULTRA_SPEC: tuple[str, str, str] = (
+    "combo_ultra",
+    "双核 Ultra 错峰 50/50",
+    "50% ⑧-ETF腿(周三五错峰) + 50% ⑧-股票腿(HS300-Ultra)",
 )
 COMBO_REBAL_NEAR_BAND = 0.05   # Soft top-banner hint on existing emails when >= 55/45 (< 60/40); no subject change, no extra email
 COMBO_REBAL_BAND = 0.10        # Alert when |w_m4 - 0.50| >= 10% (i.e. >= 60/40 or <= 40/60)
@@ -119,9 +128,16 @@ BENCH_DISPLAY_ORDER: list[tuple[str, str, str]] = [
 ]
 
 
+def _is_etf_code(code: str) -> bool:
+    c = str(code).strip().lower()
+    return c in ETF_MAP or c in (CSI_DIV_ETF_CODE, GOV5Y_ETF_CODE)
+
+
 def _etf_name(code: str) -> str:
     if code == CSI_DIV_ETF_CODE:
         return "中证红利ETF"
+    if code == GOV5Y_ETF_CODE:
+        return "5年国债ETF"
     if code in ETF_MAP:
         return ETF_MAP[code].name
     if code in ASSET_MAP:
@@ -200,7 +216,7 @@ def _credit_stock_dividends(
     notes: list[str] = []
     for code, pos in list(acct.get("positions", {}).items()):
         shares = int(pos.get("shares", 0))
-        if shares <= 0 or len(code) < 8:
+        if shares <= 0 or len(code) < 8 or _is_etf_code(code):
             continue
         div_path = AH_CACHE_DIR / f"div_{code[2:]}.csv"
         try:
@@ -403,6 +419,7 @@ def _rebalance_account(
     default_buy_date: str = "2026-12-18",
     micro_rebal_min_rmb: float = 500.0,
     micro_rebal_ratio: float = 0.0,
+    frozen_codes: set[str] | None = None,
 ) -> tuple[list[dict[str, Any]], float, float, dict[str, Any], list[str]]:
     """Execute realistic order-book rebalance (SELL at bid1 first, then BUY at ask1, 100-share lots)."""
     positions: dict[str, dict[str, Any]] = acct["positions"]
@@ -429,15 +446,20 @@ def _rebalance_account(
         return [], equity_pre, round(mv_pre, 2), before_snap, []
 
     # Determine desired shares per code (exact 100-share lots)
+    _frozen = set(frozen_codes or ())
     all_codes = sorted(set(positions.keys()) | {c for c, w in target_weights.items() if w >= 0.005})
     tot_tgt_w_all = sum(max(0.0, float(v)) for v in target_weights.values() if float(v) >= 0.005)
     desired_shares: dict[str, int] = {}
     for code in all_codes:
+        if code in _frozen:
+            desired_shares[code] = int(positions.get(code, {}).get("shares", 0))
+            continue
         tw = max(0.0, float(target_weights.get(code, 0.0)))
         q = quotes.get(code)
         if not q or q["price"] <= 0 or tw < 0.005:
             desired_shares[code] = 0
             continue
+        code_is_stock = bool(is_stock and not _is_etf_code(code))
         ref_px = float(q["ask1"]) if q.get("ask1", 0.0) > 0 else float(q["price"])
         cur_sh = int(positions.get(code, {}).get("shares", 0))
         target_val = equity_pre * tw
@@ -448,7 +470,7 @@ def _rebalance_account(
         # Hard ceiling blocks ultra-expensive stocks like 贵州茅台 (15.3w/lot > 30k).
         if (
             raw_lots == 0
-            and is_stock
+            and code_is_stock
             and greedy_fill
             and tw >= 0.05
             and lot_cost <= MAX_STOCK_LOT_COST_RMB
@@ -461,7 +483,7 @@ def _rebalance_account(
         # Anti-churn: keep 1 existing extra greedy-filled lot when still near full equity
         # (prevents selling 1 lot only for greedy_fill to immediately buy it back with extra fees/tax).
         if (
-            is_stock
+            code_is_stock
             and greedy_fill
             and tgt_sh > 0
             and cur_sh == tgt_sh + LOT_SIZE
@@ -477,7 +499,7 @@ def _rebalance_account(
         elif (
             cur_sh > 0
             and tgt_sh == 0
-            and is_stock
+            and (code_is_stock or tw >= 0.005)
             and float(micro_rebal_ratio) > 0.0
             and abs(cur_sh * ref_px - target_val) < eff_micro_band
         ):
@@ -512,7 +534,8 @@ def _rebalance_account(
                 sell_sh = ((cur_sh - tgt_sh) // LOT_SIZE) * LOT_SIZE
                 bid_px = float(q["bid1"]) if float(q.get("bid1", 0.0)) > 0 else float(q["price"])
                 amt = round(sell_sh * bid_px, 2)
-                fee = _calc_commission(amt) + (round(amt * STOCK_STAMP_DUTY_RATE, 2) if is_stock else 0.0)
+                c_is_stk = bool(is_stock and not _is_etf_code(c))
+                fee = _calc_commission(amt) + (round(amt * STOCK_STAMP_DUTY_RATE, 2) if c_is_stk else 0.0)
                 est_cash = round(est_cash + amt - fee, 2)
             elif tgt_sh - cur_sh >= LOT_SIZE:
                 up_lim = float(q.get("up_limit", 0.0))
@@ -533,6 +556,8 @@ def _rebalance_account(
                 )
                 best_pre: tuple[float, str, float] | None = None
                 for code, tw_raw in target_weights.items():
+                    if code in _frozen:
+                        continue
                     tw = max(0.0, float(tw_raw))
                     if tw < 0.005:
                         continue
@@ -544,7 +569,8 @@ def _rebalance_account(
                         continue
                     exec_px = float(q["ask1"]) if float(q.get("ask1", 0.0)) > 0 else float(q["price"])
                     lot_cost = round(exec_px * LOT_SIZE, 2)
-                    if is_stock and lot_cost > MAX_STOCK_LOT_COST_RMB:
+                    code_is_stock = bool(is_stock and not _is_etf_code(code))
+                    if code_is_stock and lot_cost > MAX_STOCK_LOT_COST_RMB:
                         continue
                     plan_sh = int(desired_shares.get(code, 0))
                     cur_sh = int(cur_shares_map.get(code, 0))
@@ -559,7 +585,8 @@ def _rebalance_account(
                         continue
                     cur_w = (plan_sh * float(q["price"])) / equity_pre if equity_pre > 0 else 0.0
                     new_w = ((plan_sh + LOT_SIZE) * float(q["price"])) / equity_pre if equity_pre > 0 else 1.0
-                    if new_w > min(tw + 0.08, 0.40):
+                    max_single_cap = 0.40 if code_is_stock else 1.00
+                    if new_w > min(tw + 0.08, max_single_cap):
                         continue
                     deficit = tw - cur_w
                     if best_pre is None or deficit > best_pre[0]:
@@ -595,8 +622,9 @@ def _rebalance_account(
             continue
         amount = round(sell_sh * exec_px, 2)
         comm = _calc_commission(amount)
-        stamp = round(amount * STOCK_STAMP_DUTY_RATE, 2) if is_stock else 0.0
-        div_tax = _calc_fifo_div_tax(positions[code], sell_sh, trade_date, default_buy_date) if is_stock else 0.0
+        code_is_stock = bool(is_stock and not _is_etf_code(code))
+        stamp = round(amount * STOCK_STAMP_DUTY_RATE, 2) if code_is_stock else 0.0
+        div_tax = _calc_fifo_div_tax(positions[code], sell_sh, trade_date, default_buy_date) if code_is_stock else 0.0
         total_fee = round(comm + stamp + div_tax, 2)
         avg_cost = float(positions[code]["avg_cost"])
         realized_pnl = round((exec_px - avg_cost) * sell_sh - total_fee, 2)
@@ -662,6 +690,7 @@ def _rebalance_account(
         comm = _calc_commission(amount)
         cash = round(cash - amount - comm, 2)
 
+        code_is_stock = bool(is_stock and not _is_etf_code(code))
         if code in positions:
             old_sh = int(positions[code]["shares"])
             old_cost = float(positions[code]["avg_cost"])
@@ -670,7 +699,7 @@ def _rebalance_account(
             positions[code]["shares"] = new_sh
             positions[code]["avg_cost"] = round(new_avg, 4)
             positions[code]["last_price"] = float(q["price"])
-            if is_stock:
+            if code_is_stock:
                 lots = _ensure_pos_lots(positions[code], default_buy_date)
                 if lots and lots[-1].get("buy_date") == trade_date and float(lots[-1].get("unpaid_dps", 0.0) or 0.0) == 0.0:
                     lots[-1]["shares"] = int(lots[-1]["shares"]) + buy_sh
@@ -684,7 +713,7 @@ def _rebalance_account(
                 "avg_cost": round((amount + comm) / buy_sh, 4),
                 "last_price": float(q["price"]),
             }
-            if is_stock:
+            if code_is_stock:
                 positions[code]["lots"] = [{"buy_date": trade_date, "shares": buy_sh, "unpaid_dps": 0.0}]
 
         buy_reason = (
@@ -727,7 +756,7 @@ def _rebalance_account(
             )
             best: tuple[float, str, float] | None = None
             for code, tw_raw in target_weights.items():
-                if code in sold_codes:
+                if code in sold_codes or code in _frozen:
                     continue
                 tw = max(0.0, float(tw_raw))
                 if tw < 0.005:
@@ -740,7 +769,8 @@ def _rebalance_account(
                     continue
                 exec_px = float(q["ask1"]) if float(q.get("ask1", 0.0)) > 0 else float(q["price"])
                 lot_cost = round(exec_px * LOT_SIZE, 2)
-                if is_stock and lot_cost > MAX_STOCK_LOT_COST_RMB:
+                code_is_stock = bool(is_stock and not _is_etf_code(code))
+                if code_is_stock and lot_cost > MAX_STOCK_LOT_COST_RMB:
                     continue
                 comm_1 = _calc_commission(lot_cost)
                 if cash < lot_cost + comm_1:
@@ -750,7 +780,8 @@ def _rebalance_account(
                 cur_sh = int(positions.get(code, {}).get("shares", 0))
                 cur_w = (cur_sh * float(q["price"])) / equity_pre if equity_pre > 0 else 0.0
                 new_w = ((cur_sh + LOT_SIZE) * float(q["price"])) / equity_pre if equity_pre > 0 else 1.0
-                if new_w > min(tw + 0.08, 0.40):
+                max_single_cap = 0.40 if code_is_stock else 1.00
+                if new_w > min(tw + 0.08, max_single_cap):
                     continue
                 deficit = tw - cur_w
                 if best is None or deficit > best[0]:
@@ -759,6 +790,7 @@ def _rebalance_account(
                 break
             _, code, exec_px = best
             q = quotes[code]
+            code_is_stock = bool(is_stock and not _is_etf_code(code))
             buy_sh = LOT_SIZE
             amount = round(buy_sh * exec_px, 2)
             comm = _calc_commission(amount)
@@ -770,7 +802,7 @@ def _rebalance_account(
                 positions[code]["shares"] = new_sh
                 positions[code]["avg_cost"] = round((old_sh * old_cost + amount + comm) / new_sh, 4)
                 positions[code]["last_price"] = float(q["price"])
-                if is_stock:
+                if code_is_stock:
                     lots = _ensure_pos_lots(positions[code], default_buy_date)
                     if lots and lots[-1].get("buy_date") == trade_date and float(lots[-1].get("unpaid_dps", 0.0) or 0.0) == 0.0:
                         lots[-1]["shares"] = int(lots[-1]["shares"]) + buy_sh
@@ -784,7 +816,7 @@ def _rebalance_account(
                     "avg_cost": round((amount + comm) / buy_sh, 4),
                     "last_price": float(q["price"]),
                 }
-                if is_stock:
+                if code_is_stock:
                     positions[code]["lots"] = [{"buy_date": trade_date, "shares": buy_sh, "unpaid_dps": 0.0}]
             # Merge into existing BUY record for the same code to keep trade log crisp
             merged = False
@@ -875,18 +907,34 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
 
     # Collect held ETF codes upfront so quote fallback & validation protect all active positions
     etf_priority_codes: list[str] = []
-    for sid_p in ("m1_daily", "m4_weekly", "s15_dividend"):
+    for sid_p in ("m1_daily", "m4_weekly", "s15_dividend", "m4_ultra_wf"):
         pos_p = (state["accounts"].get(sid_p) or {}).get("positions") or {}
         etf_priority_codes.extend(str(c) for c in pos_p.keys())
+    hs_ultra_pos_p = (state["accounts"].get("hs300_ultra") or {}).get("positions") or {}
+    if GOV5Y_ETF_CODE in hs_ultra_pos_p:
+        etf_priority_codes.append(GOV5Y_ETF_CODE)
+    etf_priority_codes = list(dict.fromkeys(etf_priority_codes))
 
-    all_quote_codes = [e.code for e in ETF_UNIVERSE] + [CSI_DIV_ETF_CODE]
+    all_quote_codes = [e.code for e in ETF_UNIVERSE] + [CSI_DIV_ETF_CODE, GOV5Y_ETF_CODE]
     quotes = fetch_realtime_quotes(all_quote_codes, priority_codes=etf_priority_codes)
+    # Keep GOV5Y_ETF_CODE out of hard required_codes unless actually held so a 511010 quote blip cannot block ①–⑦
     req_quote_codes = list(
         dict.fromkeys(
             ["sh510300", "sh513100", "sh513500", "sh518880", "sh511360", "sh515180"] + etf_priority_codes
         )
     )
     validate_live_quotes(quotes, required_codes=req_quote_codes)
+    gov_q_raw = quotes.get(GOV5Y_ETF_CODE)
+    gov_live_quote = gov_q_raw if (gov_q_raw and float(gov_q_raw.get("price") or 0.0) > 0.0) else None
+    if gov_live_quote is None:
+        record_data_issue(
+            "WARN",
+            "etf_quote",
+            "5年国债ETF(511010) 实时盘口缺失",
+            "Strategy 8 已安全降级为仅使用短融(511360)/现金，不影响策略①–⑦",
+            urgent=False,
+            item_key=GOV5Y_ETF_CODE,
+        )
 
     trade_date = quotes["sh510300"]["quote_date"]
     quote_source = quotes["sh510300"].get("source", "tencent")
@@ -1038,6 +1086,13 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
 
     # Fault-isolated 6th strategy: HS300 dynamic 20-stock high-dividend Top4 (Pro: P1+Q2 + 22/16% dvol breaker)
     hs_acct = state["accounts"].setdefault("hs300_div20", _init_account(INITIAL_PAPER_CAPITAL))
+    hs_ultra_acct = state["accounts"].setdefault("hs300_ultra", _init_account(INITIAL_PAPER_CAPITAL))
+    hs_priority_merged = list(
+        dict.fromkeys(
+            [str(c) for c in (hs_acct.get("positions") or {}).keys()]
+            + [str(c) for c in (hs_ultra_acct.get("positions") or {}).keys() if not _is_etf_code(str(c))]
+        )
+    )
     hs300_result: dict[str, Any] | None = None
     hs_allow_trade = False
     hs_shield_or_event = False
@@ -1051,7 +1106,7 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
             force=force,
             use_cache=True,
             dry_run=False,
-            priority_codes=list((hs_acct.get("positions") or {}).keys()),
+            priority_codes=hs_priority_merged,
         )
         hs_live = hs300_result.get("live") or {}
         hs_events = hs300_result.get("events") or {}
@@ -1138,19 +1193,150 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         hs_allow_trade = False
         hs_reason = f"沪深300高股息Pro数据异常已隔离(维持原仓位估值): {str(hs_exc)[:80]}"
 
+    # Fault-isolated 8th strategy: 💎 双核 Ultra 错峰 50/50 (Wed+Fri C02c + HS300 Score/vol60 + 511010 gate)
+    m4u_acct = state["accounts"].setdefault("m4_ultra_wf", _init_account(INITIAL_PAPER_CAPITAL))
+    hsu_acct = state["accounts"].setdefault("hs300_ultra", _init_account(INITIAL_PAPER_CAPITAL))
+    w_m4u: dict[str, float] = dict(m4u_acct.get("last_target_weights") or {})
+    m4u_reg = str(m4u_acct.get("last_regime", "HOLD"))
+    m4u_reason = str(m4u_acct.get("last_reason", ""))
+    m4u_allow_trade = False
+    w_hsu: dict[str, float] = dict(hsu_acct.get("last_target_weights") or {})
+    hsu_reg = str(hsu_acct.get("last_regime", "HOLD"))
+    hsu_reason = str(hsu_acct.get("last_reason", ""))
+    hsu_allow_trade = False
+    hsu_shield_or_event = False
+    hsu_gov_only_switch = False
+    s8_live_payload: dict[str, Any] = {}
+    try:
+        from etf_quant.strategy8_ultra import (
+            derive_hs300_ultra_signal,
+            generate_m4_ultra_wedfri_signal,
+            save_strategy8_state,
+        )
+
+        gov_held = (GOV5Y_ETF_CODE in (m4u_acct.get("positions") or {})) or (
+            GOV5Y_ETF_CODE in (hsu_acct.get("positions") or {})
+        )
+        try:
+            gov_df: pd.DataFrame | None = fetch_etf_history(GOV5Y_ETF_CODE, use_cache=True, is_held=gov_held)
+        except Exception as gov_exc:
+            print(f"Warning: sh511010 history unavailable (falling back to 511360/cash): {gov_exc}")
+            record_data_issue(
+                "WARN",
+                "etf_kline",
+                "5年国债ETF(511010) 历史K线缺失",
+                f"Strategy 8 自动降级回退短融(511360)/现金: {str(gov_exc)[:120]}",
+                urgent=bool(gov_held),
+                item_key=GOV5Y_ETF_CODE,
+            )
+            gov_df = None
+
+        m4u_res = generate_m4_ultra_wedfri_signal(
+            panel,
+            gov_df if gov_live_quote is not None else None,
+            ww_cfg["params"],
+            gov_live_quote=gov_live_quote,
+            live_date=trade_date,
+        )
+        w_m4u = dict(m4u_res["weights"])
+        m4u_reg = str(m4u_res["regime"])
+        m4u_reason = str(m4u_res["reason"])
+        m4u_prev_w = m4u_acct.get("last_target_weights") or {}
+        m4u_target_changed = any(
+            abs(float(w_m4u.get(k, 0.0)) - float(m4u_prev_w.get(k, 0.0))) > 1e-4
+            for k in (set(w_m4u) | set(m4u_prev_w))
+        )
+        m4u_allow_trade = (not m4u_acct.get("positions")) or bool(m4u_res["is_decision_day"]) or m4u_target_changed
+
+        hsu_div_notes = _credit_stock_dividends(
+            hsu_acct,
+            trade_date,
+            prev_run_date,
+            default_buy_date=(state.get("start_date") or trade_date),
+        )
+        hsu_res = derive_hs300_ultra_signal(
+            hs300_result,
+            bool(m4u_res["gov_ok_fri"]),
+            hsu_acct.get("last_target_weights") or {},
+            hs_allow_trade=hs_allow_trade,
+            hs_shield_or_event=hs_shield_or_event,
+        )
+        w_hsu = dict(hsu_res["weights"])
+        hsu_reg = str(hsu_res["regime"])
+        hsu_reason = str(hsu_res["reason"])
+        if hsu_div_notes:
+            hsu_reason += " | " + "、".join(hsu_div_notes)
+        hsu_allow_trade = bool(hsu_res["ok"]) and ((not hsu_acct.get("positions")) or bool(hsu_res["allow_trade"]))
+        hsu_shield_or_event = bool(hsu_res["shield_or_event"])
+        hsu_gov_only_switch = bool(hsu_res.get("gov_only_switch", False))
+
+        s8_live_payload = {
+            "status": "EXECUTED",
+            "signal_date": trade_date,
+            "updated_at_bjt": time_str,
+            "m4_ultra": {
+                "weights": w_m4u,
+                "w_wed": m4u_res["w_wed"],
+                "w_fri": m4u_res["w_fri"],
+                "is_decision_day": m4u_res["is_decision_day"],
+                "is_wed_day": m4u_res["is_wed_day"],
+                "is_fri_day": m4u_res["is_fri_day"],
+                "regime": m4u_reg,
+                "reason": m4u_reason,
+                "wed_diag": m4u_res["wed_diag"],
+                "fri_diag": m4u_res["fri_diag"],
+            },
+            "hs300_ultra": {
+                "ok": hsu_res["ok"],
+                "weights": w_hsu,
+                "regime": hsu_reg,
+                "reason": hsu_reason,
+                "gov_parked_w": hsu_res["gov_parked_w"],
+                "eq_scale": hsu_res["eq_scale"],
+                "pool_reset_tag": hsu_res.get("pool_reset_tag", ""),
+                "dd_250_pct": hsu_res.get("dd_250_pct", 0.0),
+                "pool_dvol20_pct": hsu_res.get("pool_dvol20_pct", 0.0),
+                "dd_brake_active": hsu_res.get("dd_brake_active", False),
+                "dvol_breaker_active": hsu_res.get("dvol_breaker_active", False),
+                "days_to_next_rebal": hsu_res.get("days_to_next_rebal", "-"),
+                "exclude_star_chinext": hsu_res.get("exclude_star_chinext", False),
+                "mainboard_fallback": hsu_res.get("mainboard_fallback") or {},
+                "comparison": hsu_res.get("comparison") or [],
+            },
+            "gov5y_gate": m4u_res["gov_meta_wf"],
+            "gov5y_gate_fri": m4u_res["gov_meta_fri"],
+        }
+        save_strategy8_state(s8_live_payload)
+    except Exception as s8_exc:
+        print(f"Warning: Strategy 8 Ultra failed (isolated): {s8_exc}")
+        record_data_issue(
+            "ERROR",
+            "strategy8_model",
+            "策略⑧ 双核Ultra模型异常（已隔离）",
+            f"异常: {str(s8_exc)[:200]}；已维持原仓位估值，不影响策略①–⑦",
+            urgent=True,
+        )
+        s8_live_payload = {"status": "ERROR", "error": str(s8_exc)}
+        m4u_allow_trade = False
+        hsu_allow_trade = False
+        m4u_reason = f"策略⑧异常已隔离: {str(s8_exc)[:80]}"
+        hsu_reason = f"策略⑧异常已隔离: {str(s8_exc)[:80]}"
+
     targets: dict[str, tuple[dict[str, float], str, str]] = {
         "m1_daily": (w_m1, str(res_m1.regime.iloc[-1]), str(res_m1.reasons.iloc[-1])),
         "m4_weekly": (w_m4, str(res_m4.regime.iloc[-1]), str(res_m4.reasons.iloc[-1])),
         "s15_dividend": (w_s15, s15_reg, s15_note),
         "ah_div20": (w_ah, ah_reg, ah_reason),
         "hs300_div20": (w_hs, hs_reg, hs_reason),
+        "m4_ultra_wf": (w_m4u, m4u_reg, m4u_reason),
+        "hs300_ultra": (w_hsu, hsu_reg, hsu_reason),
     }
 
     if not state.get("start_date"):
         state["start_date"] = trade_date
     bench_state: dict[str, dict[str, float]] = state.setdefault("bench_state", {})
 
-    # Execute rebalances across all 4 core accounts (3 ETF + 1 AH stock monthly)
+    # Execute rebalances across all 7 live accounts (4 ETF + 2 stock + 1 mixed stock+gov5y)
     all_trades: list[dict[str, Any]] = []
     decision_rows: list[dict[str, Any]] = []
     eq_row: dict[str, Any] = {"date": trade_date}
@@ -1161,21 +1347,43 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         t_w, reg, reason = targets[sid]
         prev_eq = float(acct.get("prev_equity", INITIAL_PAPER_CAPITAL))
 
-        is_stk = sid in ("ah_div20", "hs300_div20")
+        is_stk = sid in ("ah_div20", "hs300_div20", "hs300_ultra")
         allow_tr = (
             m4_allow_trade
             if sid == "m4_weekly"
-            else (ah_allow_trade if sid == "ah_div20" else (hs_allow_trade if sid == "hs300_div20" else True))
+            else (
+                ah_allow_trade
+                if sid == "ah_div20"
+                else (
+                    hs_allow_trade
+                    if sid == "hs300_div20"
+                    else (
+                        m4u_allow_trade
+                        if sid == "m4_ultra_wf"
+                        else (hsu_allow_trade if sid == "hs300_ultra" else True)
+                    )
+                )
+            )
         )
-        if sid in ("m1_daily", "m4_weekly", "s15_dividend"):
+        if sid in ("m1_daily", "m4_weekly", "s15_dividend", "m4_ultra_wf"):
             micro_rmb = M4_MICRO_REBAL_MIN_RMB
             micro_ratio = M4_MICRO_REBAL_MIN_RATIO
-        elif (sid == "hs300_div20" and not hs_shield_or_event) or (sid == "ah_div20" and not ah_shield_or_event):
+        elif (
+            (sid == "hs300_div20" and not hs_shield_or_event)
+            or (sid == "ah_div20" and not ah_shield_or_event)
+            or (sid == "hs300_ultra" and not hsu_shield_or_event)
+        ):
             micro_rmb = HS300_MICRO_REBAL_MIN_RMB
             micro_ratio = HS300_MICRO_REBAL_MIN_RATIO
         else:
             micro_rmb = 500.0
             micro_ratio = 0.0
+        if sid == "hs300_ultra" and hsu_gov_only_switch:
+            _frozen_for_acct = {
+                c for c in (set(t_w) | set((acct.get("positions") or {}).keys())) if c != GOV5Y_ETF_CODE
+            }
+        else:
+            _frozen_for_acct = None
         trades, eq_now, mv_now, before_snap, skipped_limits = _rebalance_account(
             acct,
             t_w,
@@ -1188,9 +1396,10 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
             is_stock=is_stk,
             allow_trade=allow_tr,
             greedy_fill=is_stk,
-            default_buy_date=(state.get("start_date") or "2026-12-18"),
+            default_buy_date=(trade_date if sid == "hs300_ultra" else (state.get("start_date") or "2026-12-18")),
             micro_rebal_min_rmb=micro_rmb,
             micro_rebal_ratio=micro_ratio,
+            frozen_codes=_frozen_for_acct,
         )
         all_trades.extend(trades)
 
@@ -1366,6 +1575,63 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         "balance": c2_bal,
     }
 
+    # Strategy #8: virtual-leg 60/40 (±10%) threshold-rebalanced composite (50% M4-Ultra错峰 + 50% HS300-Ultra)
+    cu = state.setdefault("combo_ultra_state", {"prev_val": INITIAL_PAPER_CAPITAL, "peak_val": INITIAL_PAPER_CAPITAL})
+    if "leg_m4" in cu and "leg_hs300" in cu:
+        legu_m4 = float(cu["leg_m4"]) * (1.0 + float(eq_row["m4_ultra_wf_daily_ret"]))
+        legu_hs = float(cu["leg_hs300"]) * (1.0 + float(eq_row["hs300_ultra_daily_ret"]))
+    else:
+        legu_m4 = 0.5 * float(eq_row["m4_ultra_wf_equity"])
+        legu_hs = 0.5 * float(eq_row["hs300_ultra_equity"])
+        cu["start_date"] = trade_date
+    prev_imbu = bool(cu.get("imbalance_active", False))
+    cu_bal = compute_combo_balance(
+        legu_m4,
+        legu_hs,
+        prev_active=prev_imbu,
+        m4_label="⑧-ETF腿 M4-Ultra错峰",
+        light_label="⑧-股票腿 HS300-Ultra",
+    )
+    if cu_bal["imbalanced"]:
+        totu_pre = legu_m4 + legu_hs
+        xferu_cost = abs(legu_m4 - 0.5 * totu_pre) * 0.0015
+        totu_after = totu_pre - xferu_cost
+        legu_m4 = 0.5 * totu_after
+        legu_hs = 0.5 * totu_after
+        cu["last_rebal_date"] = trade_date
+        cu["last_rebal_ratio"] = cu_bal["ratio_str"]
+        cu["rebal_count"] = int(cu.get("rebal_count", 0)) + 1
+        cu["imbalance_active"] = False
+        cu_bal["rebalanced_today"] = True
+        cu_bal["urgent_send"] = True
+    else:
+        cu["imbalance_active"] = bool(cu_bal["next_active"])
+        cu_bal["rebalanced_today"] = False
+    cu["leg_m4"] = round(legu_m4, 2)
+    cu["leg_hs300"] = round(legu_hs, 2)
+    combou_eq = round(legu_m4 + legu_hs, 2)
+    cu_prev = float(cu.get("prev_val", INITIAL_PAPER_CAPITAL))
+    cu_peak = max(float(cu.get("peak_val", INITIAL_PAPER_CAPITAL)), combou_eq)
+    cu_cum = (combou_eq / INITIAL_PAPER_CAPITAL) - 1.0
+    cu_daily = (combou_eq / cu_prev - 1.0) if cu_prev > 0 else 0.0
+    cu_dd = (combou_eq / cu_peak - 1.0) if cu_peak > 0 else 0.0
+    cu["prev_val"] = combou_eq
+    cu["peak_val"] = round(cu_peak, 2)
+    eq_row["combo_ultra_equity"] = combou_eq
+    eq_row["combo_ultra_cum_ret"] = round(cu_cum, 6)
+    eq_row["combo_ultra_daily_ret"] = round(cu_daily, 6)
+    eq_row["combo_ultra_dd"] = round(cu_dd, 6)
+    combo_ultra_summary = {
+        "id": COMBO_ULTRA_SPEC[0],
+        "name": COMBO_ULTRA_SPEC[1],
+        "formula": COMBO_ULTRA_SPEC[2],
+        "equity": combou_eq,
+        "cum_ret": round(cu_cum, 6),
+        "daily_ret": round(cu_daily, 6),
+        "dd": round(cu_dd, 6),
+        "balance": cu_bal,
+    }
+
     # Update normalized 100,000 RMB benchmarks (with full cum_ret / daily_ret / dd)
     bench_summary: dict[str, dict[str, float]] = {}
     for bkey, code, _ in BENCH_SPECS:
@@ -1448,6 +1714,8 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         "summary_by_strat": summary_by_strat,
         "combo_summary": combo_summary,
         "combo_v2_summary": combo_v2_summary,
+        "combo_ultra_summary": combo_ultra_summary,
+        "strategy8_result": s8_live_payload,
         "bench_summary": bench_summary,
         "prem_513100": prem_513100,
         "prem_513500": prem_513500,
@@ -1659,9 +1927,10 @@ def build_notification_email(
     pat_expiry: dict[str, Any] | None = None,
     combo_balance: dict[str, Any] | None = None,
     combo_v2_balance: dict[str, Any] | None = None,
+    combo_ultra_balance: dict[str, Any] | None = None,
     data_health: dict[str, Any] | None = None,
 ) -> tuple[str, str, str]:
-    """Build (subject, text_body, html_body) covering 7 strategies + 60/40 imbalance, 60-day inactivity & PAT expiry alerts."""
+    """Build (subject, text_body, html_body) covering 8 strategies + 60/40 imbalance, 60-day inactivity & PAT expiry alerts."""
     trade_date = result.get("trade_date", "")
     inact = inactivity if inactivity is not None else get_human_commit_inactivity(trade_date or None)
     inact_warn = bool(inact.get("warn", False))
@@ -1678,6 +1947,7 @@ def build_notification_email(
     smap = result.get("summary_by_strat", {})
     combo_sum = result.get("combo_summary") or {}
     combo_v2_sum = result.get("combo_v2_summary") or {}
+    combo_ultra_sum = result.get("combo_ultra_summary") or {}
     c_bal = combo_balance or combo_sum.get("balance")
     if not c_bal:
         c_bal = compute_combo_balance(
@@ -1691,6 +1961,14 @@ def build_notification_email(
             float(smap.get("hs300_div20", {}).get("equity", INITIAL_PAPER_CAPITAL)),
             light_label="⑥ 沪深300高股息 Top4(Pro)",
         )
+    cu_bal = combo_ultra_balance or combo_ultra_sum.get("balance")
+    if not cu_bal:
+        cu_bal = compute_combo_balance(
+            float(smap.get("m4_ultra_wf", {}).get("equity", INITIAL_PAPER_CAPITAL)),
+            float(smap.get("hs300_ultra", {}).get("equity", INITIAL_PAPER_CAPITAL)),
+            m4_label="⑧-ETF腿 M4-Ultra错峰",
+            light_label="⑧-股票腿 HS300-Ultra",
+        )
     imb_near = bool(c_bal.get("near_imbalance", False))
     imb_warn = bool(c_bal.get("imbalanced", False))
     imb_severe = bool(c_bal.get("severe", False))
@@ -1703,6 +1981,12 @@ def build_notification_email(
     imb2_w_m4 = float(c2_bal.get("w_m4_pct", 50.0))
     imb2_w_hs = float(c2_bal.get("w_ah_pct", 50.0))
     imb2_short = str(c2_bal.get("short_ratio", "50/50"))
+    imbu_near = bool(cu_bal.get("near_imbalance", False))
+    imbu_warn = bool(cu_bal.get("imbalanced", False))
+    imbu_severe = bool(cu_bal.get("severe", False))
+    imbu_w_m4 = float(cu_bal.get("w_m4_pct", 50.0))
+    imbu_w_hs = float(cu_bal.get("w_ah_pct", 50.0))
+    imbu_short = str(cu_bal.get("short_ratio", "50/50"))
     bmap = result.get("bench_summary", {})
     all_trades = result.get("executed_trades", [])
     prem_nq = float(result.get("prem_513100", 0.0))
@@ -1770,6 +2054,19 @@ def build_notification_email(
                 "count": 1,
             },
         )
+    s8_res = result.get("strategy8_result") or {}
+    if s8_res.get("status") == "ERROR" and "strategy8_model" not in seen_comps:
+        dh_issues.insert(
+            0,
+            {
+                "severity": "ERROR",
+                "component": "strategy8_model",
+                "title": "策略⑧ 双核Ultra模型异常（已隔离）",
+                "detail": str(s8_res.get("error", "未知异常"))[:200],
+                "urgent": True,
+                "count": 1,
+            },
+        )
     if hs_live.get("reset_overdue") and "hs300_pool_reset" not in seen_comps:
         exp_tag = str(hs_live.get("expected_reset_tag") or "")
         dh_issues.insert(
@@ -1788,7 +2085,7 @@ def build_notification_email(
     has_urgent_data_alert = bool(dh_urgent_issues)
 
     moved_sids = [sid for sid, _ in STRATEGY_SPECS if smap.get(sid, {}).get("trades_count", 0) > 0]
-    focus_sids = ("m4_weekly", "hs300_div20")
+    focus_sids = ("m4_ultra_wf", "hs300_ultra", "m4_weekly", "hs300_div20")
     focus_moved_sids = [sid for sid in focus_sids if sid in moved_sids]
     other_moved_sids = [sid for sid in moved_sids if sid not in focus_sids]
     focus_trades_count = sum(int(smap.get(sid, {}).get("trades_count", 0)) for sid in focus_moved_sids)
@@ -1796,6 +2093,8 @@ def build_notification_email(
     focus_has_action = bool(focus_moved_sids) or hs_has_real_action
     other_has_action = bool(other_moved_sids) or ah_has_real_action
     _subj_name = {
+        "m4_ultra_wf": "⑧ETF",
+        "hs300_ultra": "⑧股票",
         "m4_weekly": "②M4",
         "hs300_div20": "⑥HS300-Pro",
         "m1_daily": "①M1",
@@ -1844,8 +2143,9 @@ def build_notification_email(
         prefix = "[⚠️已过收盘·仅观察池]" if delayed else "[观察池调仓·主力不动]"
         subject = f"{prefix} {trade_date} | {' + '.join(o_bits)}"
     elif is_heartbeat:
+        c8_ret_str = _fmt_pct_signed(float(combo_ultra_sum["cum_ret"])) if combo_ultra_sum else ""
         c7_ret_str = _fmt_pct_signed(float(combo_v2_sum["cum_ret"])) if combo_v2_sum else ""
-        subject = f"[七策略周报·主力不动] {trade_date} | ⑦双核Pro {c7_ret_str} · 系统正常".replace("  ", " ")
+        subject = f"[八策略周报·主力不动] {trade_date} | ⑧Ultra {c8_ret_str} · ⑦Pro {c7_ret_str}".replace("  ", " ")
     elif inact_warn:
         subject = f"[⏰GitHub 60天续期提醒] {trade_date} | 距停用仅剩 {inact_left} 天，请登录提交一次"
     elif pat_warn:
@@ -1853,12 +2153,14 @@ def build_notification_email(
             subject = f"[🔑cron-job Token续期提醒] {trade_date} | 距到期仅剩 {pat_left} 天({pat_exp})，请更换 GitHub Token"
         else:
             subject = f"[🚨cron-job Token已过期] {trade_date} | 已于 {pat_exp} 到期，请立即更换 GitHub Token"
-    elif imb_warn or imb2_warn:
+    elif imb_warn or imb2_warn or imbu_warn:
         bits = []
-        if imb_warn:
-            bits.append(f"⑤原生双核 {imb_w_m4:.1f}/{imb_w_ah:.1f}")
+        if imbu_warn:
+            bits.append(f"⑧双核Ultra {imbu_w_m4:.1f}/{imbu_w_hs:.1f}")
         if imb2_warn:
             bits.append(f"⑦双核Pro {imb2_w_m4:.1f}/{imb2_w_hs:.1f}")
+        if imb_warn:
+            bits.append(f"⑤原生双核 {imb_w_m4:.1f}/{imb_w_ah:.1f}")
         subject = f"[⚖️双核50/50仓位失衡提醒] {trade_date} | {' · '.join(bits)}（建议调回50/50）"
     elif has_urgent_data_alert:
         top_titles = " / ".join(str(x.get("title", "数据异常")) for x in dh_urgent_issues[:2])
@@ -1972,6 +2274,18 @@ def build_notification_email(
             f"今日 {_fmt_pct_signed(si['daily_ret'])} | 相对纳指 {_fmt_pct_signed(ex_nq)} | "
             f"回撤 {si['dd']*100:.2f}% | {si['actual_holding']}"
         )
+    if combo_ultra_sum:
+        ex_nq = float(combo_ultra_sum["cum_ret"]) - nq_cum
+        imbu_tag = (
+            f"失衡{imbu_short}"
+            if imbu_warn
+            else (f"接近60/40({imbu_short})" if imbu_near else f"配比{imbu_w_m4:.0f}/{imbu_w_hs:.0f}")
+        )
+        t_lines.append(
+            f"- 💎⑧ {combo_ultra_sum['name']}: {combo_ultra_sum['equity']:,.2f}元 | 累计 {_fmt_pct_signed(combo_ultra_sum['cum_ret'])} | "
+            f"今日 {_fmt_pct_signed(combo_ultra_sum['daily_ret'])} | 相对纳指 {_fmt_pct_signed(ex_nq)} | "
+            f"回撤 {combo_ultra_sum['dd']*100:.2f}% | 双腿 {imbu_tag} ({combo_ultra_sum.get('formula', COMBO_ULTRA_SPEC[2])})"
+        )
     if combo_v2_sum:
         ex_nq = float(combo_v2_sum["cum_ret"]) - nq_cum
         imb2_tag = (
@@ -2064,6 +2378,15 @@ def build_notification_email(
             f"今日 {_fmt_pct_signed(si['daily_ret'])} | 相对纳指 {_fmt_pct_signed(ex_nq)} | "
             f"相对沪深300 {_fmt_pct_signed(ex_hs)} | 回撤 {si['dd']*100:.2f}% | {si['actual_holding']}"
         )
+    if combo_ultra_sum:
+        ex_nq = float(combo_ultra_sum["cum_ret"]) - nq_cum
+        ex_hs = float(combo_ultra_sum["cum_ret"]) - hs_cum
+        t_lines.append(
+            f"- 💎⑧ {combo_ultra_sum['name']}: {combo_ultra_sum['equity']:,.2f}元 | 累计 {_fmt_pct_signed(combo_ultra_sum['cum_ret'])} | "
+            f"今日 {_fmt_pct_signed(combo_ultra_sum['daily_ret'])} | 相对纳指 {_fmt_pct_signed(ex_nq)} | "
+            f"相对沪深300 {_fmt_pct_signed(ex_hs)} | 回撤 {combo_ultra_sum['dd']*100:.2f}% | "
+            f"加权合成: {combo_ultra_sum.get('formula', COMBO_ULTRA_SPEC[2])} (无独立持仓)"
+        )
     if combo_v2_sum:
         ex_nq = float(combo_v2_sum["cum_ret"]) - nq_cum
         ex_hs = float(combo_v2_sum["cum_ret"]) - hs_cum
@@ -2138,8 +2461,9 @@ def build_notification_email(
     if dash_url:
         d_base = dash_url.rstrip("/")
         btn_html = (
-            f'<a href="{html.escape(d_base)}/" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;padding:6px 12px;border-radius:6px;font-size:11.5px;font-weight:700;white-space:nowrap;">打开看板 ↗</a>'
-            f'<a href="{html.escape(d_base)}/#guide" style="display:inline-block;background:rgba(255,255,255,0.12);color:#e2e8f0;border:1px solid rgba(255,255,255,0.28);text-decoration:none;padding:5px 10px;border-radius:6px;font-size:11.5px;font-weight:600;margin-left:6px;white-space:nowrap;">白话详解</a>'
+            f'<a href="{html.escape(d_base)}/#ultra8" style="display:inline-block;background:#0d9488;color:#ffffff;text-decoration:none;padding:6px 12px;border-radius:6px;font-size:11.5px;font-weight:700;white-space:nowrap;">💎策略⑧详情 ↗</a>'
+            f'<a href="{html.escape(d_base)}/" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;padding:6px 10px;border-radius:6px;font-size:11.5px;font-weight:700;margin-left:6px;white-space:nowrap;">总览看板</a>'
+            f'<a href="{html.escape(d_base)}/#guide" style="display:inline-block;background:rgba(255,255,255,0.12);color:#e2e8f0;border:1px solid rgba(255,255,255,0.28);text-decoration:none;padding:5px 9px;border-radius:6px;font-size:11.5px;font-weight:600;margin-left:6px;white-space:nowrap;">白话详解</a>'
         )
 
     # Compact 7-strategy Executive Summary Strip (2 clean rows, email-safe table layout)
@@ -2149,6 +2473,8 @@ def build_notification_email(
         "s15_dividend": "#10b981",
         "ah_div20": "#f59e0b",
         "hs300_div20": "#06b6d4",
+        "m4_ultra_wf": "#14b8a6",
+        "hs300_ultra": "#0284c7",
     }
     _sshort = {
         "m1_daily": "① M1 日频",
@@ -2156,6 +2482,8 @@ def build_notification_email(
         "s15_dividend": "③ S15 红利",
         "ah_div20": "④ 原生高股息",
         "hs300_div20": "⑥ HS300-Pro",
+        "m4_ultra_wf": "⑧-ETF 错峰",
+        "hs300_ultra": "⑧-股票 Ultra",
     }
     def _strat_cell(sid: str, width_pct: str = "25%", show_meta: bool = False) -> str:
         si = smap.get(sid)
@@ -2185,6 +2513,27 @@ def build_notification_email(
             f'</td>'
         )
 
+    focus_ultra_html = ""
+    if combo_ultra_sum or smap.get("m4_ultra_wf") or smap.get("hs300_ultra"):
+        u_cells = [_strat_cell("m4_ultra_wf", "33.3%", show_meta=True), _strat_cell("hs300_ultra", "33.3%", show_meta=True)]
+        if combo_ultra_sum:
+            imbu_bg = "#fef2f2" if imbu_severe else ("#fffbeb" if (imbu_warn or imbu_near) else "#ccfbf1")
+            imbu_fg = "#b91c1c" if imbu_severe else ("#b45309" if (imbu_warn or imbu_near) else "#0f766e")
+            imbu_txt = f"⚖️ 失衡 {imbu_short}" if imbu_warn else (f"💡 接近60/40 ({imbu_short})" if imbu_near else f"配比 {imbu_w_m4:.0f}/{imbu_w_hs:.0f}")
+            u_cells.append(
+                f'<td class="m-stack m-kpi-cell" style="width:33.4%;padding:8px 8px;border:1px solid #5eead4;border-top:3px solid #0d9488;background:#f0fdfa;vertical-align:top;border-radius:4px;">'
+                f'<div style="font-size:11.5px;font-weight:700;color:#115e59;white-space:nowrap;">💎⑧ 双核Ultra错峰</div>'
+                f'<div style="font-size:16px;font-weight:800;color:{_pct_color(combo_ultra_sum["cum_ret"])};margin-top:3px;">{_fmt_pct_signed(combo_ultra_sum["cum_ret"])}</div>'
+                f'<div style="font-size:10.5px;color:#134e4a;margin-top:1px;">今日 <span style="color:{_pct_color(combo_ultra_sum["daily_ret"])};font-weight:600;">{_fmt_pct_signed(combo_ultra_sum["daily_ret"])}</span></div>'
+                f'<div style="font-size:10.5px;color:#0f766e;margin-top:2px;">净值 {combo_ultra_sum["equity"]:,.0f} · 回撤 {combo_ultra_sum["dd"]*100:.2f}%</div>'
+                f'<div style="margin-top:5px;"><span style="display:inline-block;padding:1px 6px;border-radius:4px;background:{imbu_bg};color:{imbu_fg};font-size:10px;font-weight:600;">{imbu_txt}</span></div>'
+                f'</td>'
+            )
+        focus_ultra_html = (
+            '<div style="font-size:12px;font-weight:700;color:#0f766e;margin:2px 0 4px 0;">💎 新主力策略⑧：双核 Ultra 错峰 50/50（周三五错峰 + 满额美金双核 + 评分/波动 + 511010周滞回防守）</div>'
+            '<table class="m-kpi-table" style="width:100%;border-collapse:separate;border-spacing:6px 0;margin:0 -6px 10px -6px;">'
+            f'<tr>{"".join(u_cells)}</tr></table>'
+        )
     focus_cells = [_strat_cell("m4_weekly", "33.3%", show_meta=True), _strat_cell("hs300_div20", "33.3%", show_meta=True)]
     if combo_v2_sum:
         imb2_pill_bg = "#fef2f2" if imb2_severe else ("#fffbeb" if (imb2_warn or imb2_near) else "#f3e8ff")
@@ -2468,6 +2817,21 @@ def build_notification_email(
 
     # Comparison table rows: focus trio (② / ⑥ / 🚀⑦) first, then ① / ③ / ④ / ⭐⑤, then benchmarks
     cmp_rows = []
+    if combo_ultra_sum:
+        ex_nq = float(combo_ultra_sum["cum_ret"]) - nq_cum
+        ex_hs = float(combo_ultra_sum["cum_ret"]) - hs_cum
+        cmp_rows.append(
+            f'<tr style="background:#f0fdfa;">'
+            f'<td style="padding:6px 8px;border:1px solid #5eead4;font-weight:700;color:#0f766e;white-space:nowrap;">💎⑧ {html.escape(combo_ultra_sum["name"])}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #5eead4;text-align:right;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;">{combo_ultra_sum["equity"]:,.2f}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #5eead4;text-align:right;font-weight:700;font-variant-numeric:tabular-nums;white-space:nowrap;color:{_pct_color(combo_ultra_sum["cum_ret"])};">{_fmt_pct_signed(combo_ultra_sum["cum_ret"])}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #5eead4;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;color:{_pct_color(combo_ultra_sum["daily_ret"])};">{_fmt_pct_signed(combo_ultra_sum["daily_ret"])}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #5eead4;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;color:{_pct_color(ex_nq)};">{_fmt_pct_signed(ex_nq)}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #5eead4;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;color:{_pct_color(ex_hs)};">{_fmt_pct_signed(ex_hs)}</td>'
+            f'<td style="padding:6px 8px;border:1px solid #5eead4;text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;color:#16a34a;">{combo_ultra_sum["dd"]*100:.2f}%</td>'
+            f'<td style="padding:6px 8px;border:1px solid #5eead4;font-size:11.5px;color:#0f766e;">加权合成：<b>{html.escape(combo_ultra_sum.get("formula", COMBO_ULTRA_SPEC[2]))}</b>（无独立持仓）</td>'
+            f"</tr>"
+        )
     if combo_v2_sum:
         ex_nq = float(combo_v2_sum["cum_ret"]) - nq_cum
         ex_hs = float(combo_v2_sum["cum_ret"]) - hs_cum
@@ -2778,6 +3142,27 @@ def build_notification_email(
     else:
         hb_pat_txt = ""
     combo_imb_banner_html = ""
+    if imbu_warn:
+        ibu_bg = "#fef2f2" if imbu_severe else "#fffbeb"
+        ibu_bd = "#dc2626" if imbu_severe else "#d97706"
+        ibu_fg = "#991b1b" if imbu_severe else "#92400e"
+        combo_imb_banner_html += (
+            f'<div style="background:{ibu_bg};border:1px solid {ibu_bd};border-left:4px solid {ibu_bd};'
+            f'border-radius:6px;padding:9px 12px;font-size:12.5px;color:{ibu_fg};margin-bottom:14px;">'
+            f'<b>⚖️ ⑧ 双核Ultra 50/50 仓位失衡提醒（≥60/40）：</b>当前实时配比 '
+            f'<b>⑧-ETF {imbu_w_m4:.1f}% / ⑧-股票 {imbu_w_hs:.1f}%</b>。'
+            f'建议将超配的 <b>{html.escape(cu_bal["heavy_side"])}</b> 约 <b>{cu_bal["transfer_pct"]:.1f}%</b> 总资金划转至 '
+            f'<b>{html.escape(cu_bal["light_side"])}</b>，恢复 50/50 平衡。'
+            f'</div>'
+        )
+    elif imbu_near:
+        combo_imb_banner_html += (
+            f'<div style="background:#f0fdfa;border:1px solid #0d9488;border-left:4px solid #0d9488;'
+            f'border-radius:6px;padding:9px 12px;font-size:12.5px;color:#115e59;margin-bottom:14px;">'
+            f'<b>💡 ⑧ 双核Ultra 50/50 接近 60/40（当前 ⑧-ETF {imbu_w_m4:.1f}% / ⑧-股票 {imbu_w_hs:.1f}%）：</b>'
+            f'暂未超线；如有新资金可优先补弱腿（{html.escape(cu_bal["light_side"])}）。'
+            f'</div>'
+        )
     if imb2_warn:
         ib2_bg = "#fef2f2" if imb2_severe else "#fffbeb"
         ib2_bd = "#dc2626" if imb2_severe else "#d97706"
@@ -2899,12 +3284,13 @@ def build_notification_email(
         )
 
     focus_section_html = f"""
-    <div class="m-focus-box" style="border:1.5px solid #c084fc;border-top:4px solid #7c3aed;border-radius:10px;padding:13px 15px;margin-bottom:4px;background:#fcfaff;">
-      <div style="font-size:15px;font-weight:800;color:#3b0764;margin-bottom:8px;">
-        一、主力组合专区（3秒速览）：策略 ② + 策略 ⑥ + 策略 ⑦
+    <div class="m-focus-box" style="border:1.5px solid #5eead4;border-top:4px solid #0d9488;border-radius:10px;padding:13px 15px;margin-bottom:4px;background:#fcfefe;">
+      <div style="font-size:15px;font-weight:800;color:#115e59;margin-bottom:8px;">
+        一、主力组合专区（3秒速览）：💎⑧ Ultra 错峰 &amp; 🚀⑦ 双核 Pro
       </div>
       {focus_verdict_html}
       {focus_trades_html}
+      {focus_ultra_html}
       {focus_strip_html}
       {entry_idx_html}
       {m4_pos_html}
@@ -3094,11 +3480,20 @@ def send_trade_notification(
             float(smap_now.get("hs300_div20", {}).get("equity", INITIAL_PAPER_CAPITAL)),
             light_label="⑥ 沪深300高股息 Top4(Pro)",
         )
+    combo_ultra_bal = (result.get("combo_ultra_summary") or {}).get("balance")
+    if not combo_ultra_bal:
+        combo_ultra_bal = compute_combo_balance(
+            float(smap_now.get("m4_ultra_wf", {}).get("equity", INITIAL_PAPER_CAPITAL)),
+            float(smap_now.get("hs300_ultra", {}).get("equity", INITIAL_PAPER_CAPITAL)),
+            m4_label="⑧-ETF腿 M4-Ultra错峰",
+            light_label="⑧-股票腿 HS300-Ultra",
+        )
     data_health = result.get("data_health") or {}
     has_data_alert = (
         bool(data_health.get("urgent_send"))
         or bool(ah_result and ah_result.get("status") == "ERROR")
         or bool(hs300_result and hs300_result.get("status") == "ERROR")
+        or bool((result.get("strategy8_result") or {}).get("status") == "ERROR")
         or bool((hs300_result or {}).get("live", {}).get("reset_overdue"))
     )
     should_send = (
@@ -3112,6 +3507,7 @@ def send_trade_notification(
         or bool(pat_expiry.get("urgent_send"))
         or bool(combo_bal.get("urgent_send"))
         or bool(combo_v2_bal.get("urgent_send"))
+        or bool(combo_ultra_bal.get("urgent_send"))
     )
     if not should_send:
         print(f"Info: No ETF trades or AH/HS300-Pro events on {trade_date} (NOTIFY_MODE={notify_mode}); email skipped.")
@@ -3127,6 +3523,7 @@ def send_trade_notification(
         pat_expiry=pat_expiry,
         combo_balance=combo_bal,
         combo_v2_balance=combo_v2_bal,
+        combo_ultra_balance=combo_ultra_bal,
         data_health=data_health,
     )
     ok = send_smtp_email(subject, text_body, html_body)

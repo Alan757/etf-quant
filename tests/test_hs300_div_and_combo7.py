@@ -32,6 +32,7 @@ from etf_quant.hs300_div_model import (
 )
 from etf_quant.paper_trader import (
     COMBO_SPEC,
+    COMBO_ULTRA_SPEC,
     COMBO_V2_SPEC,
     MULTI_DECISIONS_PATH,
     MULTI_EQUITY_PATH,
@@ -50,9 +51,10 @@ from etf_quant.paper_trader import (
 class TestHS300DivAndCombo7(unittest.TestCase):
     def test_01_strategy_specs_and_pool(self) -> None:
         ids = [s[0] for s in STRATEGY_SPECS]
-        self.assertEqual(ids, ["m1_daily", "m4_weekly", "s15_dividend", "ah_div20", "hs300_div20"])
+        self.assertEqual(ids, ["m1_daily", "m4_weekly", "s15_dividend", "ah_div20", "hs300_div20", "m4_ultra_wf", "hs300_ultra"])
         self.assertEqual(COMBO_SPEC[0], "combo_m4_ah")
         self.assertEqual(COMBO_V2_SPEC[0], "combo_m4_hs300")
+        self.assertEqual(COMBO_ULTRA_SPEC[0], "combo_ultra")
 
         pool, tag, rdate = load_active_pool_specs()
         self.assertEqual(len(pool), 20)
