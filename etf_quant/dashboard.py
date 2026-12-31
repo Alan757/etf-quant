@@ -710,10 +710,16 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       <div class="card-head">
         <div class="card-title">八大策略实盘收益曲线（同起点各 100,000 元 · 含💎⑧错峰Ultra / ⭐⑤ / 🚀⑦ vs 五大基准）</div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-          <div class="legend" id="multi-legend"></div>
+          <div class="win-tabs">
+            <button type="button" class="win-btn active" id="mp-view-all" onclick="setMpView('all')">全部策略</button>
+            <button type="button" class="win-btn" id="mp-view-u8legs" onclick="setMpView('u8_legs')">⑧ vs ⑦ 含双腿</button>
+            <button type="button" class="win-btn" id="mp-view-etf" onclick="setMpView('etf_leg')">ETF腿 (⑧ vs ②)</button>
+            <button type="button" class="win-btn" id="mp-view-stock" onclick="setMpView('stock_leg')">股票腿 (⑧ vs ⑥)</button>
+          </div>
           <button class="small-btn active" id="mp-btn-bench" onclick="toggleMpBench()">显示/隐藏基准</button>
         </div>
       </div>
+      <div class="legend" id="multi-legend" style="margin-bottom:6px;font-size:0.76rem;"></div>
       <div class="chart-wrap" id="paper-chart-wrap">
         <div class="tooltip" id="paper-tip"></div>
         <svg id="paper-svg" viewBox="0 0 920 310"></svg>
@@ -722,11 +728,12 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
 
     <div class="card">
       <div class="card-head">
-        <div class="card-title">当前五个交易账户持仓明细 <span style="font-size:0.75rem;font-weight:400;color:var(--muted);">（策略⑤/⑦ 为纯加权合成曲线，无独立持仓；附 1 万元等比参考）</span></div>
+        <div class="card-title">当前七个交易账户持仓明细 <span style="font-size:0.75rem;font-weight:400;color:var(--muted);">（策略⑤/⑦/⑧ 为纯加权合成曲线，无独立持仓；附 1 万元等比参考）</span></div>
         <div>
           <label style="font-size:0.8rem;color:var(--muted);margin-right:6px;">筛选策略:</label>
           <select id="mp-hold-filter" onchange="renderMpHoldings()" style="background:var(--card-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:0.82rem;">
             <option value="all">全部 7 个交易账户</option>
+            <option value="u8_both">💎 策略⑧ 双腿 (ETF+股票)</option>
             <option value="m4_ultra_wf">💎 ⑧-ETF腿 M4-Ultra错峰</option>
             <option value="hs300_ultra">💎 ⑧-股票腿 HS300-Ultra</option>
             <option value="m1_daily">① 日频冠军 M1</option>
@@ -742,7 +749,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
 
     <div class="card">
       <div class="card-head">
-        <div class="card-title">每次操作记录（5 个交易账户买卖明细、成交价、佣金/印花税与已实现盈亏）</div>
+        <div class="card-title">每次操作记录（7 个交易账户买卖明细、成交价、佣金/印花税与已实现盈亏）</div>
         <div class="filter-bar">
           <select id="mp-trade-action" onchange="mpTradePage=1;renderMpTrades()" style="background:var(--card-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:0.82rem;">
             <option value="all">全部买卖</option>
@@ -751,6 +758,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
           </select>
           <select id="mp-trade-filter" onchange="mpTradePage=1;renderMpTrades()" style="background:var(--card-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:0.82rem;">
             <option value="all">全部 7 个交易账户</option>
+            <option value="u8_both">💎 策略⑧ 双腿 (ETF+股票)</option>
             <option value="m4_ultra_wf">💎 ⑧-ETF腿 M4-Ultra错峰</option>
             <option value="hs300_ultra">💎 ⑧-股票腿 HS300-Ultra</option>
             <option value="m1_daily">① 日频冠军 M1</option>
@@ -777,6 +785,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
           <label class="chk-pill"><input type="checkbox" id="mp-dec-rebal-only" onchange="mpDecPage=1;renderMpDecisions()"> 仅看调仓日</label>
           <select id="mp-dec-filter" onchange="mpDecPage=1;renderMpDecisions()" style="background:var(--card-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:0.82rem;">
             <option value="all">全部 7 个交易账户</option>
+            <option value="u8_both">💎 策略⑧ 双腿 (ETF+股票)</option>
             <option value="m4_ultra_wf">💎 ⑧-ETF腿 M4-Ultra错峰</option>
             <option value="hs300_ultra">💎 ⑧-股票腿 HS300-Ultra</option>
             <option value="m1_daily">① 日频冠军 M1</option>
@@ -873,6 +882,24 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
         <span style="font-size:0.75rem;color:#94a3b8;">5 调仓相位中位数 · 与 Tab 2 同口径</span>
       </div>
       <div class="table-wrap" id="u8-vs7-delta-table"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div class="card-title">📈 实盘同起点净值对比（2026-12-18 起 · 100,000 元 · 支持单腿对比）</div>
+        <div class="win-tabs">
+          <button type="button" class="win-btn active" id="u8l-btn-all" onclick="setU8LiveMode('all')">组合 + 双腿</button>
+          <button type="button" class="win-btn" id="u8l-btn-combo" onclick="setU8LiveMode('combo')">总组合 (⑧ vs ⑦)</button>
+          <button type="button" class="win-btn" id="u8l-btn-etf" onclick="setU8LiveMode('etf')">ETF腿 (⑧ vs ②)</button>
+          <button type="button" class="win-btn" id="u8l-btn-stock" onclick="setU8LiveMode('stock')">股票腿 (⑧ vs ⑥)</button>
+        </div>
+      </div>
+      <div id="u8-live-delta-bar" style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:8px;font-size:0.78rem;color:#cbd5e1;"></div>
+      <div class="legend" id="u8-live-legend" style="margin-bottom:6px;font-size:0.76rem;"></div>
+      <div class="chart-wrap" id="u8-live-wrap" style="position:relative;">
+        <div class="tooltip" id="u8-live-tip"></div>
+        <svg id="u8-live-svg" viewBox="0 0 920 270"></svg>
+      </div>
     </div>
 
     <div class="two-col">
@@ -1378,6 +1405,18 @@ function setDivScale(isLog) {
 }
 
 let showMpBench = true;
+let mpChartView = "all";
+function setMpView(v) {
+  mpChartView = v;
+  [["all","mp-view-all"],["u8_legs","mp-view-u8legs"],["etf_leg","mp-view-etf"],["stock_leg","mp-view-stock"]].forEach(([k, id]) => {
+    const b = document.getElementById(id);
+    if (b) b.classList.toggle("active", k === v);
+  });
+  showMpBench = (v === "all");
+  const bb = document.getElementById("mp-btn-bench");
+  if (bb) bb.classList.toggle("active", showMpBench);
+  renderMpChart();
+}
 function toggleMpBench() {
   showMpBench = !showMpBench;
   document.getElementById("mp-btn-bench").classList.toggle("active", showMpBench);
@@ -1719,16 +1758,39 @@ function renderMpChart() {
   const mp = DATA.multi_paper;
   const rows = (mp && mp.equity_curve) ? mp.equity_curve : [];
   const dates = rows.map(r => r.date);
-  const stratSeries = [
-    { name: "① 日频 M1", color: "#ef4444", width: 2.0, values: rows.map(r => Number(r.m1_daily_equity)) },
-    { name: "② 周频 M4", color: "#0ea5e9", width: 2.1, values: rows.map(r => Number(r.m4_weekly_equity)) },
-    { name: "③ 红利 S15", color: "#10b981", width: 2.0, values: rows.map(r => Number(r.s15_dividend_equity)) },
-    { name: "④ 原生高股息", color: "#f59e0b", width: 2.0, values: rows.map(r => Number(r.ah_div20_equity || 100000)) },
-    { name: "⭐⑤ 双核50/50", color: "#ec4899", width: 2.5, values: rows.map(r => Number(r.combo_m4_ah_equity || 100000)) },
-    { name: "⑥ HS300-Pro", color: "#06b6d4", width: 2.1, values: rows.map(r => Number(r.hs300_div20_equity || 100000)) },
-    { name: "🚀⑦ 双核Pro50/50", color: "#a855f7", width: 2.7, values: rows.map(r => Number(r.combo_m4_hs300_equity || 100000)) },
-    { name: "💎⑧ 双核Ultra错峰", color: "#14b8a6", width: 2.9, values: rows.map(r => (r.combo_ultra_equity !== null && r.combo_ultra_equity !== undefined && Number(r.combo_ultra_equity) > 0) ? Number(r.combo_ultra_equity) : null) },
-  ];
+  const numOrNull = (v) => (v !== null && v !== undefined && Number(v) > 0) ? Number(v) : null;
+  let stratSeries = [];
+  if (mpChartView === "u8_legs") {
+    stratSeries = [
+      { name: "💎⑧ 双核Ultra", color: "#14b8a6", width: 2.8, values: rows.map(r => numOrNull(r.combo_ultra_equity)) },
+      { name: "⑧-ETF 错峰", color: "#0ea5e9", width: 2.2, values: rows.map(r => numOrNull(r.m4_ultra_wf_equity)) },
+      { name: "⑧-股票 Ultra", color: "#22c55e", width: 2.2, values: rows.map(r => numOrNull(r.hs300_ultra_equity)) },
+      { name: "🚀⑦ 双核Pro", color: "#a855f7", width: 2.2, dash: "5,3", values: rows.map(r => Number(r.combo_m4_hs300_equity || 100000)) },
+      { name: "② 周频 M4", color: "#38bdf8", width: 1.8, dash: "4,3", values: rows.map(r => Number(r.m4_weekly_equity)) },
+      { name: "⑥ HS300-Pro", color: "#f59e0b", width: 1.8, dash: "4,3", values: rows.map(r => Number(r.hs300_div20_equity || 100000)) },
+    ];
+  } else if (mpChartView === "etf_leg") {
+    stratSeries = [
+      { name: "⑧-ETF腿 M4-Ultra错峰", color: "#14b8a6", width: 2.8, values: rows.map(r => numOrNull(r.m4_ultra_wf_equity)) },
+      { name: "② 周频冠军 M4", color: "#0ea5e9", width: 2.3, dash: "5,3", values: rows.map(r => Number(r.m4_weekly_equity)) },
+    ];
+  } else if (mpChartView === "stock_leg") {
+    stratSeries = [
+      { name: "⑧-股票腿 HS300-Ultra", color: "#0284c7", width: 2.8, values: rows.map(r => numOrNull(r.hs300_ultra_equity)) },
+      { name: "⑥ HS300-Pro", color: "#f59e0b", width: 2.3, dash: "5,3", values: rows.map(r => Number(r.hs300_div20_equity || 100000)) },
+    ];
+  } else {
+    stratSeries = [
+      { name: "① 日频 M1", color: "#ef4444", width: 2.0, values: rows.map(r => Number(r.m1_daily_equity)) },
+      { name: "② 周频 M4", color: "#0ea5e9", width: 2.1, values: rows.map(r => Number(r.m4_weekly_equity)) },
+      { name: "③ 红利 S15", color: "#10b981", width: 2.0, values: rows.map(r => Number(r.s15_dividend_equity)) },
+      { name: "④ 原生高股息", color: "#f59e0b", width: 2.0, values: rows.map(r => Number(r.ah_div20_equity || 100000)) },
+      { name: "⭐⑤ 双核50/50", color: "#ec4899", width: 2.5, values: rows.map(r => Number(r.combo_m4_ah_equity || 100000)) },
+      { name: "⑥ HS300-Pro", color: "#06b6d4", width: 2.1, values: rows.map(r => Number(r.hs300_div20_equity || 100000)) },
+      { name: "🚀⑦ 双核Pro50/50", color: "#a855f7", width: 2.7, values: rows.map(r => Number(r.combo_m4_hs300_equity || 100000)) },
+      { name: "💎⑧ 双核Ultra错峰", color: "#14b8a6", width: 2.9, values: rows.map(r => numOrNull(r.combo_ultra_equity)) },
+    ];
+  }
   const benchSeries = showMpBench ? [
     { name: "纳指ETF(513100)", color: "#8b5cf6", width: 1.6, dash: "3,2", values: rows.map(r => Number(r.bench_513100)) },
     { name: "标普500(513500)", color: "#3b82f6", width: 1.4, dash: "4,3", values: rows.map(r => Number(r.bench_513500)) },
@@ -1761,7 +1823,9 @@ function renderMpHoldings() {
   const mp = DATA.multi_paper;
   const filt = document.getElementById("mp-hold-filter").value;
   if (!mp || !mp.accounts) return;
-  const sids = filt === "all" ? mp.strategies.map(s => s.id) : [filt];
+  const sids = filt === "all"
+    ? mp.strategies.map(s => s.id)
+    : (filt === "u8_both" ? ["m4_ultra_wf", "hs300_ultra"] : [filt]);
   const sCol = { m1_daily: "#ef4444", m4_weekly: "#0ea5e9", s15_dividend: "#10b981", ah_div20: "#f59e0b", hs300_div20: "#06b6d4", m4_ultra_wf: "#14b8a6", hs300_ultra: "#0284c7" };
   let rows = [];
   sids.forEach((sid, gIdx) => {
@@ -1821,8 +1885,9 @@ function renderMpTrades() {
   const filt = document.getElementById("mp-trade-filter").value;
   const actFilt = (document.getElementById("mp-trade-action") || {}).value || "all";
   const pageSize = Number((document.getElementById("mp-trade-size") || {}).value || 20);
+  const matchFilt = (sid) => filt === "all" || (filt === "u8_both" ? (sid === "m4_ultra_wf" || sid === "hs300_ultra") : sid === filt);
   const list = (mp && mp.trades ? mp.trades : []).filter(t =>
-    (filt === "all" || t.strategy === filt) && (actFilt === "all" || t.action === actFilt)
+    matchFilt(t.strategy) && (actFilt === "all" || t.action === actFilt)
   );
   if (list.length === 0) {
     document.getElementById("trades-table").innerHTML = `<div class="empty-msg">暂无成交记录</div>`;
@@ -1854,8 +1919,9 @@ function renderMpDecisions() {
   const filt = document.getElementById("mp-dec-filter").value;
   const rebalOnly = Boolean((document.getElementById("mp-dec-rebal-only") || {}).checked);
   const pageSize = Number((document.getElementById("mp-dec-size") || {}).value || 20);
+  const matchFilt = (sid) => filt === "all" || (filt === "u8_both" ? (sid === "m4_ultra_wf" || sid === "hs300_ultra") : sid === filt);
   const list = (mp && mp.decisions ? mp.decisions : []).filter(d =>
-    (filt === "all" || d.strategy === filt) && (!rebalOnly || d.action_type === "REBALANCE")
+    matchFilt(d.strategy) && (!rebalOnly || d.action_type === "REBALANCE")
   );
   if (list.length === 0) {
     document.getElementById("decisions-table").innerHTML = `<div class="empty-msg">暂无符合条件的判定档案</div>`;
@@ -3876,6 +3942,80 @@ function renderEntryIdxSection() {
 let u8Win = "19y";
 let u8ChartMode = "dd";
 let u8ChartWin = "19y";
+let u8LiveMode = "all";
+
+function setU8LiveMode(m) {
+  u8LiveMode = m;
+  [["all","u8l-btn-all"],["combo","u8l-btn-combo"],["etf","u8l-btn-etf"],["stock","u8l-btn-stock"]].forEach(([k, id]) => {
+    const b = document.getElementById(id);
+    if (b) b.classList.toggle("active", k === m);
+  });
+  renderU8LiveChart();
+}
+
+function renderU8LiveChart() {
+  const mp = DATA.multi_paper || {};
+  const rows = mp.equity_curve || [];
+  const svg = document.getElementById("u8-live-svg");
+  const tip = document.getElementById("u8-live-tip");
+  const wrap = document.getElementById("u8-live-wrap");
+  const leg = document.getElementById("u8-live-legend");
+  const bar = document.getElementById("u8-live-delta-bar");
+  if (!svg || rows.length === 0) return;
+
+  const last = rows[rows.length - 1];
+  const nVal = (v) => (v !== null && v !== undefined && Number(v) > 0) ? Number(v) : null;
+  if (bar && last && nVal(last.combo_ultra_equity) !== null) {
+    const mkChip = (lbl, v8, v7) => {
+      const d = Number(v8) - Number(v7);
+      const cls = d >= 0 ? "pos" : "neg";
+      const r8 = (Number(v8) / 100000 - 1) * 100;
+      const r7 = (Number(v7) / 100000 - 1) * 100;
+      return `<span class="kpi-chip" style="font-size:0.75rem;padding:4px 9px;"><b>${lbl}</b>：⑧ <b>${r8>=0?'+':''}${r8.toFixed(2)}%</b> vs 基准 <b>${r7>=0?'+':''}${r7.toFixed(2)}%</b>（差 <b class="${cls}">${d>=0?'+':''}${d.toFixed(0)}元</b>）</span>`;
+    };
+    bar.innerHTML = [
+      mkChip("总组合 ⑧ vs ⑦", last.combo_ultra_equity, last.combo_m4_hs300_equity),
+      mkChip("ETF腿 ⑧ vs ②", last.m4_ultra_wf_equity, last.m4_weekly_equity),
+      mkChip("股票腿 ⑧ vs ⑥", last.hs300_ultra_equity, last.hs300_div20_equity),
+    ].join("");
+  }
+
+  let series = [];
+  if (u8LiveMode === "combo") {
+    series = [
+      { name: "💎⑧ 双核Ultra", color: "#14b8a6", width: 2.8, values: rows.map(r => nVal(r.combo_ultra_equity)) },
+      { name: "🚀⑦ 双核Pro", color: "#a855f7", width: 2.3, dash: "5,3", values: rows.map(r => Number(r.combo_m4_hs300_equity || 100000)) },
+    ];
+  } else if (u8LiveMode === "etf") {
+    series = [
+      { name: "⑧-ETF腿 M4-Ultra错峰", color: "#14b8a6", width: 2.8, values: rows.map(r => nVal(r.m4_ultra_wf_equity)) },
+      { name: "② 周频冠军 M4", color: "#0ea5e9", width: 2.3, dash: "5,3", values: rows.map(r => Number(r.m4_weekly_equity)) },
+    ];
+  } else if (u8LiveMode === "stock") {
+    series = [
+      { name: "⑧-股票腿 HS300-Ultra", color: "#0284c7", width: 2.8, values: rows.map(r => nVal(r.hs300_ultra_equity)) },
+      { name: "⑥ HS300-Pro", color: "#f59e0b", width: 2.3, dash: "5,3", values: rows.map(r => Number(r.hs300_div20_equity || 100000)) },
+    ];
+  } else {
+    series = [
+      { name: "💎⑧ 双核Ultra", color: "#14b8a6", width: 2.8, values: rows.map(r => nVal(r.combo_ultra_equity)) },
+      { name: "⑧-ETF 错峰", color: "#0ea5e9", width: 2.2, values: rows.map(r => nVal(r.m4_ultra_wf_equity)) },
+      { name: "⑧-股票 Ultra", color: "#22c55e", width: 2.2, values: rows.map(r => nVal(r.hs300_ultra_equity)) },
+      { name: "🚀⑦ 双核Pro", color: "#a855f7", width: 2.1, dash: "5,3", values: rows.map(r => Number(r.combo_m4_hs300_equity || 100000)) },
+      { name: "② 周频 M4", color: "#38bdf8", width: 1.7, dash: "4,3", values: rows.map(r => Number(r.m4_weekly_equity)) },
+      { name: "⑥ HS300-Pro", color: "#f59e0b", width: 1.7, dash: "4,3", values: rows.map(r => Number(r.hs300_div20_equity || 100000)) },
+    ];
+  }
+  if (leg) {
+    leg.innerHTML = series.map(s => `<span><i class="legend-dot" style="background:${s.color}"></i>${s.name}</span>`).join("");
+  }
+  drawSvgChart(svg, tip, wrap, {
+    dates: rows.map(r => r.date),
+    series,
+    yFmt: v => Number(v).toFixed(0),
+    height: 270,
+  });
+}
 
 function setU8Win(w) {
   u8Win = w;
@@ -4090,6 +4230,7 @@ function renderUltra8Section() {
     }
   }
 
+  renderU8LiveChart();
   renderU8MetricsTable();
 
   const expEl = document.getElementById("u8-exp-table");

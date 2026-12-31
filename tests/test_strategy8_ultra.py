@@ -451,6 +451,11 @@ class TestStrategy8Ultra(unittest.TestCase):
         for needle in (
             'id="tab-ultra8"',
             'id="u8-vs7-delta-table"',
+            'id="mp-view-etf"',
+            'id="mp-view-stock"',
+            'id="u8-live-svg"',
+            'id="u8l-btn-etf"',
+            'id="u8l-btn-stock"',
             "大白话看懂：策略⑧ 和 策略⑦ 到底哪里不一样？",
             "关键数据正面对比：🚀⑦ 双核Pro vs 💎⑧ 错峰Ultra",
             "N5_WedFri_J8",
