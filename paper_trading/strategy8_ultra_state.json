@@ -18,7 +18,7 @@
     "is_wed_day": false,
     "is_fri_day": false,
     "regime": "HEAVY",
-    "reason": "M4-Ultra错峰[非调仓日] 满额美金逆波核(513500) | 周三:513500+513500 · 周五:513500+510880 | 防守:511010↑",
+    "reason": "M4-Ultra错峰[非调仓日] 满额美金逆波核(513500) | 周三:513500+513500 · 周五:513500+510880 | 防守:511360/现金",
     "wed_diag": {
       "core_codes": [
         "sh513500"
@@ -48,7 +48,6 @@
     },
     "regime": "HOLD",
     "reason": "HS300-Ultra[2026-05] 评分/波动加权 Top4均息=5.72% | 250d回撤=-0.67% | 20d下行波动=5.49%(满仓) | 距调仓10天",
-    "gov_parked_w": 0.0,
     "eq_scale": 1.0,
     "pool_reset_tag": "2026-05",
     "dd_250_pct": -0.67,
@@ -128,33 +127,5 @@
         "is_trimmed": false
       }
     ]
-  },
-  "gov5y_gate": {
-    "ok": true,
-    "code": "sh511010",
-    "gov_ok": true,
-    "last_date": "2026-12-31",
-    "last_close": 147.348,
-    "ma60": 146.8622,
-    "ratio_pct": 0.33,
-    "state_label": "🟢 债趋势向上 · 允许停泊511010",
-    "recent_switch_date": "2025-10-17",
-    "ma_win": 60,
-    "hyst_pct": 0.2,
-    "lot_cost_rmb": 14084.9
-  },
-  "gov5y_gate_fri": {
-    "ok": true,
-    "code": "sh511010",
-    "gov_ok": true,
-    "last_date": "2026-12-31",
-    "last_close": 147.348,
-    "ma60": 146.8622,
-    "ratio_pct": 0.33,
-    "state_label": "🟢 债趋势向上 · 允许停泊511010",
-    "recent_switch_date": "2025-10-17",
-    "ma_win": 60,
-    "hyst_pct": 0.2,
-    "lot_cost_rmb": 14084.9
   }
 }

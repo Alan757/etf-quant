@@ -464,7 +464,6 @@ def generate_dashboard() -> str:
         },
         "universe_meta": {
             **{e.code: {"name": e.name, "group": e.group} for e in ETF_UNIVERSE},
-            "sh511010": {"name": "5年国债ETF", "group": "safe_gov_bond"},
         },
     }
 
@@ -822,10 +821,10 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     <div class="card" style="border-top:3px solid #14b8a6;">
       <div class="card-head">
         <div class="card-title">🗣️ 大白话看懂：策略⑧ 和 策略⑦ 到底哪里不一样？</div>
-        <span class="badge badge-bond" style="background:rgba(20,184,166,0.16);border:1px solid #14b8a6;color:#5eead4;">N5_WedFri_J8 · 主力旗舰</span>
+        <span class="badge badge-bond" style="background:rgba(20,184,166,0.16);border:1px solid #14b8a6;color:#5eead4;">纯结构三核 · 无长债</span>
       </div>
       <div style="font-size:0.83rem;color:#cbd5e1;margin-bottom:10px;line-height:1.6;">
-        <b>一句话总结：</b>策略⑧ <b>没有换股票池、没有改选股规则、也没有调魔法参数</b>，只是把策略⑦ 里的 4 处笨重结构理顺了——<b>买得更稳（拆分错峰）、防得更准（满额美金双核）、分得更聪明（评分+低波）、闲钱不躺平（国债周滞回）</b>。
+        <b>一句话总结：</b>策略⑧ <b>没有换股票池、没有新增国债标的、也没有调魔法参数</b>，只保留经 5 项双向消融检验<b>真正有效</b>的 3 处结构升级——<b>买得更稳（周三五错峰）、防得更准（满额美金双核）、分得更聪明（评分+低波）</b>。
       </div>
       <div class="table-wrap">
         <table style="font-size:0.81rem;line-height:1.55;">
@@ -842,36 +841,30 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
               <td><b>① 看盘与下单节奏</b><br/><span style="font-size:0.72rem;color:#94a3b8;">ETF腿</span></td>
               <td>仅周五收盘前看一次，一次调满全仓</td>
               <td><b>周三、周五各看一次，每次只动半仓</b>（系统合并成一个持仓清单）</td>
-              <td>拆成两半避开单日大涨大跌的坑，19年最长不创新高从 <b>363 天减到 283 天（少等 80 天）</b>；因每次只动半仓，总换手和手续费几乎没涨（<code>34.8x → 34.9x</code>），唯一代价是每周多看一次周三尾盘。</td>
+              <td>拆成两半避开单日大涨大跌的坑，19年最长不创新高从 <b>354 天减到 285 天（少等 69 天）</b>；因每次只动半仓，总换手反而略降（<code>35.1x → 34.6x</code>），唯一代价是每周多看一次周三尾盘。</td>
             </tr>
             <tr>
               <td><b>② 美股与黄金底仓</b><br/><span style="font-size:0.72rem;color:#94a3b8;">ETF腿</span></td>
               <td>35% 压舱石单押美股（且旧双核实验曾因 25% 上限留 10% 死钱）</td>
               <td><b>美股和黄金谁更稳（波动小）谁多拿，两个一起打满 35% 底仓</b>；单个走强也能拿满 35%</td>
-              <td>美股回调时有黄金顶着，19年 <b>≥8% 深套概率直接腰斩（4.40% → 2.19%）</b>。</td>
+              <td>美股回调时有黄金顶着，19年 <b>≥8% 深套概率从 6.46% 压到 4.15%（降超三分之一）</b>。</td>
             </tr>
             <tr>
               <td><b>③ 股票 Top 4 怎么分钱</b><br/><span style="font-size:0.72rem;color:#94a3b8;">股票腿</span></td>
               <td>选出的 4 只高股息股只按“谁波动小就买得多”</td>
-              <td>改为<b>“综合评分高 + 波动小”一起决定权重</b>（选股池、前4名单、止损刹车、10%防碎单全部不变）</td>
-              <td>把更多仓位给质量更高、股息更稳的龙头，不改选股规则也能稳步多赚一点。</td>
-            </tr>
-            <tr>
-              <td><b>④ 空仓/半仓的闲钱放哪</b><br/><span style="font-size:0.72rem;color:#94a3b8;">双腿</span></td>
-              <td>股票空仓只拿现金，ETF防守只买短融(511360)</td>
-              <td>当 <b>5年国债ETF(511010)</b> 处于上升趋势（周检在60日均线上方）时，双腿闲钱停泊到 511010 赚债息；债市走弱自动退回短融/现金</td>
-              <td>股市不好躲空仓时让闲钱也能赚钱，债熊自动撤回不硬扛（注：511010 约 <code>1.41 万元/手</code>，无印花税/红利税，资金&lt;5万凑不够1手会自动留现金）。</td>
+              <td>改为<b>“综合评分高 + 波动小”一起决定权重</b>（选股池、前4名单、止损刹车、10%防碎单、纯现金防守全部不变）</td>
+              <td>把更多仓位给质量更高、股息更稳的龙头，零额外操作也能在全周期稳步多赚一点。</td>
             </tr>
           </tbody>
         </table>
       </div>
       <div class="guide-pc-box con" style="margin-top:10px;font-size:0.8rem;line-height:1.6;">
-        <div style="font-weight:700;color:#fcd34d;margin-bottom:4px;">⚠️ 上车前必须知晓的客观代价与防呆边界</div>
+        <div style="font-weight:700;color:#fcd34d;margin-bottom:4px;">⚠️ 上车前必须知晓的客观代价与消融取舍</div>
         <ul class="guide-list">
-          <li><b>操作次数翻倍，但手续费几乎不变</b>：ETF腿需每周三、周五收盘前各看盘 1 次（年均 <code>103.6</code> 天、实际动仓 <code>82.4</code> 天 vs 现行⑦ <code>38.2</code> 天）；股票腿仅多动 <code>0.8</code> 天/年（<code>14.2</code> 天/年）；双边总换手率 <code>34.8x → 34.9x</code>。</li>
-          <li><b>511010 单手 1.41 万门槛</b>：国债 ETF 单价约 <code>140.8 元/份</code>，1 手 ≈ <code>1.41 万元</code>（日成交超 10 亿元、无印花税与红利税）；资金 <code>&lt;5 万</code> 凑不够整数手时会自动保留现金/短融。</li>
-          <li><b>历史星期实事求是说明</b>：全周 5 组跨半周错峰组合均将 19 年最长水下缩短 70–89 天；其中「周三+周五」年化位于 5 组上沿（中位数 <code>19.13%~19.15%</code>），切勿神化单个星期几多出的 ~0.3%。</li>
-          <li><b>500 轮防呆与容灾隔离</b>：内置 <b>0 同日反手卖买、0 负现金、0 账务偏差</b> 守卫，非换股日的 511010 切换已锁定不触发股票微调；若 511010 异常则自动降级为 511360/现金，绝不影响策略①–⑦。</li>
+          <li><b>为什么已剔除 5 年国债(511010)？</b>：经 5 项双向消融检验，股票腿 511010 在近 9 年样本外几乎无效且略拖回撤，ETF 腿 511010 则引入久期波动与 <code>1.41 万/手</code> 单手门槛；<b>彻底去掉 511010 后，ETF 腿回归原版短融(511360)、股票腿回归纯现金</b>，近 8 年和样本外最大回撤反而更浅。</li>
+          <li><b>操作次数翻倍，但总换手略降</b>：ETF腿需每周三、周五收盘前各看盘 1 次（年均 <code>103.6</code> 天、实际动仓 <code>82.0</code> 天 vs 现行⑦ <code>37.5</code> 天）；股票腿几乎不变（<code>16.3</code> vs <code>15.1</code> 天/年）；双边总换手率 <code>35.1x → 34.6x</code>。</li>
+          <li><b>全周期帕累托改进 + 25 路径抗运气核验</b>：剔除长债后，<code>8y / 12.5y / 19y / OOS</code> 四个核心窗口年化、回撤、夏普全面占优⑦，全周 25 路径与双倍滑点+T+1 压测全部胜出。</li>
+          <li><b>500 轮防呆与容灾隔离</b>：内置 <b>0 同日反手卖买、0 负现金、0 账务偏差</b> 守卫，独立 <code>try/except</code> 隔离确保绝不影响策略①–⑦。</li>
         </ul>
       </div>
     </div>
@@ -930,7 +923,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       </div>
       <div class="table-wrap" id="u8-metrics-table"></div>
       <div class="cmp-note" style="margin-top:8px;">
-        口径说明：与网页 Tab 2 完全一致（FIFO 红利税 + 15bps 股票成本 + 5bps ETF 成本 + ⑥ 闲钱 2.2% 基准计息，<code>511010</code> 仅计超出 2.2% 的超额收益，严禁重复计息）。<code>[ ]</code> 内为 5 个调仓相位最差值。
+        口径说明：与网页 Tab 2 完全一致（FIFO 红利税 + 15bps 股票成本 + 5bps ETF 成本 + ⑥ 闲钱 2.2% 基准计息；<b>已剔除 511010 长债</b>，ETF 腿防守用原版短融 <code>511360</code>，股票腿防守用纯现金）。<code>[ ]</code> 内为 5 个调仓相位最差值。
       </div>
     </div>
 
@@ -986,7 +979,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
   <!-- TAB 2: PLAIN-LANGUAGE & DETAILED 7-STRATEGY GUIDE -->
   <div id="tab-guide" class="hidden">
     <div class="signal-box" style="border-left-color:#14b8a6;">
-      <b>一句话分工：</b>💎<b>⑧ 双核 Ultra 错峰 50/50</b> 为最新主力旗舰（在 ⑦ 基础上做周三/五错峰、满额美金双核、Score/vol60、511010 国债周滞回防守，19 年 <b>+19.44% / -11.85% / 最长水下 283 天</b>，<a href="javascript:void(0)" onclick="switchTab('ultra8')" style="color:#5eead4;font-weight:700;text-decoration:none;">查看大白话对比与专页 ↗</a>）。①–③ 为场内 ETF 策略（<b>1 万起</b>），其中 <b>② 已升级周频锁仓 + 2% 防碎单</b>；④ 为静态20龙头双护盾，<b>⑥ 为沪深300动态20 (Pro · P1回撤刹车 + 22/16%急杀熔断 · 纯现金无债)</b>；<b>⭐⑤ 双核 50/50</b> = ② + ④，<b>🚀⑦ 双核 Pro 50/50</b> = ② + ⑥（均 60/40 再平衡，19 年税后回撤：⑤ <b>-12.7%</b> vs ⑦ <b>-12.7%</b>，⑦ 年化 <b>+19.1%</b> 领先）。
+      <b>一句话分工：</b>💎<b>⑧ 双核 Ultra 错峰 50/50</b> 为最新主力旗舰（纯结构三核无长债：周三/五错峰 + 满额美金双核 + Score/vol60，19 年 <b>+18.96% / -11.85% / 最长水下 285 天</b>，近 8 年 <b>+25.98% / -11.43%</b>，<a href="javascript:void(0)" onclick="switchTab('ultra8')" style="color:#5eead4;font-weight:700;text-decoration:none;">查看大白话对比与专页 ↗</a>）。①–③ 为场内 ETF 策略（<b>1 万起</b>），其中 <b>② 已升级周频锁仓 + 2% 防碎单</b>；④ 为静态20龙头双护盾，<b>⑥ 为沪深300动态20 (Pro · P1回撤刹车 + 22/16%急杀熔断 · 纯现金无债)</b>；<b>⭐⑤ 双核 50/50</b> = ② + ④，<b>🚀⑦ 双核 Pro 50/50</b> = ② + ⑥。
     </div>
 
     <div class="picker-grid">
@@ -1473,10 +1466,9 @@ function renderHeaderAndKpis() {
       const top3 = (a.positions || []).slice().sort((x, y) => y.weight_pct - x.weight_pct).slice(0, 3)
         .map(p => `${p.name} ${p.weight_pct.toFixed(0)}%`).join(" / ");
       const s8u = ((DATA.strategy8 || {}).live || {}).hs300_ultra || {};
-      const g8 = ((DATA.strategy8 || {}).live || {}).gov5y_gate_fri || {};
       topH = cnt > 0
-        ? `持仓${cnt}只（${top3}${cnt > 3 ? "…" : ""}）<div class="kpi-meta"><span class="kpi-chip">Score/vol60</span><span class="kpi-chip">${g8.gov_ok ? "511010↑" : "短融/现金"}</span><span class="kpi-chip">池${s8u.pool_reset_tag || "-"}</span></div>`
-        : `待首个交易日建仓 (Score/vol60 + 511010防守)`;
+        ? `持仓${cnt}只（${top3}${cnt > 3 ? "…" : ""}）<div class="kpi-meta"><span class="kpi-chip">Score/vol60</span><span class="kpi-chip">纯现金防守</span><span class="kpi-chip">池${s8u.pool_reset_tag || "-"}</span></div>`
+        : `待首个交易日建仓 (Score/vol60 · 纯现金防守)`;
     } else if (s.id === "m4_ultra_wf") {
       const posL = (a.positions || []).map(p => `${p.name}(${p.code.slice(2)}) ${p.weight_pct.toFixed(0)}%`).join(" + ");
       topH = posL ? ("持仓: " + posL) : "待首个交易日建仓 (周三+周五错峰 + 满额美金核)";
@@ -1578,8 +1570,8 @@ function renderHeaderAndKpis() {
   const cuTot = cuLegM + cuLegH;
   const wU = cuTot > 0 ? (cuLegM / cuTot * 100) : 50;
   const cuSub = cuStarted
-    ? `累计 <span class="${clsColor(cuCum)}">${fmtPct(cuCum)}</span> | 今日 <span class="${clsColor(cuDay)}">${fmtPct(cuDay)}</span> | 回撤 ${(cuDd*100).toFixed(2)}%<br/><div class="kpi-meta"><span class="kpi-chip">ETF ${wU.toFixed(1)}% / 股 ${(100-wU).toFixed(1)}%</span><span class="kpi-chip">周三+周五错峰</span><span class="kpi-chip">511010防守</span></div>`
-    : `19y回测 <b>+19.44% / -11.85% / UW283d</b><br/><div class="kpi-meta"><span class="kpi-chip">待下个交易日建仓</span><a href="javascript:void(0)" onclick="switchTab('ultra8')" style="color:#5eead4;font-weight:700;text-decoration:none;">详情页 ↗</a></div>`;
+    ? `累计 <span class="${clsColor(cuCum)}">${fmtPct(cuCum)}</span> | 今日 <span class="${clsColor(cuDay)}">${fmtPct(cuDay)}</span> | 回撤 ${(cuDd*100).toFixed(2)}%<br/><div class="kpi-meta"><span class="kpi-chip">ETF ${wU.toFixed(1)}% / 股 ${(100-wU).toFixed(1)}%</span><span class="kpi-chip">周三+周五错峰</span><span class="kpi-chip">无长债纯三核</span></div>`
+    : `19y回测 <b>+18.96% / -11.85% / UW285d</b><br/><div class="kpi-meta"><span class="kpi-chip">待下个交易日建仓</span><a href="javascript:void(0)" onclick="switchTab('ultra8')" style="color:#5eead4;font-weight:700;text-decoration:none;">详情页 ↗</a></div>`;
   kpis.unshift({
     label: `💎⑧ ${cuSpec.name}`,
     val: cuStarted ? `${cuEq.toFixed(0)} 元` : `100,000 元 (待启)`,
@@ -1986,7 +1978,6 @@ const ASSET_COLORS = {
   sh511220: "#64748b",
   sh511880: "#0ea5e9",
   sh511360: "#0284c7",
-  sh511010: "#0d9488",
 };
 
 function assetName(code) {
@@ -3061,11 +3052,11 @@ function renderGuideSection() {
     ],
     [
       "💎⑧ 双核 Ultra 错峰 50/50",
-      "最新主力旗舰（全面升级⑦ · 周三五错峰 + 满额美金 + 511010防守）",
+      "最新主力旗舰（纯结构三核无长债 · 周三五错峰 + 满额美金 + Score/vol60）",
       "50% ⑧-ETF腿(M4-Ultra错峰) + 50% ⑧-股票腿(HS300-Ultra)",
-      "ETF腿周三+周五各看一次(换手不变)；股票腿随⑥月频+国债周检",
-      "<span style='white-space:nowrap;'>8年 +26.0%/-11.9% (Sh 1.73)</span><br/><span style='white-space:nowrap;'>12.5年 +25.6%/-11.7% (Sh 1.74)</span><br/><span style='white-space:nowrap;'>19年 +19.4%/-11.9% (Sh 1.46)</span>",
-      "无独立持仓（对半跟双腿；511010约1.41万/手）",
+      "ETF腿周三+周五各看一次(换手略降)；股票腿随⑥月频纯现金防守",
+      "<span style='white-space:nowrap;'>8年 +26.0%/-11.4% (Sh 1.73)</span><br/><span style='white-space:nowrap;'>12.5年 +25.4%/-11.7% (Sh 1.71)</span><br/><span style='white-space:nowrap;'>19年 +19.0%/-11.9% (Sh 1.43)</span>",
+      "无独立持仓（ETF腿1万起 · 无长债门槛）",
       `<a href="javascript:void(0)" onclick="switchTab('ultra8')" style="color:#5eead4;font-weight:700;text-decoration:none;">💎 查看大白话对比与19年专页 ↗</a>`,
     ],
   ];
@@ -4133,7 +4124,6 @@ function renderUltra8Section() {
   const eqLast = eqRows.length ? eqRows[eqRows.length - 1] : null;
   const cuState = mp.combo_ultra_state || {};
   const started = Boolean(eqLast && eqLast.combo_ultra_equity !== null && eqLast.combo_ultra_equity !== undefined && Number(eqLast.combo_ultra_equity) > 0);
-  const gGate = s8Live.gov5y_gate || {};
   const m4u = s8Live.m4_ultra || {};
   const hsu = s8Live.hs300_ultra || {};
   const aM4 = accts.m4_ultra_wf || { equity: 100000, cum_ret: 0, dd: 0, positions: [] };
@@ -4149,10 +4139,10 @@ function renderUltra8Section() {
   const kpiEl = document.getElementById("u8-kpis");
   if (kpiEl) {
     kpiEl.innerHTML = [
-      { l: "💎⑧ 双核 Ultra 错峰 50/50", v: started ? `${cuEq.toFixed(0)} 元` : "100,000 元 (待启)", s: started ? `累计 ${fmtPct(cuCum)} · 回撤 ${(cuDd*100).toFixed(2)}%` : "19y +19.44% / -11.85% / 最长水下283天", c: started ? clsColor(cuCum) : "", bd: "#14b8a6" },
+      { l: "💎⑧ 双核 Ultra 错峰 50/50", v: started ? `${cuEq.toFixed(0)} 元` : "100,000 元 (待启)", s: started ? `累计 ${fmtPct(cuCum)} · 回撤 ${(cuDd*100).toFixed(2)}%` : "19y +18.96% / -11.85% / 最长水下285天", c: started ? clsColor(cuCum) : "", bd: "#14b8a6" },
       { l: "⑧-ETF腿 M4-Ultra错峰", v: `${Number(aM4.equity).toFixed(0)} 元`, s: started ? `累计 ${fmtPct(aM4.cum_ret)} · 持仓 ${(aM4.positions||[]).length} 只` : "待下个交易日建仓（周三+周五 50/50 合并）", c: started ? clsColor(aM4.cum_ret) : "", bd: "#0ea5e9" },
-      { l: "⑧-股票腿 HS300-Ultra", v: `${Number(aHs.equity).toFixed(0)} 元`, s: started ? `累计 ${fmtPct(aHs.cum_ret)} · 持仓 ${(aHs.positions||[]).length} 只` : "待下个交易日建仓（Score/vol60 + 511010）", c: started ? clsColor(aHs.cum_ret) : "", bd: "#0284c7" },
-      { l: "511010 国债周滞回门控", v: gGate.ok ? (gGate.gov_ok ? "🟢 允许停泊" : "🟡 回退短融/现金") : "待首个信号日", s: gGate.ok ? `MA60偏离 ${gGate.ratio_pct >= 0 ? "+" : ""}${gGate.ratio_pct}% · 1手≈${((gGate.lot_cost_rmb||14085)/10000).toFixed(2)}万` : "周检 MA60 ±0.2% 滞回保护", c: gGate.gov_ok ? "pos" : "", bd: "#0d9488" },
+      { l: "⑧-股票腿 HS300-Ultra", v: `${Number(aHs.equity).toFixed(0)} 元`, s: started ? `累计 ${fmtPct(aHs.cum_ret)} · 持仓 ${(aHs.positions||[]).length} 只` : "待下个交易日建仓（Score/vol60 · 纯现金）", c: started ? clsColor(aHs.cum_ret) : "", bd: "#0284c7" },
+      { l: "🛡️ 防守与门槛 (经消融去长债)", v: "短融511360 / 纯现金", s: "零长债久期风险 · 无1.41万单手门槛", c: "pos", bd: "#0d9488" },
       { l: "双腿实时配比 (60/40再平衡)", v: `${wM.toFixed(1)} / ${(100-wM).toFixed(1)}`, s: Math.abs(wM - 50) >= 10 ? "⚖️ 触发60/40预警" : (Math.abs(wM - 50) >= 5 ? "💡 接近60/40" : "🟢 处于舒适平衡区"), c: "", bd: "#a855f7" },
     ].map(k => `<div class="card" style="margin-bottom:0;border-top:3px solid ${k.bd};"><div class="kpi-label">${k.l}</div><div class="kpi-val ${k.c}" style="font-size:1.15rem">${k.v}</div><div class="kpi-sub">${k.s}</div></div>`).join("");
   }
@@ -4178,14 +4168,14 @@ function renderUltra8Section() {
       ["19年最大回撤 [最差相位]", `${m7["19y"].mdd.toFixed(2)}% [${m7["19y"].worst_mdd.toFixed(2)}%]`, `${m8["19y"].mdd.toFixed(2)}% [${m8["19y"].worst_mdd.toFixed(2)}%]`, `少跌 ${dSign(m8["19y"].mdd - m7["19y"].mdd)} [${dSign(m8["19y"].worst_mdd - m7["19y"].worst_mdd)}]`, "pos", "不管哪天入场，最惨跌幅都明显更浅"],
       ["19年最长水下（不创新高）", `${m7["19y"].max_uw}天`, `${m8["19y"].max_uw}天`, `少等 ${m7["19y"].max_uw - m8["19y"].max_uw} 天`, "pos", "解套快近 3 个月，拿得更住"],
       ["19年夏普 / 卡玛比率", `${m7["19y"].sharpe.toFixed(2)} / ${m7["19y"].calmar.toFixed(2)}`, `${m8["19y"].sharpe.toFixed(2)} / ${m8["19y"].calmar.toFixed(2)}`, `${dSign(m8["19y"].sharpe - m7["19y"].sharpe, "")} / ${dSign(m8["19y"].calmar - m7["19y"].calmar, "")}`, "pos", "每承受一份波动和回撤，赚得更多"],
-      ["近8年 (2019–2026) 年化 / 回撤 / 夏普", `+${m7["8y"].cagr.toFixed(2)}% / ${m7["8y"].mdd.toFixed(2)}% / ${m7["8y"].sharpe.toFixed(2)}`, `+${m8["8y"].cagr.toFixed(2)}% / ${m8["8y"].mdd.toFixed(2)}% / ${m8["8y"].sharpe.toFixed(2)}`, `年化 ${dSign(m8["8y"].cagr - m7["8y"].cagr)} · 夏普 ${dSign(m8["8y"].sharpe - m7["8y"].sharpe, "")}`, "pos", "近8年回撤略深0.38%，但年化与夏普更高"],
-      ["近12.5年 年化 / 回撤 / 最长水下", `+${m7["12.5y"].cagr.toFixed(2)}% / ${m7["12.5y"].mdd.toFixed(2)}% / ${m7["12.5y"].max_uw}天`, `+${m8["12.5y"].cagr.toFixed(2)}% / ${m8["12.5y"].mdd.toFixed(2)}% / ${m8["12.5y"].max_uw}天`, `少跌 ${dSign(m8["12.5y"].mdd - m7["12.5y"].mdd)} · 少等 ${m7["12.5y"].max_uw - m8["12.5y"].max_uw} 天`, "pos", "A股几轮牛熊里少熬整整 103 天"],
-      ["样本外 OOS (2018–2026) 年化 / 回撤 / 夏普", `+${m7.OOS.cagr.toFixed(2)}% / ${m7.OOS.mdd.toFixed(2)}% / ${m7.OOS.sharpe.toFixed(2)}`, `+${m8.OOS.cagr.toFixed(2)}% / ${m8.OOS.mdd.toFixed(2)}% / ${m8.OOS.sharpe.toFixed(2)}`, `年化 ${dSign(m8.OOS.cagr - m7.OOS.cagr)} · 少跌 ${dSign(m8.OOS.mdd - m7.OOS.mdd)}`, "pos", "未调参的后半段样本外照样全面胜出"],
+      ["近8年 (2019–2026) 年化 / 回撤 / 夏普", `+${m7["8y"].cagr.toFixed(2)}% / ${m7["8y"].mdd.toFixed(2)}% / ${m7["8y"].sharpe.toFixed(2)}`, `+${m8["8y"].cagr.toFixed(2)}% / ${m8["8y"].mdd.toFixed(2)}% / ${m8["8y"].sharpe.toFixed(2)}`, `年化 ${dSign(m8["8y"].cagr - m7["8y"].cagr)} · 少跌 ${dSign(m8["8y"].mdd - m7["8y"].mdd)}`, "pos", "去掉长债后近8年年化/回撤/夏普三项全赢"],
+      ["近12.5年 年化 / 回撤 / 最长水下", `+${m7["12.5y"].cagr.toFixed(2)}% / ${m7["12.5y"].mdd.toFixed(2)}% / ${m7["12.5y"].max_uw}天`, `+${m8["12.5y"].cagr.toFixed(2)}% / ${m8["12.5y"].mdd.toFixed(2)}% / ${m8["12.5y"].max_uw}天`, `少跌 ${dSign(m8["12.5y"].mdd - m7["12.5y"].mdd)} · 少等 ${m7["12.5y"].max_uw - m8["12.5y"].max_uw} 天`, "pos", "A股几轮牛熊里少跌超1个点且少熬76天"],
+      ["样本外 OOS (2018–2026) 年化 / 回撤 / 夏普", `+${m7.OOS.cagr.toFixed(2)}% / ${m7.OOS.mdd.toFixed(2)}% / ${m7.OOS.sharpe.toFixed(2)}`, `+${m8.OOS.cagr.toFixed(2)}% / ${m8.OOS.mdd.toFixed(2)}% / ${m8.OOS.sharpe.toFixed(2)}`, `年化 ${dSign(m8.OOS.cagr - m7.OOS.cagr)} · 少跌 ${dSign(m8.OOS.mdd - m7.OOS.mdd)}`, "pos", "未调参的后半段样本外全面胜出"],
       ["19年任意日买入 1年胜率", `${h7.win_1y}%`, `${h8.win_1y}%`, dSign(h8.win_1y - h7.win_1y, "%", 1), "pos", "闭眼任意一天买满1年，赚钱概率更高"],
       ["19年平均最大浮亏", `${h7.mean_loss}%`, `${h8.mean_loss}%`, `浮亏浅 ${dSign(h8.mean_loss - h7.mean_loss)}`, "pos", "平常拿在手里的账面浮亏更温和"],
-      ["19年 ≥8% 深套率 / ≥10% 极深套率", `${h7.loss_gt8}% / ${h7.loss_gt10}%`, `${h8.loss_gt8}% / ${h8.loss_gt10}%`, `深套率 ${dSign(h8.loss_gt8 - h7.loss_gt8)} (约腰斩)`, "pos", "大亏超过8%或10%的概率直接砍半"],
+      ["19年 ≥8% 深套率 / ≥10% 极深套率", `${h7.loss_gt8}% / ${h7.loss_gt10}%`, `${h8.loss_gt8}% / ${h8.loss_gt10}%`, `≥8%降 ${dSign(h8.loss_gt8 - h7.loss_gt8)}`, "pos", "大亏超8%的概率直接砍掉三分之一以上"],
       ["19年被套率(&gt;20天) / 若被套均回本", `${h7.trap_pct}% / ${h7.trap_rec}天`, `${h8.trap_pct}% / ${h8.trap_rec}天`, `少套 ${dSign(h8.trap_pct - h7.trap_pct, "%", 1)} · 快回本 ${(h7.trap_rec - h8.trap_rec).toFixed(1)}天`, "pos", "更不容易被套，套住了也更快爬出来"],
-      ["ETF腿 年看盘 / 实际动仓 / 双边换手", `${e7.check_days}天 / ${e7.trade_days}天 / ${e7.turnover_x}x`, `${e8.check_days}天 / ${e8.trade_days}天 / ${e8.turnover_x}x`, `多看周三 · 换手 ${dSign(e8.turnover_x - e7.turnover_x, "x", 1)}`, "", "唯一代价是周三多看一次盘，佣金几乎不变"],
+      ["ETF腿 年看盘 / 实际动仓 / 双边换手", `${e7.check_days}天 / ${e7.trade_days}天 / ${e7.turnover_x}x`, `${e8.check_days}天 / ${e8.trade_days}天 / ${e8.turnover_x}x`, `多看周三 · 换手 ${dSign(e8.turnover_x - e7.turnover_x, "x", 1)}`, "pos", "唯一代价是周三多看一次盘，佣金还略降"],
     ];
     vs7El.innerHTML = `<table style="font-size:0.8rem;"><thead><tr><th>关键指标</th><th class="num">🚀⑦ 双核Pro</th><th class="num">💎⑧ 错峰Ultra</th><th class="num">差值 Δ (⑧ vs ⑦)</th><th>一句话白话解读</th></tr></thead><tbody>` +
       vRows.map(([k, s7v, s8v, dv, dc, note]) => `<tr>
@@ -4222,9 +4212,7 @@ function renderUltra8Section() {
           <td class="num">${(Number(r.w_s6)*100).toFixed(1)}%</td>
           <td class="num"><b>${(Number(r.w_s8)*100).toFixed(1)}%</b></td>
           <td class="num ${r.delta_pct > 0 ? 'pos' : (r.delta_pct < 0 ? 'neg' : '')}">${r.delta_pct >= 0 ? '+' : ''}${Number(r.delta_pct).toFixed(1)}%</td>
-        </tr>`).join("") +
-        (Number(hsu.gov_parked_w || 0) >= 0.01 ? `<tr style="background:rgba(13,148,136,0.12);"><td colspan="4"><b>空仓防守停泊 · 5年国债ETF (511010)</b></td><td class="num"><b>${(Number(hsu.gov_parked_w)*100).toFixed(1)}%</b></td><td class="num">替代现金</td></tr>` : "") +
-        `</tbody></table>`;
+        </tr>`).join("") + `</tbody></table>`;
     } else {
       stkTbl.innerHTML = `<div class="empty-msg">待首个交易日生成 Top 4 权重对比（复用策略⑥选股结果，零额外请求）。</div>`;
     }
@@ -4262,7 +4250,7 @@ function renderUltra8Section() {
       <tr><td>ETF腿 年成交笔数</td><td class="num">${e.s7.orders_yr}笔</td><td class="num">${e.s8_std.orders_yr}笔</td><td class="num">${e.s8_wf.orders_yr}笔</td></tr>
       <tr style="background:rgba(20,184,166,0.09);"><td><b>ETF腿 双边总换手/年</b></td><td class="num">${e.s7.turnover_x}x</td><td class="num">${e.s8_std.turnover_x}x</td><td class="num"><b>${e.s8_wf.turnover_x}x (几乎不变!)</b></td></tr>
       <tr><td>股票腿 实际动仓天数/年</td><td class="num">${sk.s7.trade_days}天</td><td class="num">${sk.s8.trade_days}天</td><td class="num">${sk.s8.trade_days}天</td></tr>
-      <tr><td>股票腿 511010切换/年</td><td class="num">0次</td><td class="num">${sk.s8.gov5_switches_yr}次</td><td class="num">${sk.s8.gov5_switches_yr}次</td></tr>
+      <tr><td>股票腿 选股池 / 防守</td><td class="num">HS300动态20 / 纯现金</td><td class="num">同⑥完全一致</td><td class="num">同⑥完全一致 (零新增标的)</td></tr>
     </tbody></table>`;
   }
 

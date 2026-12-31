@@ -62,7 +62,6 @@ SAFE_BASE_CODES: list[str] = ["sh511880", "sh511360"]
 TRADABLE_CODES: list[str] = OFFENSIVE_CODES + DEFENSIVE_CODES
 BENCHMARK_CODE = "sh510300"
 CSI_DIV_ETF_CODE = "sh515180"  # 中证红利ETF (used by S15 paper trading; NOT added to TRADABLE_CODES)
-GOV5Y_ETF_CODE = "sh511010"    # 5年国债ETF (used by Strategy 8 Ultra defensive parking; NOT added to TRADABLE_CODES)
 
 # Historical split dates (strict train / validation / out-of-sample)
 DATA_START_DATE = "2017-01-01"

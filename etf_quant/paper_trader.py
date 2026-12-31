@@ -41,7 +41,6 @@ from etf_quant.config import (
     CSI_DIV_ETF_CODE,
     ETF_MAP,
     ETF_UNIVERSE,
-    GOV5Y_ETF_CODE,
     INITIAL_PAPER_CAPITAL,
     LOT_SIZE,
     MIN_COMMISSION_RMB,
@@ -130,14 +129,12 @@ BENCH_DISPLAY_ORDER: list[tuple[str, str, str]] = [
 
 def _is_etf_code(code: str) -> bool:
     c = str(code).strip().lower()
-    return c in ETF_MAP or c in (CSI_DIV_ETF_CODE, GOV5Y_ETF_CODE)
+    return c in ETF_MAP or c == CSI_DIV_ETF_CODE
 
 
 def _etf_name(code: str) -> str:
     if code == CSI_DIV_ETF_CODE:
         return "中证红利ETF"
-    if code == GOV5Y_ETF_CODE:
-        return "5年国债ETF"
     if code in ETF_MAP:
         return ETF_MAP[code].name
     if code in ASSET_MAP:
@@ -259,7 +256,7 @@ def _credit_etf_dividends(
     prev_run_date: str,
     etf_dfs: dict[str, pd.DataFrame | None],
 ) -> list[str]:
-    """Automatically credit tax-free cash dividends for held ETFs (e.g. sh511010) on ex-dividend dates."""
+    """Automatically credit tax-free cash dividends for held ETFs on ex-dividend dates."""
     if not prev_run_date or not trade_date or prev_run_date >= trade_date:
         return []
     credited_keys: list[str] = acct.setdefault("credited_dividends", [])
@@ -954,31 +951,16 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
     for sid_p in ("m1_daily", "m4_weekly", "s15_dividend", "m4_ultra_wf"):
         pos_p = (state["accounts"].get(sid_p) or {}).get("positions") or {}
         etf_priority_codes.extend(str(c) for c in pos_p.keys())
-    hs_ultra_pos_p = (state["accounts"].get("hs300_ultra") or {}).get("positions") or {}
-    if GOV5Y_ETF_CODE in hs_ultra_pos_p:
-        etf_priority_codes.append(GOV5Y_ETF_CODE)
     etf_priority_codes = list(dict.fromkeys(etf_priority_codes))
 
-    all_quote_codes = [e.code for e in ETF_UNIVERSE] + [CSI_DIV_ETF_CODE, GOV5Y_ETF_CODE]
+    all_quote_codes = [e.code for e in ETF_UNIVERSE] + [CSI_DIV_ETF_CODE]
     quotes = fetch_realtime_quotes(all_quote_codes, priority_codes=etf_priority_codes)
-    # Keep GOV5Y_ETF_CODE out of hard required_codes unless actually held so a 511010 quote blip cannot block ①–⑦
     req_quote_codes = list(
         dict.fromkeys(
             ["sh510300", "sh513100", "sh513500", "sh518880", "sh511360", "sh515180"] + etf_priority_codes
         )
     )
     validate_live_quotes(quotes, required_codes=req_quote_codes)
-    gov_q_raw = quotes.get(GOV5Y_ETF_CODE)
-    gov_live_quote = gov_q_raw if (gov_q_raw and float(gov_q_raw.get("price") or 0.0) > 0.0) else None
-    if gov_live_quote is None:
-        record_data_issue(
-            "WARN",
-            "etf_quote",
-            "5年国债ETF(511010) 实时盘口缺失",
-            "Strategy 8 已安全降级为仅使用短融(511360)/现金，不影响策略①–⑦",
-            urgent=False,
-            item_key=GOV5Y_ETF_CODE,
-        )
 
     trade_date = quotes["sh510300"]["quote_date"]
     quote_source = quotes["sh510300"].get("source", "tencent")
@@ -1237,7 +1219,7 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         hs_allow_trade = False
         hs_reason = f"沪深300高股息Pro数据异常已隔离(维持原仓位估值): {str(hs_exc)[:80]}"
 
-    # Fault-isolated 8th strategy: 💎 双核 Ultra 错峰 50/50 (Wed+Fri C02c + HS300 Score/vol60 + 511010 gate)
+    # Fault-isolated 8th strategy: 💎 双核 Ultra 错峰 50/50 (纯结构三核 · 无长债: Wed+Fri + Full US+Gold + Score/vol60)
     m4u_acct = state["accounts"].setdefault("m4_ultra_wf", _init_account(INITIAL_PAPER_CAPITAL))
     hsu_acct = state["accounts"].setdefault("hs300_ultra", _init_account(INITIAL_PAPER_CAPITAL))
     w_m4u: dict[str, float] = dict(m4u_acct.get("last_target_weights") or {})
@@ -1249,7 +1231,6 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
     hsu_reason = str(hsu_acct.get("last_reason", ""))
     hsu_allow_trade = False
     hsu_shield_or_event = False
-    hsu_gov_only_switch = False
     s8_live_payload: dict[str, Any] = {}
     try:
         from etf_quant.strategy8_ultra import (
@@ -1258,39 +1239,10 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
             save_strategy8_state,
         )
 
-        gov_held = (GOV5Y_ETF_CODE in (m4u_acct.get("positions") or {})) or (
-            GOV5Y_ETF_CODE in (hsu_acct.get("positions") or {})
-        )
-        try:
-            gov_df: pd.DataFrame | None = fetch_etf_history(GOV5Y_ETF_CODE, use_cache=True, is_held=gov_held)
-        except Exception as gov_exc:
-            print(f"Warning: sh511010 history unavailable (falling back to 511360/cash): {gov_exc}")
-            record_data_issue(
-                "WARN",
-                "etf_kline",
-                "5年国债ETF(511010) 历史K线缺失",
-                f"Strategy 8 自动降级回退短融(511360)/现金: {str(gov_exc)[:120]}",
-                urgent=bool(gov_held),
-                item_key=GOV5Y_ETF_CODE,
-            )
-            gov_df = None
-
-        etf_dfs_s8: dict[str, pd.DataFrame | None] = {GOV5Y_ETF_CODE: gov_df} if gov_df is not None else {}
-        m4u_div_notes = _credit_etf_dividends(m4u_acct, trade_date, prev_run_date, etf_dfs_s8)
-        hsu_etf_div_notes = _credit_etf_dividends(hsu_acct, trade_date, prev_run_date, etf_dfs_s8)
-
-        m4u_res = generate_m4_ultra_wedfri_signal(
-            panel,
-            gov_df if gov_live_quote is not None else None,
-            ww_cfg["params"],
-            gov_live_quote=gov_live_quote,
-            live_date=trade_date,
-        )
+        m4u_res = generate_m4_ultra_wedfri_signal(panel, ww_cfg["params"])
         w_m4u = dict(m4u_res["weights"])
         m4u_reg = str(m4u_res["regime"])
         m4u_reason = str(m4u_res["reason"])
-        if m4u_div_notes:
-            m4u_reason += " | " + "、".join(m4u_div_notes)
         m4u_prev_w = m4u_acct.get("last_target_weights") or {}
         m4u_target_changed = any(
             abs(float(w_m4u.get(k, 0.0)) - float(m4u_prev_w.get(k, 0.0))) > 1e-4
@@ -1306,7 +1258,6 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         )
         hsu_res = derive_hs300_ultra_signal(
             hs300_result,
-            bool(m4u_res["gov_ok_fri"]),
             hsu_acct.get("last_target_weights") or {},
             hs_allow_trade=hs_allow_trade,
             hs_shield_or_event=hs_shield_or_event,
@@ -1314,11 +1265,10 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         w_hsu = dict(hsu_res["weights"])
         hsu_reg = str(hsu_res["regime"])
         hsu_reason = str(hsu_res["reason"])
-        if hsu_div_notes or hsu_etf_div_notes:
-            hsu_reason += " | " + "、".join(hsu_div_notes + hsu_etf_div_notes)
+        if hsu_div_notes:
+            hsu_reason += " | " + "、".join(hsu_div_notes)
         hsu_allow_trade = bool(hsu_res["ok"]) and ((not hsu_acct.get("positions")) or bool(hsu_res["allow_trade"]))
         hsu_shield_or_event = bool(hsu_res["shield_or_event"])
-        hsu_gov_only_switch = bool(hsu_res.get("gov_only_switch", False))
 
         s8_live_payload = {
             "status": "EXECUTED",
@@ -1341,7 +1291,6 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
                 "weights": w_hsu,
                 "regime": hsu_reg,
                 "reason": hsu_reason,
-                "gov_parked_w": hsu_res["gov_parked_w"],
                 "eq_scale": hsu_res["eq_scale"],
                 "pool_reset_tag": hsu_res.get("pool_reset_tag", ""),
                 "dd_250_pct": hsu_res.get("dd_250_pct", 0.0),
@@ -1353,8 +1302,6 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
                 "mainboard_fallback": hsu_res.get("mainboard_fallback") or {},
                 "comparison": hsu_res.get("comparison") or [],
             },
-            "gov5y_gate": m4u_res["gov_meta_wf"],
-            "gov5y_gate_fri": m4u_res["gov_meta_fri"],
         }
         save_strategy8_state(s8_live_payload)
     except Exception as s8_exc:
@@ -1386,7 +1333,7 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         state["start_date"] = trade_date
     bench_state: dict[str, dict[str, float]] = state.setdefault("bench_state", {})
 
-    # Execute rebalances across all 7 live accounts (4 ETF + 2 stock + 1 mixed stock+gov5y)
+    # Execute rebalances across all 7 live accounts (4 ETF + 3 stock)
     all_trades: list[dict[str, Any]] = []
     decision_rows: list[dict[str, Any]] = []
     eq_row: dict[str, Any] = {"date": trade_date}
@@ -1428,12 +1375,6 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         else:
             micro_rmb = 500.0
             micro_ratio = 0.0
-        if sid == "hs300_ultra" and hsu_gov_only_switch:
-            _frozen_for_acct = {
-                c for c in (set(t_w) | set((acct.get("positions") or {}).keys())) if c != GOV5Y_ETF_CODE
-            }
-        else:
-            _frozen_for_acct = None
         trades, eq_now, mv_now, before_snap, skipped_limits = _rebalance_account(
             acct,
             t_w,
@@ -1449,7 +1390,6 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
             default_buy_date=(state.get("start_date") or "2026-12-18"),
             micro_rebal_min_rmb=micro_rmb,
             micro_rebal_ratio=micro_ratio,
-            frozen_codes=_frozen_for_acct,
         )
         all_trades.extend(trades)
 
@@ -2580,7 +2520,7 @@ def build_notification_email(
                 f'</td>'
             )
         focus_ultra_html = (
-            '<div style="font-size:12px;font-weight:700;color:#0f766e;margin:2px 0 4px 0;">💎 新主力策略⑧：双核 Ultra 错峰 50/50（周三五错峰 + 满额美金双核 + 评分/波动 + 511010周滞回防守）</div>'
+            '<div style="font-size:12px;font-weight:700;color:#0f766e;margin:2px 0 4px 0;">💎 新主力策略⑧：双核 Ultra 错峰 50/50（周三五错峰 + 满额美金双核 + 评分/波动 · 纯短融/现金无长债）</div>'
             '<table class="m-kpi-table" style="width:100%;border-collapse:separate;border-spacing:6px 0;margin:0 -6px 10px -6px;">'
             f'<tr>{"".join(u_cells)}</tr></table>'
         )

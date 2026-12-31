@@ -1,18 +1,17 @@
-"""Production Strategy 8 Engine: 💎 双核 Ultra 错峰 50/50 (N5_WedFri_J8).
+"""Production Strategy 8 Engine: 💎 双核 Ultra 错峰 50/50 (纯结构三核 · 无长债).
 
-Clean-sheet flagship composite pairing two orthogonal upgrades verified across 19y (2008-2026),
-5 rebalance offsets, 25 weekday x offset paths, 2x friction + T+1, and -1.5%/yr bond haircut:
+Ablation-verified flagship composite pairing 3 clean structural upgrades (zero 511010 long-bond leg),
+strictly Pareto-dominating Strategy 7 across 8y, 12.5y, 19y, OOS, 25-path anti-luck,
+10% same-stock damper, and 2x friction + T+1:
   1. ETF Leg (`m4_ultra_wf`, 50%):
        - Single-account merged 50% Wednesday + 50% Friday staggered cadence
        - Same 10-ETF offensive pool & Momentum/RSRS/QDII-substitution engine as M4_V2
        - Full-budget 35% inverse-downside-vol US + Gold dual core (fixes legacy 25% dead-cash cap)
-       - Defensive parking upgrades to weekly-hysteresis MA60 ±0.2% `sh511010` (5Y Treasury ETF),
-         falling back cleanly to `sh511360` (short-term bond ETF) / cash in bond bears or fetch errors
+       - Defensive parking uses `sh511360` (short-term bond ETF) / pure cash (zero 511010 duration risk)
   2. Stock Leg (`hs300_ultra`, 50%):
        - Reuses HS300-Pro (`hs300_div20`) Top 4 selections, Buf12, Cap2, G4, trap exits, P1 & F2 shields
        - Re-weights Top 4 by `max(pool_score, 0.10) / max(vol60, 0.10)` (cap 35% + Gator #2 halving)
-       - Parks idle defensive cash (`1 - target_equity_exposure`) in `sh511010` when weekly-hysteresis
-         MA60 ±0.2% trend gate is ON (otherwise pure cash)
+       - Pure cash defense identical to Strategy 6 (zero mixed-ETF lot barrier)
   3. Composite (`combo_ultra`):
        - 50/50 virtual-leg tracking with ±5% soft hint (55/45) and ±10% hard rebalance (60/40)
 """
@@ -22,7 +21,6 @@ from __future__ import annotations
 import json
 import os
 import threading
-from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import numpy as np
@@ -38,7 +36,6 @@ from etf_quant.all_weather import (
     _smart_nq_substitute,
 )
 from etf_quant.config import (
-    GOV5Y_ETF_CODE,
     OFFENSIVE_CODES,
     PAPER_DIR,
     QDII_CODES,
@@ -53,8 +50,6 @@ from etf_quant.indicators import (
     calc_rsrs_right_skew,
     calc_slope_r2,
 )
-
-BJT = timezone(timedelta(hours=8))
 
 M4_ULTRA_SID = "m4_ultra_wf"
 HS300_ULTRA_SID = "hs300_ultra"
@@ -77,119 +72,6 @@ def _build_weekday_mask(dates: pd.Index, weekday_target: int, step_days: int = 5
             mask[i] = True
             last_idx = i
     return mask
-
-
-def compute_gov5y_trend_gate(
-    gov_df: pd.DataFrame | None,
-    dates: pd.Index,
-    check_mask: np.ndarray,
-    *,
-    ma_win: int = 60,
-    hyst: float = 0.002,
-    live_quote: dict[str, Any] | None = None,
-    live_date: str = "",
-) -> tuple[np.ndarray, dict[str, Any]]:
-    """Strictly causal weekly-hysteresis MA60 ±0.2% trend gate for `sh511010` (5Y Treasury ETF).
-
-    Fail-safe: if `gov_df` is missing, shorter than `ma_win`, or has invalid tail price,
-    returns all-False and `ok=False` so Strategy 8 gracefully parks in `sh511360` / cash.
-    """
-    n = len(dates)
-    all_false = np.zeros(n, dtype=bool)
-    dates_str = pd.Index([str(x)[:10] for x in dates])
-    meta: dict[str, Any] = {
-        "ok": False,
-        "code": GOV5Y_ETF_CODE,
-        "gov_ok": False,
-        "last_date": "",
-        "last_close": 0.0,
-        "ma60": 0.0,
-        "ratio_pct": 0.0,
-        "state_label": "⚠️ 数据异常·回退短融/现金",
-        "recent_switch_date": "",
-        "ma_win": int(ma_win),
-        "hyst_pct": round(hyst * 100.0, 2),
-        "lot_cost_rmb": 0.0,
-    }
-    if n == 0 or gov_df is None or gov_df.empty or "date" not in gov_df.columns or "close" not in gov_df.columns:
-        return all_false, meta
-
-    try:
-        work = gov_df[["date", "close"]].copy()
-        work["date"] = work["date"].astype(str).str[:10]
-        work["close"] = pd.to_numeric(work["close"], errors="coerce")
-        work = work.dropna(subset=["close"])
-        work = work[work["close"] > 0.0].drop_duplicates(subset=["date"], keep="last").sort_values("date")
-        if len(work) < ma_win:
-            return all_false, meta
-
-        # Append causal live quote bar when newer than cached history (preserving hfq ratio via pct_change)
-        last_hist_date = str(work["date"].iloc[-1])[:10]
-        last_raw = 0.0
-        if "raw_close" in gov_df.columns:
-            rc_s = pd.to_numeric(gov_df["raw_close"], errors="coerce").dropna()
-            if not rc_s.empty:
-                last_raw = float(rc_s.iloc[-1])
-        if live_quote and live_date and live_date > last_hist_date:
-            lq_px = float(live_quote.get("price") or 0.0)
-            lq_prev = float(live_quote.get("prev_close") or 0.0)
-            if lq_px > 0.0 and lq_prev > 0.0:
-                last_adj = float(work["close"].iloc[-1])
-                new_adj = last_adj * (lq_px / lq_prev)
-                work = pd.concat(
-                    [work, pd.DataFrame([{"date": str(live_date)[:10], "close": new_adj}])],
-                    ignore_index=True,
-                )
-                last_raw = lq_px
-        elif live_quote and float(live_quote.get("price") or 0.0) > 0.0:
-            last_raw = float(live_quote["price"])
-
-        s_close = work.set_index("date")["close"].reindex(dates_str)
-        fv = s_close.first_valid_index()
-        if fv is None:
-            return all_false, meta
-        s_close.loc[fv:] = s_close.loc[fv:].ffill()
-        s_ma = s_close.rolling(ma_win, min_periods=ma_win).mean()
-
-        c_arr = s_close.to_numpy(dtype=np.float64)
-        m_arr = s_ma.to_numpy(dtype=np.float64)
-        out = np.zeros(n, dtype=bool)
-        state = False
-        last_switch = ""
-        for i in range(n):
-            cv, mv = c_arr[i], m_arr[i]
-            if not np.isfinite(cv) or not np.isfinite(mv) or mv <= 0.0:
-                state = False
-            elif bool(check_mask[i]):
-                if (not state) and cv > mv * (1.0 + hyst):
-                    state = True
-                    last_switch = str(dates_str[i])
-                elif state and cv < mv * (1.0 - hyst):
-                    state = False
-                    last_switch = str(dates_str[i])
-            out[i] = state
-
-        last_c = float(c_arr[-1]) if np.isfinite(c_arr[-1]) else 0.0
-        last_m = float(m_arr[-1]) if np.isfinite(m_arr[-1]) else 0.0
-        ratio_pct = ((last_c / last_m) - 1.0) * 100.0 if (last_c > 0 and last_m > 0) else 0.0
-        gov_now = bool(out[-1])
-        meta.update(
-            {
-                "ok": bool(last_c > 0 and last_m > 0),
-                "gov_ok": gov_now,
-                "last_date": str(work["date"].iloc[-1])[:10],
-                "last_close": round(last_c, 4),
-                "ma60": round(last_m, 4),
-                "ratio_pct": round(ratio_pct, 2),
-                "state_label": "🟢 债趋势向上 · 允许停泊511010" if gov_now else "🟡 债趋势偏弱 · 回退短融511360/现金",
-                "recent_switch_date": last_switch,
-                "lot_cost_rmb": round(last_raw * 100.0, 2) if last_raw > 0 else 0.0,
-            }
-        )
-        return out, meta
-    except Exception as exc:
-        meta["error"] = str(exc)[:160]
-        return all_false, meta
 
 
 def _prepare_ultra_factors(panel: dict[str, pd.DataFrame], base_params: dict[str, Any]) -> dict[str, Any]:
@@ -230,13 +112,12 @@ def _prepare_ultra_factors(panel: dict[str, pd.DataFrame], base_params: dict[str
     }
 
 
-def _run_m4_c02c_weekday(
+def _run_m4_ultra_weekday(
     f: dict[str, Any],
     base_params: dict[str, Any],
-    gov_ok_arr: np.ndarray,
     weekday_target: int,
 ) -> tuple[dict[str, float], bool, str, dict[str, Any]]:
-    """Run exact C02c signal (full-budget 35% US+Gold inv-dvol core + weekly-hyst 511010 def) on one weekday."""
+    """Run pure M4-Ultra signal (full-budget 35% US+Gold inv-dvol core + sh511360/cash defense) on one weekday."""
     dates = f["dates"]
     n_days = len(dates)
     if n_days == 0:
@@ -275,11 +156,7 @@ def _run_m4_c02c_weekday(
     last_sat: list[str] = []
 
     def _park_def(rw: dict[str, float], i: int, amt: float) -> None:
-        if amt <= 1e-6:
-            return
-        if bool(gov_ok_arr[i]):
-            rw[GOV5Y_ETF_CODE] = rw.get(GOV5Y_ETF_CODE, 0.0) + amt
-        elif bool(bond_ok[i]):
+        if amt > 1e-6 and bool(bond_ok[i]):
             rw[SAFE_DEF_CODE] = rw.get(SAFE_DEF_CODE, 0.0) + amt
 
     for i in range(n_days):
@@ -315,7 +192,7 @@ def _run_m4_c02c_weekday(
                 and (sc_arr[i, j_gd] > 0.0)
             )
 
-            # Full-budget 35% inverse-downside-vol US + Gold core (zero dead cash!)
+            # Full-budget 35% inverse-downside-vol US + Gold dual core (zero dead cash!)
             us_best = NQ_CODE if nq_up else (SP_CODE if sp_up else None)
             cands = []
             if us_best is not None:
@@ -411,35 +288,19 @@ def _run_m4_c02c_weekday(
             prev_holdings = selected
 
     off_sum = sum(v for k, v in cur_w.items() if k in OFFENSIVE_CODES)
-    def_sum = sum(v for k, v in cur_w.items() if k in (GOV5Y_ETF_CODE, SAFE_DEF_CODE))
+    def_sum = float(cur_w.get(SAFE_DEF_CODE, 0.0))
     regime = "HEAVY" if off_sum >= 0.72 else ("BASE" if off_sum >= 0.30 else ("BOND" if def_sum >= 0.30 else "CASH"))
     return cur_w, bool(wk_mask[-1]), regime, {"core_codes": last_core, "sat_codes": last_sat}
 
 
 def generate_m4_ultra_wedfri_signal(
     panel: dict[str, pd.DataFrame],
-    gov_df: pd.DataFrame | None,
     base_params: dict[str, Any],
-    *,
-    gov_live_quote: dict[str, Any] | None = None,
-    live_date: str = "",
 ) -> dict[str, Any]:
-    """Generate merged single-account Strategy 8 ETF-leg target (50% Wed + 50% Fri C02c)."""
+    """Generate merged single-account Strategy 8 ETF-leg target (50% Wed + 50% Fri, zero 511010)."""
     f = _prepare_ultra_factors(panel, base_params)
-    dates = f["dates"]
-    wed_mask = _build_weekday_mask(dates, weekday_target=2, step_days=5)
-    fri_mask = _build_weekday_mask(dates, weekday_target=4, step_days=5)
-
-    # Weekly-hysteresis 511010 gate: Wed/Fri check for ETF leg, Friday check for Stock leg
-    gov_ok_wf, gov_meta_wf = compute_gov5y_trend_gate(
-        gov_df, dates, wed_mask | fri_mask, live_quote=gov_live_quote, live_date=live_date
-    )
-    gov_ok_fri, gov_meta_fri = compute_gov5y_trend_gate(
-        gov_df, dates, fri_mask, live_quote=gov_live_quote, live_date=live_date
-    )
-
-    w_wed, wed_hit, _, wed_diag = _run_m4_c02c_weekday(f, base_params, gov_ok_wf, weekday_target=2)
-    w_fri, fri_hit, _, fri_diag = _run_m4_c02c_weekday(f, base_params, gov_ok_wf, weekday_target=4)
+    w_wed, wed_hit, _, wed_diag = _run_m4_ultra_weekday(f, base_params, weekday_target=2)
+    w_fri, fri_hit, _, fri_diag = _run_m4_ultra_weekday(f, base_params, weekday_target=4)
 
     all_keys = sorted(set(w_wed) | set(w_fri))
     w_merged: dict[str, float] = {}
@@ -449,15 +310,14 @@ def generate_m4_ultra_wedfri_signal(
             w_merged[k] = round(val, 4)
 
     off_sum = sum(v for k, v in w_merged.items() if k in OFFENSIVE_CODES)
-    def_sum = sum(v for k, v in w_merged.items() if k in (GOV5Y_ETF_CODE, SAFE_DEF_CODE))
+    def_sum = float(w_merged.get(SAFE_DEF_CODE, 0.0))
     regime = "HEAVY" if off_sum >= 0.72 else ("BASE" if off_sum >= 0.30 else ("BOND" if def_sum >= 0.30 else "CASH"))
     is_dec_day = bool(wed_hit or fri_hit)
     day_tag = "周三+周五" if (wed_hit and fri_hit) else ("周三" if wed_hit else ("周五" if fri_hit else "非调仓日"))
-    core_txt = "+".join(c[2:] for c in (fri_diag["core_codes"] or wed_diag["core_codes"])) or ("511010" if gov_meta_wf["gov_ok"] else "511360")
+    core_txt = "+".join(c[2:] for c in (fri_diag["core_codes"] or wed_diag["core_codes"])) or "511360"
     sat_w = "+".join(c[2:] for c in wed_diag["sat_codes"]) or "防守"
     sat_f = "+".join(c[2:] for c in fri_diag["sat_codes"]) or "防守"
-    gov_lbl = "511010↑" if gov_meta_wf["gov_ok"] else "511360/现金"
-    reason = f"M4-Ultra错峰[{day_tag}] 满额美金逆波核({core_txt}) | 周三:{sat_w} · 周五:{sat_f} | 防守:{gov_lbl}"
+    reason = f"M4-Ultra错峰[{day_tag}] 满额美金逆波核({core_txt}) | 周三:{sat_w} · 周五:{sat_f} | 防守:511360/现金"
 
     return {
         "weights": w_merged,
@@ -468,10 +328,6 @@ def generate_m4_ultra_wedfri_signal(
         "is_fri_day": bool(fri_hit),
         "regime": regime,
         "reason": reason,
-        "gov_ok_wf": bool(gov_ok_wf[-1]) if len(gov_ok_wf) else False,
-        "gov_ok_fri": bool(gov_ok_fri[-1]) if len(gov_ok_fri) else False,
-        "gov_meta_wf": gov_meta_wf,
-        "gov_meta_fri": gov_meta_fri,
         "wed_diag": wed_diag,
         "fri_diag": fri_diag,
     }
@@ -479,7 +335,6 @@ def generate_m4_ultra_wedfri_signal(
 
 def derive_hs300_ultra_signal(
     hs300_result: dict[str, Any] | None,
-    gov_ok_fri: bool,
     prev_target_weights: dict[str, float] | None = None,
     *,
     hs_allow_trade: bool = False,
@@ -488,10 +343,9 @@ def derive_hs300_ultra_signal(
 ) -> dict[str, Any]:
     """Derive Strategy 8 Stock Leg (`hs300_ultra`) directly from Strategy 6 live signals (zero extra HTTP calls).
 
-    Exact parity with J8:
+    Pure-stock + pure-cash design (zero 511010):
       - Keeps exact HS300-Pro Top 4 holdings, Buf12, Cap2, G4 no-chase, trap exits, P1 & F2 shields
       - Re-weights Top 4 by `max(pool_score, 0.10) / max(vol60, 0.10)` (cap 35% + Gator #2 halving)
-      - Parks idle defensive weight (`1 - eq_scale`) in `sh511010` when `gov_ok_fri` is True
     """
     prev_w = dict(prev_target_weights or {})
     if not hs300_result or hs300_result.get("status") == "ERROR" or not hs300_result.get("live"):
@@ -503,7 +357,6 @@ def derive_hs300_ultra_signal(
             "regime": "HOLD",
             "reason": "HS300-Pro 数据异常，⑧-股票腿维持原仓位估值（已隔离）",
             "comparison": [],
-            "gov_parked_w": float(prev_w.get(GOV5Y_ETF_CODE, 0.0)),
             "eq_scale": 0.0,
         }
 
@@ -569,37 +422,19 @@ def derive_hs300_ultra_signal(
             }
         )
 
-    idle_w = max(0.0, 1.0 - eq_scale)
-    gov_parked_w = 0.0
-    if idle_w >= 0.05 and gov_ok_fri:
-        gov_parked_w = round(idle_w, 4)
-        weights[GOV5Y_ETF_CODE] = gov_parked_w
-
-    prev_gov_w = float(prev_w.get(GOV5Y_ETF_CODE, 0.0))
-    gov_switched = abs(gov_parked_w - prev_gov_w) >= 0.05
-    allow_trade = bool(hs_allow_trade or gov_switched)
-    shield_or_event = bool(hs_shield_or_event)
-    gov_only_switch = bool(gov_switched and not hs_allow_trade)
-
     brk_on = bool(live.get("dvol_breaker_active", False))
     dd_on = bool(live.get("dd_brake_active", False))
     if brk_on:
-        regime = "BREAKER_GOV5" if gov_parked_w >= 0.50 else "BREAKER"
+        regime = "BREAKER"
     elif dd_on:
-        regime = "BRAKE_GOV5" if gov_parked_w >= 0.25 else "BRAKE"
-    elif gov_switched:
-        regime = "GOV5_SWITCH"
+        regime = "BRAKE"
     elif hs_allow_trade:
         regime = "REBAL"
     else:
         regime = "HOLD"
 
     avg_dy = float(np.mean([x["dy_pct"] for x in comparison])) if comparison else 0.0
-    sh_txt = (
-        f"🚨熔断{'→511010' if gov_parked_w > 0 else '→纯现金'}"
-        if brk_on
-        else (f"🛡️P1半仓{'+511010' if gov_parked_w > 0 else '+现金'}" if dd_on else "满仓")
-    )
+    sh_txt = "🚨熔断→纯现金" if brk_on else ("🛡️P1半仓→纯现金" if dd_on else "满仓")
     reason = (
         f"HS300-Ultra[{live.get('pool_reset_tag', '')}] 评分/波动加权 Top{len(comparison)}均息={avg_dy:.2f}% | "
         f"250d回撤={float(live.get('dd_250_pct', 0.0)):+.2f}% | "
@@ -610,14 +445,11 @@ def derive_hs300_ultra_signal(
     return {
         "ok": True,
         "weights": weights,
-        "allow_trade": allow_trade,
-        "shield_or_event": shield_or_event,
-        "gov_switched": gov_switched,
-        "gov_only_switch": gov_only_switch,
+        "allow_trade": bool(hs_allow_trade),
+        "shield_or_event": bool(hs_shield_or_event),
         "regime": regime,
         "reason": reason,
         "comparison": comparison,
-        "gov_parked_w": gov_parked_w,
         "eq_scale": round(eq_scale, 4),
         "pool_reset_tag": str(live.get("pool_reset_tag", "")),
         "dd_250_pct": float(live.get("dd_250_pct", 0.0)),

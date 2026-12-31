@@ -165,7 +165,6 @@ class TestChaosStressSuite(unittest.TestCase):
             csv_txt = "date,close\n2026-12-24,1.0\n"
             for sp in cfg.ETF_UNIVERSE:
                 (cache_dir / f"{sp.code}.csv").write_text(csv_txt, encoding="utf-8")
-            (cache_dir / f"{cfg.GOV5Y_ETF_CODE}.csv").write_text(csv_txt, encoding="utf-8")
             (cache_dir / "us_IXIC.csv").write_text(csv_txt, encoding="utf-8")
             for cc in ("H00922", "000922", "H00300"):
                 (cache_dir / f"csi_{cc}.csv").write_text(csv_txt, encoding="utf-8")
@@ -461,7 +460,6 @@ class TestChaosStressSuite(unittest.TestCase):
             csv_txt = "date,close\n2026-12-20,1.0\n"
             for sp in cfg.ETF_UNIVERSE:
                 (cache_dir / f"{sp.code}.csv").write_text(csv_txt, encoding="utf-8")
-            (cache_dir / f"{cfg.GOV5Y_ETF_CODE}.csv").write_text(csv_txt, encoding="utf-8")
             (cache_dir / "us_IXIC.csv").write_text(csv_txt, encoding="utf-8")
             for cc in ("H00922", "000922", "H00300"):
                 (cache_dir / f"csi_{cc}.csv").write_text(csv_txt, encoding="utf-8")
