@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import random
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -364,6 +365,51 @@ class TestStrategy8Ultra(unittest.TestCase):
         html_ids = set(re.findall(r'\bid="([^"]+)"', html_txt))
         js_ids = {x for x in re.findall(r'getElementById\("([^"]+)"\)', js_code) if not x.endswith("-")}
         self.assertEqual(sorted(i for i in js_ids if i not in html_ids), [])
+
+        # Permanent real V8 JS syntax & render guard (uses node if present, else headless Chrome/Edge)
+        node_bin = shutil.which("node")
+        if node_bin:
+            js_chk = subprocess.run([node_bin, "--check"], input=js_code, text=True, capture_output=True, timeout=15)
+            self.assertEqual(js_chk.returncode, 0, msg=js_chk.stderr)
+        else:
+            browser_bin = next(
+                (
+                    p for p in (
+                        shutil.which("chrome"),
+                        shutil.which("msedge"),
+                        r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                        r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+                        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
+                    )
+                    if p and Path(p).exists()
+                ),
+                None,
+            )
+            if browser_bin:
+                br_res = subprocess.run(
+                    [
+                        browser_bin,
+                        "--headless=new",
+                        "--disable-gpu",
+                        "--no-sandbox",
+                        "--enable-logging=stderr",
+                        "--v=0",
+                        "--dump-dom",
+                        expected_path.resolve().as_uri(),
+                    ],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=25,
+                )
+                self.assertEqual(br_res.returncode, 0, msg=br_res.stderr)
+                for bad_tok in ("Uncaught", "SyntaxError", "ReferenceError", "TypeError"):
+                    self.assertNotIn(bad_tok, br_res.stderr)
+                    self.assertNotIn(bad_tok, br_res.stdout)
+                self.assertNotIn("加载中...", br_res.stdout)
+                for dom_needle in ("g-ultra8", "row-combo-u8", "100803"):
+                    self.assertIn(dom_needle, br_res.stdout)
 
         m_data = re.search(r"const DATA = (\{.*\});", js_code)
         self.assertIsNotNone(m_data)

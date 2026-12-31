@@ -3190,7 +3190,7 @@ function renderGuideSection() {
       cls: "g-ultra8",
       title: "💎⑧ 双核 Ultra 错峰 50/50（最新主力旗舰 · 纯结构三核无长债）",
       tag: "纯加权合成曲线 · 经消融剔除511010",
-      plain: "在 <b>🚀⑦ 双核 Pro</b> 基础上，<b>不换股票池、不新增国债标的、不调魔法参数</b>，只保留经 5 项双向消融证实真正有效的 3 处结构升级：<b>周三/五错峰半仓 + 满额 35% 美股+黄金反波动核心 + 股票腿 Score/vol60</b>。ETF 腿防守用短融 <code>511360</code>/现金，股票腿防守用纯现金（零 <code>511010</code> 久期风险与 1.41 万单手门槛）。<a href=\"javascript:void(0)\" onclick=\"switchTab('ultra8')\" style=\"color:#5eead4;font-weight:700;text-decoration:none;\">打开 💎 策略⑧ 专页查看大白话对比与 19 年曲线 ↗</a>",
+      plain: `在 <b>🚀⑦ 双核 Pro</b> 基础上，<b>不换股票池、不新增国债标的、不调魔法参数</b>，只保留经 5 项双向消融证实真正有效的 3 处结构升级：<b>周三/五错峰半仓 + 满额 35% 美股+黄金反波动核心 + 股票腿 Score/vol60</b>。ETF 腿防守用短融 <code>511360</code>/现金，股票腿防守用纯现金（零 <code>511010</code> 久期风险与 1.41 万单手门槛）。<a href="javascript:void(0)" onclick="switchTab('ultra8')" style="color:#5eead4;font-weight:700;text-decoration:none;">打开 💎 策略⑧ 专页查看大白话对比与 19 年曲线 ↗</a>`,
       rules: [
         "<b>① ETF腿周三+周五 50/50 错峰合并</b>：拆成两条半仓轨道合并成单一持仓清单，19年最长不创新高从 <b>354天 → 285天（少等69天）</b>，总换手略降（<code>35.1x → 34.6x</code>）。",
         "<b>② 满额 35% 美股+黄金反波动核心</b>：谁波动小谁多拿，两者一起打满 35% 底仓（单强也能拿满 35%），19年 <b>≥8% 深套率由 6.46% 压至 4.15%</b>。",
