@@ -484,8 +484,96 @@ def _rebalance_account(
             tgt_sh = cur_sh
         desired_shares[code] = tgt_sh
 
+    cur_shares_map = {c: int(positions.get(c, {}).get("shares", 0)) for c in all_codes}
+    orig_desired = dict(desired_shares)
+    greedy_added_codes: set[str] = set()
+
+    # Pre-trade net target greedy_fill: fold leftover-cash integer lots into desired_shares
+    # BEFORE executing SELL/BUY so SELL 200 + greedy BUY 100 nets cleanly to SELL 100
+    # (and SELL 100 + BUY 100 cancels to 0 trades), preserving FIFO dividend-tax lots.
+    has_planned_trades = any(abs(desired_shares[c] - cur_shares_map[c]) >= LOT_SIZE for c in all_codes)
+    run_pre_greedy = bool(greedy_fill and allow_trade)
+    if run_pre_greedy and float(micro_rebal_ratio) > 0.0 and not has_planned_trades and positions:
+        eff_micro_band_g = max(float(micro_rebal_min_rmb), equity_pre * float(micro_rebal_ratio))
+        if cash < eff_micro_band_g:
+            run_pre_greedy = False
+    if run_pre_greedy:
+        est_cash = float(cash)
+        for c in all_codes:
+            cur_sh = cur_shares_map[c]
+            tgt_sh = desired_shares[c]
+            q = quotes.get(c)
+            if not q or float(q.get("price", 0.0)) <= 0:
+                continue
+            if cur_sh - tgt_sh >= LOT_SIZE:
+                dn_lim = float(q.get("down_limit", 0.0))
+                if dn_lim > 0 and float(q["price"]) <= dn_lim * 1.001:
+                    continue
+                sell_sh = ((cur_sh - tgt_sh) // LOT_SIZE) * LOT_SIZE
+                bid_px = float(q["bid1"]) if float(q.get("bid1", 0.0)) > 0 else float(q["price"])
+                amt = round(sell_sh * bid_px, 2)
+                fee = _calc_commission(amt) + (round(amt * STOCK_STAMP_DUTY_RATE, 2) if is_stock else 0.0)
+                est_cash = round(est_cash + amt - fee, 2)
+            elif tgt_sh - cur_sh >= LOT_SIZE:
+                up_lim = float(q.get("up_limit", 0.0))
+                if up_lim > 0 and float(q["price"]) >= up_lim * 0.999:
+                    continue
+                buy_sh = ((tgt_sh - cur_sh) // LOT_SIZE) * LOT_SIZE
+                ask_px = float(q["ask1"]) if float(q.get("ask1", 0.0)) > 0 else float(q["price"])
+                amt = round(buy_sh * ask_px, 2)
+                est_cash = round(est_cash - amt - _calc_commission(amt), 2)
+        if est_cash > 0.0:
+            tot_tgt_w = sum(max(0.0, float(v)) for v in target_weights.values() if float(v) >= 0.005)
+            cap_val = equity_pre * min(1.0, tot_tgt_w + 0.02)
+            for _ in range(4):
+                mv_tmp = sum(
+                    int(desired_shares.get(c, 0))
+                    * float(quotes.get(c, {}).get("price", positions.get(c, {}).get("last_price", 0.0)))
+                    for c in all_codes
+                )
+                best_pre: tuple[float, str, float] | None = None
+                for code, tw_raw in target_weights.items():
+                    tw = max(0.0, float(tw_raw))
+                    if tw < 0.005:
+                        continue
+                    q = quotes.get(code)
+                    if not q or float(q.get("price", 0.0)) <= 0:
+                        continue
+                    up_lim = float(q.get("up_limit", 0.0))
+                    if up_lim > 0 and float(q["price"]) >= up_lim * 0.999:
+                        continue
+                    exec_px = float(q["ask1"]) if float(q.get("ask1", 0.0)) > 0 else float(q["price"])
+                    lot_cost = round(exec_px * LOT_SIZE, 2)
+                    if is_stock and lot_cost > MAX_STOCK_LOT_COST_RMB:
+                        continue
+                    plan_sh = int(desired_shares.get(code, 0))
+                    cur_sh = int(cur_shares_map.get(code, 0))
+                    if plan_sh < cur_sh:
+                        bid_px = float(q["bid1"]) if float(q.get("bid1", 0.0)) > 0 else float(q["price"])
+                        need_cash = round(bid_px * LOT_SIZE, 2)
+                    else:
+                        need_cash = round(lot_cost + _calc_commission(lot_cost), 2)
+                    if est_cash < need_cash:
+                        continue
+                    if mv_tmp + lot_cost > cap_val + 0.25 * lot_cost:
+                        continue
+                    cur_w = (plan_sh * float(q["price"])) / equity_pre if equity_pre > 0 else 0.0
+                    new_w = ((plan_sh + LOT_SIZE) * float(q["price"])) / equity_pre if equity_pre > 0 else 1.0
+                    if new_w > min(tw + 0.08, 0.40):
+                        continue
+                    deficit = tw - cur_w
+                    if best_pre is None or deficit > best_pre[0]:
+                        best_pre = (deficit, code, need_cash)
+                if best_pre is None:
+                    break
+                _, b_code, b_need_cash = best_pre
+                desired_shares[b_code] = int(desired_shares.get(b_code, 0)) + LOT_SIZE
+                est_cash = round(est_cash - b_need_cash, 2)
+                greedy_added_codes.add(b_code)
+
     executed: list[dict[str, Any]] = []
     skipped_limits: list[str] = []
+    sold_codes: set[str] = set()
 
     # 1. Execute SELLs first so proceeds settle for BUYs
     for code in all_codes:
@@ -539,6 +627,7 @@ def _rebalance_account(
                 "reason": tr_reason,
             }
         )
+        sold_codes.add(code)
 
     # 2. Execute BUYs sorted by largest target deficit
     buy_list = []
@@ -598,6 +687,11 @@ def _rebalance_account(
             if is_stock:
                 positions[code]["lots"] = [{"buy_date": trade_date, "shares": buy_sh, "unpaid_dps": 0.0}]
 
+        buy_reason = (
+            reason + " [余钱凑整]"
+            if (code in greedy_added_codes and orig_desired.get(code, 0) <= cur_shares_map.get(code, 0))
+            else reason
+        )
         executed.append(
             {
                 "date": trade_date,
@@ -612,11 +706,12 @@ def _rebalance_account(
                 "amount": amount,
                 "commission": comm,
                 "realized_pnl": 0.0,
-                "reason": reason,
+                "reason": buy_reason,
             }
         )
 
-    # 3. Optional greedy leftover-cash integer-lot fill (reduces cash drag on high-price stocks)
+    # 3. Post-execution fallback leftover-cash integer-lot fill (e.g., if a planned BUY hit up_limit)
+    # Hard wash-trade guard: NEVER buy back any code that was sold in Step 1.
     run_greedy = bool(greedy_fill and allow_trade)
     if run_greedy and float(micro_rebal_ratio) > 0.0 and not executed and positions:
         eff_micro_band_g = max(float(micro_rebal_min_rmb), equity_pre * float(micro_rebal_ratio))
@@ -632,6 +727,8 @@ def _rebalance_account(
             )
             best: tuple[float, str, float] | None = None
             for code, tw_raw in target_weights.items():
+                if code in sold_codes:
+                    continue
                 tw = max(0.0, float(tw_raw))
                 if tw < 0.005:
                     continue
@@ -851,6 +948,7 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
     ah_result: dict[str, Any] | None = None
     all_exec_quotes: dict[str, dict[str, Any]] = dict(quotes)
     ah_allow_trade = False
+    ah_shield_or_event = False
     w_ah: dict[str, float] = dict(ah_acct.get("last_target_weights") or {})
     ah_reg = str(ah_acct.get("last_regime", "HOLD"))
     ah_reason = str(ah_acct.get("last_reason", ""))
@@ -887,6 +985,15 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         is_rebal_day = str(ah_live.get("signal_date", "")) == str(ah_live.get("last_rebal_date", ""))
         breaker_hit = any("熔断" in x.get("event_type", "") or x.get("code") == "BREAKER" for x in ev_list)
         shield_hit = any("广度护盾" in x.get("event_type", "") or x.get("code") == "SHIELD" for x in ev_list)
+        prev_ah_tgt_sum = sum(float(v) for v in (ah_acct.get("last_target_weights") or {}).values())
+        cur_ah_tgt_sum = sum(float(v) for v in w_ah.values())
+        ah_exp_shift = bool(ah_acct.get("positions")) and abs(cur_ah_tgt_sum - prev_ah_tgt_sum) >= 0.20
+        ah_shield_or_event = bool(
+            breaker_hit
+            or shield_hit
+            or ah_exp_shift
+            or any(("超涨" in str(x.get("event_type", "")) or "排雷" in str(x.get("event_type", ""))) for x in ev_list)
+        )
         ah_allow_trade = (not ah_acct.get("positions")) or bool(ev_list) or is_rebal_day or shield_hit or breaker_hit
         breaker_on = bool(ah_live.get("dvol_breaker_active", False))
         dvol_pct = float(ah_live.get("pool_dvol20_pct", 0.0))
@@ -1060,10 +1167,10 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
             if sid == "m4_weekly"
             else (ah_allow_trade if sid == "ah_div20" else (hs_allow_trade if sid == "hs300_div20" else True))
         )
-        if sid == "m4_weekly":
+        if sid in ("m1_daily", "m4_weekly", "s15_dividend"):
             micro_rmb = M4_MICRO_REBAL_MIN_RMB
             micro_ratio = M4_MICRO_REBAL_MIN_RATIO
-        elif sid == "hs300_div20" and not hs_shield_or_event:
+        elif (sid == "hs300_div20" and not hs_shield_or_event) or (sid == "ah_div20" and not ah_shield_or_event):
             micro_rmb = HS300_MICRO_REBAL_MIN_RMB
             micro_ratio = HS300_MICRO_REBAL_MIN_RATIO
         else:

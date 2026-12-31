@@ -546,6 +546,174 @@ class TestHS300DivAndCombo7(unittest.TestCase):
         self.assertGreaterEqual(len(trs6b), 1)
         self.assertLess(acct6b["cash"], 13000.0)
 
+    def test_12_net_target_greedy_fill_no_wash_trade_and_global_dampers(self) -> None:
+        from etf_quant.paper_trader import (
+            HS300_MICRO_REBAL_MIN_RATIO,
+            HS300_MICRO_REBAL_MIN_RMB,
+            M4_MICRO_REBAL_MIN_RATIO,
+            M4_MICRO_REBAL_MIN_RMB,
+        )
+
+        def _assert_no_wash(trades: list[dict]) -> None:
+            actions_by_code: dict[str, set[str]] = {}
+            for t in trades:
+                actions_by_code.setdefault(t["code"], set()).add(t["action"])
+            for c, acts in actions_by_code.items():
+                self.assertEqual(len(acts), 1, f"Same-day wash trade detected on {c}: {trades}")
+
+        # 1) Exact 2026-12-31 ah_div20 replay with micro_ratio=0.0:
+        #    sh600919 (1800 -> raw 1600, greedy +100 -> net 1700) must emit ONE SELL 100, NOT SELL 200 + BUY 100!
+        q_ah = {
+            "sh600036": {"price": 44.87, "bid1": 44.87, "ask1": 44.87, "up_limit": 0.0, "down_limit": 0.0},
+            "sh600887": {"price": 34.66, "bid1": 34.66, "ask1": 34.66, "up_limit": 0.0, "down_limit": 0.0},
+            "sh600919": {"price": 13.53, "bid1": 13.53, "ask1": 13.53, "up_limit": 0.0, "down_limit": 0.0},
+            "sz000333": {"price": 94.17, "bid1": 94.17, "ask1": 94.17, "up_limit": 0.0, "down_limit": 0.0},
+            "sh600377": {"price": 14.52, "bid1": 14.52, "ask1": 14.52, "up_limit": 0.0, "down_limit": 0.0},
+        }
+        tgt_ah = {"sh600036": 0.2842, "sh600377": 0.2809, "sz000333": 0.2227, "sh600919": 0.2121}
+        acct_ah0 = {
+            "cash": 144.02,
+            "positions": {
+                "sh600036": {"code": "sh600036", "name": "招商银行", "shares": 700, "avg_cost": 43.0, "last_price": 44.87, "lots": [{"buy_date": "2026-12-18", "shares": 700, "unpaid_dps": 0.0}]},
+                "sh600887": {"code": "sh600887", "name": "伊利股份", "shares": 800, "avg_cost": 33.9, "last_price": 34.66, "lots": [{"buy_date": "2026-12-18", "shares": 800, "unpaid_dps": 0.0}]},
+                "sh600919": {"code": "sh600919", "name": "江苏银行", "shares": 1800, "avg_cost": 13.4, "last_price": 13.53, "lots": [{"buy_date": "2026-12-18", "shares": 1800, "unpaid_dps": 0.0}]},
+                "sz000333": {"code": "sz000333", "name": "美的集团", "shares": 200, "avg_cost": 93.0, "last_price": 94.17, "lots": [{"buy_date": "2026-12-18", "shares": 200, "unpaid_dps": 0.0}]},
+            },
+        }
+        trs_ah0, _, _, _, _ = _rebalance_account(
+            acct_ah0, tgt_ah, q_ah,
+            sid="ah_div20", sname="高股息 Top4(双护盾)",
+            trade_date="2026-12-31", time_bjt="2026-12-31 14:40:59", reason="rebal",
+            is_stock=True, allow_trade=True, greedy_fill=True,
+            micro_rebal_min_rmb=500.0, micro_rebal_ratio=0.0,
+        )
+        _assert_no_wash(trs_ah0)
+        js_trs = [t for t in trs_ah0 if t["code"] == "sh600919"]
+        self.assertEqual(len(js_trs), 1)
+        self.assertEqual(js_trs[0]["action"], "SELL")
+        self.assertEqual(js_trs[0]["shares"], 100)
+        self.assertEqual(acct_ah0["positions"]["sh600919"]["shares"], 1700)
+        # FIFO lot buy_date preserved intact (no new 2026-12-31 lot created!)
+        self.assertEqual(acct_ah0["positions"]["sh600919"]["lots"], [{"buy_date": "2026-12-18", "shares": 1700, "unpaid_dps": 0.0}])
+
+        # 2) Same 2026-12-31 ah_div20 replay WITH unified 10% ordinary-rebalance damper:
+        #    sh600919 (24% -> 21%, <10% drift) stays completely untouched!
+        acct_ah10 = {
+            "cash": 144.02,
+            "positions": {
+                "sh600036": {"code": "sh600036", "name": "招商银行", "shares": 700, "avg_cost": 43.0, "last_price": 44.87, "lots": [{"buy_date": "2026-12-18", "shares": 700, "unpaid_dps": 0.0}]},
+                "sh600887": {"code": "sh600887", "name": "伊利股份", "shares": 800, "avg_cost": 33.9, "last_price": 34.66, "lots": [{"buy_date": "2026-12-18", "shares": 800, "unpaid_dps": 0.0}]},
+                "sh600919": {"code": "sh600919", "name": "江苏银行", "shares": 1800, "avg_cost": 13.4, "last_price": 13.53, "lots": [{"buy_date": "2026-12-18", "shares": 1800, "unpaid_dps": 0.0}]},
+                "sz000333": {"code": "sz000333", "name": "美的集团", "shares": 200, "avg_cost": 93.0, "last_price": 94.17, "lots": [{"buy_date": "2026-12-18", "shares": 200, "unpaid_dps": 0.0}]},
+            },
+        }
+        trs_ah10, _, _, _, _ = _rebalance_account(
+            acct_ah10, tgt_ah, q_ah,
+            sid="ah_div20", sname="高股息 Top4(双护盾)",
+            trade_date="2026-12-31", time_bjt="2026-12-31 14:40:59", reason="rebal10",
+            is_stock=True, allow_trade=True, greedy_fill=True,
+            micro_rebal_min_rmb=HS300_MICRO_REBAL_MIN_RMB, micro_rebal_ratio=HS300_MICRO_REBAL_MIN_RATIO,
+        )
+        _assert_no_wash(trs_ah10)
+        self.assertEqual([t for t in trs_ah10 if t["code"] == "sh600919"], [])
+        self.assertEqual(acct_ah10["positions"]["sh600919"]["shares"], 1800)
+        self.assertNotIn("sh600887", acct_ah10["positions"])
+        self.assertIn("sh600377", acct_ah10["positions"])
+
+        # 3) Exact cancel-to-zero case (same equity_pre=102,467.72, cur=1700 -> raw=1600, greedy restores +100 -> 1700 => ZERO trades on sh600919)
+        acct_z = {
+            "cash": 144.02 + 1353.0,
+            "positions": {
+                "sh600036": {"code": "sh600036", "name": "招商银行", "shares": 700, "avg_cost": 43.0, "last_price": 44.87, "lots": [{"buy_date": "2026-12-18", "shares": 700, "unpaid_dps": 0.0}]},
+                "sh600887": {"code": "sh600887", "name": "伊利股份", "shares": 800, "avg_cost": 33.9, "last_price": 34.66, "lots": [{"buy_date": "2026-12-18", "shares": 800, "unpaid_dps": 0.0}]},
+                "sh600919": {"code": "sh600919", "name": "江苏银行", "shares": 1700, "avg_cost": 13.4, "last_price": 13.53, "lots": [{"buy_date": "2026-12-18", "shares": 1700, "unpaid_dps": 0.0}]},
+                "sz000333": {"code": "sz000333", "name": "美的集团", "shares": 200, "avg_cost": 93.0, "last_price": 94.17, "lots": [{"buy_date": "2026-12-18", "shares": 200, "unpaid_dps": 0.0}]},
+            },
+        }
+        trs_z, _, _, _, _ = _rebalance_account(
+            acct_z, tgt_ah, q_ah,
+            sid="ah_div20", sname="高股息 Top4(双护盾)",
+            trade_date="2026-12-31", time_bjt="2026-12-31 14:40:59", reason="cancel_zero",
+            is_stock=True, allow_trade=True, greedy_fill=True,
+            micro_rebal_min_rmb=500.0, micro_rebal_ratio=0.0,
+        )
+        _assert_no_wash(trs_z)
+        self.assertEqual([t for t in trs_z if t["code"] == "sh600919"], [])
+        self.assertEqual(acct_z["positions"]["sh600919"]["shares"], 1700)
+
+        # 4) Limit-up fallback guard: when planned BUY hits up_limit, Step 3 MUST NOT buy back a sold stock
+        q_lim = {
+            "sh601838": {"price": 20.0, "bid1": 20.0, "ask1": 20.0, "up_limit": 0.0, "down_limit": 0.0},
+            "sh600900": {"price": 25.0, "bid1": 25.0, "ask1": 25.0, "up_limit": 25.0, "down_limit": 0.0},  # limit-up!
+            "sz000651": {"price": 35.0, "bid1": 35.0, "ask1": 35.0, "up_limit": 0.0, "down_limit": 0.0},
+        }
+        acct_lim = {
+            "cash": 0.0,
+            "positions": {
+                "sh601838": {"code": "sh601838", "name": "成都银行", "shares": 2500, "avg_cost": 20.0, "last_price": 20.0},  # 50% -> 25%
+                "sz000651": {"code": "sz000651", "name": "格力电器", "shares": 1400, "avg_cost": 35.0, "last_price": 35.0},  # 49% -> 45%
+            },
+        }
+        trs_lim, _, _, _, skipped_lim = _rebalance_account(
+            acct_lim, {"sh601838": 0.25, "sh600900": 0.30, "sz000651": 0.45}, q_lim,
+            sid="hs300_div20", sname="HS300-Pro",
+            trade_date="2027-01-04", time_bjt="2027-01-04 14:40:00", reason="lim_up_guard",
+            is_stock=True, allow_trade=True, greedy_fill=True,
+            micro_rebal_min_rmb=500.0, micro_rebal_ratio=0.0,
+        )
+        _assert_no_wash(trs_lim)
+        self.assertTrue(len(skipped_lim) >= 1)
+        self.assertEqual([t for t in trs_lim if t["code"] == "sh601838" and t["action"] == "BUY"], [])
+        self.assertEqual([t for t in trs_lim if t["code"] == "sz000651" and t["action"] == "BUY"], [])
+
+        # 5) Strategy 6 (hs300_div20) event scenario (micro_ratio=0.0) with high-price unaffordable stocks
+        q_hs = {
+            "sh601838": {"price": 21.65, "bid1": 21.65, "ask1": 21.65, "up_limit": 0.0, "down_limit": 0.0},
+            "sz000651": {"price": 39.32, "bid1": 39.32, "ask1": 39.32, "up_limit": 0.0, "down_limit": 0.0},
+            "sz000333": {"price": 94.17, "bid1": 94.17, "ask1": 94.17, "up_limit": 0.0, "down_limit": 0.0},
+            "sh600809": {"price": 157.74, "bid1": 157.74, "ask1": 157.74, "up_limit": 0.0, "down_limit": 0.0},
+            "sh601169": {"price": 6.16, "bid1": 6.16, "ask1": 6.16, "up_limit": 0.0, "down_limit": 0.0},
+        }
+        acct_hs = {
+            "cash": 1700.0,
+            "positions": {
+                "sh601838": {"code": "sh601838", "name": "成都银行", "shares": 1600, "avg_cost": 20.8, "last_price": 21.65},
+                "sz000651": {"code": "sz000651", "name": "格力电器", "shares": 800, "avg_cost": 39.0, "last_price": 39.32},
+                "sz000333": {"code": "sz000333", "name": "美的集团", "shares": 200, "avg_cost": 93.0, "last_price": 94.17},
+                "sh600809": {"code": "sh600809", "name": "山西汾酒", "shares": 100, "avg_cost": 149.0, "last_price": 157.74},
+            },
+        }
+        trs_hs, _, _, _, _ = _rebalance_account(
+            acct_hs, {"sh601838": 0.27, "sh601169": 0.26, "sz000333": 0.27, "sh600809": 0.20}, q_hs,
+            sid="hs300_div20", sname="HS300-Pro",
+            trade_date="2027-01-04", time_bjt="2027-01-04 14:40:00", reason="hs_reset",
+            is_stock=True, allow_trade=True, greedy_fill=True,
+            micro_rebal_min_rmb=500.0, micro_rebal_ratio=0.0,
+        )
+        _assert_no_wash(trs_hs)
+
+        # 6) Observation ETF damper (s15_dividend): 563 RMB drift suppressed, 50% -> 75% tier shift executes
+        q_s15 = {"sh515180": {"price": 1.408, "bid1": 1.408, "ask1": 1.408, "up_limit": 0.0, "down_limit": 0.0}}
+        acct_s15 = {
+            "cash": 50000.0,
+            "positions": {"sh515180": {"code": "sh515180", "name": "中证红利ETF", "shares": 36100, "avg_cost": 1.40, "last_price": 1.408}},
+        }
+        trs_s15_tiny, _, _, _, _ = _rebalance_account(
+            acct_s15, {"sh515180": 0.50}, q_s15,
+            sid="s15_dividend", sname="红利冠军 S15",
+            trade_date="2026-12-30", time_bjt="2026-12-30 14:40:47", reason="tiny_drift",
+            allow_trade=True, micro_rebal_min_rmb=M4_MICRO_REBAL_MIN_RMB, micro_rebal_ratio=M4_MICRO_REBAL_MIN_RATIO,
+        )
+        self.assertEqual(trs_s15_tiny, [])
+        trs_s15_tier, _, _, _, _ = _rebalance_account(
+            acct_s15, {"sh515180": 0.75}, q_s15,
+            sid="s15_dividend", sname="红利冠军 S15",
+            trade_date="2026-12-31", time_bjt="2026-12-31 14:40:47", reason="tier_up",
+            allow_trade=True, micro_rebal_min_rmb=M4_MICRO_REBAL_MIN_RMB, micro_rebal_ratio=M4_MICRO_REBAL_MIN_RATIO,
+        )
+        self.assertEqual(len(trs_s15_tier), 1)
+        self.assertEqual(trs_s15_tier[0]["action"], "BUY")
+
 
 if __name__ == "__main__":
     unittest.main()
