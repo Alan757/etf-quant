@@ -222,6 +222,110 @@
       },
       "last_reason": "HS300-Pro[2026-05] Top4均息=5.72% | 250d回撤=-0.67% | 20d下行波动=5.49%(满仓) | 距下次调仓10天",
       "credited_dividends": []
+    },
+    "m4_ultra_wf": {
+      "initial_capital": 100000.0,
+      "cash": 285.51,
+      "positions": {
+        "sh513500": {
+          "code": "sh513500",
+          "name": "标普500ETF",
+          "shares": 34100,
+          "avg_cost": 2.5438,
+          "last_price": 2.554
+        },
+        "sh510880": {
+          "code": "sh510880",
+          "name": "红利ETF",
+          "shares": 3800,
+          "avg_cost": 3.4743,
+          "last_price": 3.519
+        }
+      },
+      "peak_equity": 102419.51,
+      "prev_equity": 100749.11,
+      "last_regime": "HEAVY",
+      "last_target_weights": {
+        "sh510880": 0.13,
+        "sh513500": 0.87
+      },
+      "last_reason": "M4-Ultra错峰[非调仓日] 满额美金逆波核(513500) | 周三:513500+513500 · 周五:513500+510880 | 防守:511010↑",
+      "credited_dividends": [
+        "etf_div:sh511010:2026-12-22"
+      ]
+    },
+    "hs300_ultra": {
+      "initial_capital": 100000.0,
+      "cash": 1510.14,
+      "positions": {
+        "sh601838": {
+          "code": "sh601838",
+          "name": "成都银行",
+          "shares": 1600,
+          "avg_cost": 20.7921,
+          "last_price": 21.55,
+          "lots": [
+            {
+              "buy_date": "2026-12-18",
+              "shares": 1600,
+              "unpaid_dps": 0.0
+            }
+          ]
+        },
+        "sz000651": {
+          "code": "sz000651",
+          "name": "格力电器",
+          "shares": 800,
+          "avg_cost": 39.574,
+          "last_price": 39.33,
+          "lots": [
+            {
+              "buy_date": "2026-12-18",
+              "shares": 800,
+              "unpaid_dps": 0.0
+            }
+          ]
+        },
+        "sz000333": {
+          "code": "sz000333",
+          "name": "美的集团",
+          "shares": 200,
+          "avg_cost": 93.3093,
+          "last_price": 94.12,
+          "lots": [
+            {
+              "buy_date": "2026-12-18",
+              "shares": 200,
+              "unpaid_dps": 0.0
+            }
+          ]
+        },
+        "sh600809": {
+          "code": "sh600809",
+          "name": "山西汾酒",
+          "shares": 100,
+          "avg_cost": 149.0149,
+          "last_price": 158.06,
+          "lots": [
+            {
+              "buy_date": "2026-12-18",
+              "shares": 100,
+              "unpaid_dps": 0.0
+            }
+          ]
+        }
+      },
+      "peak_equity": 103118.14,
+      "prev_equity": 102084.14,
+      "last_regime": "HOLD",
+      "last_target_weights": {
+        "sh601838": 0.3071,
+        "sz000651": 0.3016,
+        "sz000333": 0.2589,
+        "sh600809": 0.1324
+      },
+      "last_reason": "HS300-Ultra[2026-05] 评分/波动加权 Top4均息=5.72% | 250d回撤=-0.67% | 20d下行波动=5.49%(满仓) | 距调仓10天",
+      "credited_dividends": []
     }
   },
   "updated_at_bjt": "2026-12-31 15:00:22",
@@ -247,5 +351,13 @@
     "warn_count": 0,
     "issues": [],
     "summary_line": "全部数据源更新正常"
+  },
+  "combo_ultra_state": {
+    "prev_val": 101416.66,
+    "peak_val": 102471.78,
+    "imbalance_active": false,
+    "start_date": "2026-12-18",
+    "leg_m4": 50374.63,
+    "leg_hs300": 51042.03
   }
 }

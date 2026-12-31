@@ -1,0 +1,160 @@
+{
+  "status": "EXECUTED",
+  "signal_date": "2026-12-31",
+  "updated_at_bjt": "2026-12-31 15:00:22",
+  "m4_ultra": {
+    "weights": {
+      "sh510880": 0.13,
+      "sh513500": 0.87
+    },
+    "w_wed": {
+      "sh513500": 1.0
+    },
+    "w_fri": {
+      "sh513500": 0.74,
+      "sh510880": 0.26
+    },
+    "is_decision_day": false,
+    "is_wed_day": false,
+    "is_fri_day": false,
+    "regime": "HEAVY",
+    "reason": "M4-Ultra错峰[非调仓日] 满额美金逆波核(513500) | 周三:513500+513500 · 周五:513500+510880 | 防守:511010↑",
+    "wed_diag": {
+      "core_codes": [
+        "sh513500"
+      ],
+      "sat_codes": [
+        "sh513500",
+        "sh513500"
+      ]
+    },
+    "fri_diag": {
+      "core_codes": [
+        "sh513500"
+      ],
+      "sat_codes": [
+        "sh513500",
+        "sh510880"
+      ]
+    }
+  },
+  "hs300_ultra": {
+    "ok": true,
+    "weights": {
+      "sh601838": 0.3071,
+      "sz000651": 0.3016,
+      "sz000333": 0.2589,
+      "sh600809": 0.1324
+    },
+    "regime": "HOLD",
+    "reason": "HS300-Ultra[2026-05] 评分/波动加权 Top4均息=5.72% | 250d回撤=-0.67% | 20d下行波动=5.49%(满仓) | 距调仓10天",
+    "gov_parked_w": 0.0,
+    "eq_scale": 1.0,
+    "pool_reset_tag": "2026-05",
+    "dd_250_pct": -0.67,
+    "pool_dvol20_pct": 5.49,
+    "dd_brake_active": false,
+    "dvol_breaker_active": false,
+    "days_to_next_rebal": 10,
+    "exclude_star_chinext": false,
+    "mainboard_fallback": {
+      "has_star_chinext_in_top4": false,
+      "blocked_stocks": [],
+      "alt_top4": []
+    },
+    "comparison": [
+      {
+        "rank": 1,
+        "code": "sh601838",
+        "symbol": "601838",
+        "name": "成都银行",
+        "sector": "银行",
+        "board": "主板",
+        "price": 21.55,
+        "dy_pct": 6.54,
+        "pool_score": 0.848,
+        "vol60_pct": 16.2,
+        "w_s6": 0.2721,
+        "w_s8": 0.3071,
+        "delta_pct": 3.5,
+        "is_trimmed": false
+      },
+      {
+        "rank": 8,
+        "code": "sz000651",
+        "symbol": "000651",
+        "name": "格力电器",
+        "sector": "消费家电",
+        "board": "主板",
+        "price": 39.33,
+        "dy_pct": 7.63,
+        "pool_score": 0.617,
+        "vol60_pct": 12.0,
+        "w_s6": 0.3528,
+        "w_s8": 0.3016,
+        "delta_pct": -5.12,
+        "is_trimmed": false
+      },
+      {
+        "rank": 5,
+        "code": "sz000333",
+        "symbol": "000333",
+        "name": "美的集团",
+        "sector": "消费家电",
+        "board": "主板",
+        "price": 94.12,
+        "dy_pct": 4.57,
+        "pool_score": 0.693,
+        "vol60_pct": 15.7,
+        "w_s6": 0.2491,
+        "w_s8": 0.2589,
+        "delta_pct": 0.98,
+        "is_trimmed": false
+      },
+      {
+        "rank": 3,
+        "code": "sh600809",
+        "symbol": "600809",
+        "name": "山西汾酒",
+        "sector": "饮料",
+        "board": "主板",
+        "price": 158.06,
+        "dy_pct": 4.15,
+        "pool_score": 0.765,
+        "vol60_pct": 33.9,
+        "w_s6": 0.126,
+        "w_s8": 0.1324,
+        "delta_pct": 0.64,
+        "is_trimmed": false
+      }
+    ]
+  },
+  "gov5y_gate": {
+    "ok": true,
+    "code": "sh511010",
+    "gov_ok": true,
+    "last_date": "2026-12-31",
+    "last_close": 147.348,
+    "ma60": 146.8622,
+    "ratio_pct": 0.33,
+    "state_label": "🟢 债趋势向上 · 允许停泊511010",
+    "recent_switch_date": "2025-10-17",
+    "ma_win": 60,
+    "hyst_pct": 0.2,
+    "lot_cost_rmb": 14084.9
+  },
+  "gov5y_gate_fri": {
+    "ok": true,
+    "code": "sh511010",
+    "gov_ok": true,
+    "last_date": "2026-12-31",
+    "last_close": 147.348,
+    "ma60": 146.8622,
+    "ratio_pct": 0.33,
+    "state_label": "🟢 债趋势向上 · 允许停泊511010",
+    "recent_switch_date": "2025-10-17",
+    "ma_win": 60,
+    "hyst_pct": 0.2,
+    "lot_cost_rmb": 14084.9
+  }
+}

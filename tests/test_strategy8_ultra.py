@@ -466,15 +466,18 @@ class TestStrategy8Ultra(unittest.TestCase):
         missing_ids = sorted(i for i in js_ids if i not in html_ids)
         self.assertEqual(missing_ids, [], f"Missing HTML ids referenced in JS: {missing_ids}")
 
-        # Verify pre-launch Strategy 8 points in multi_paper.equity_curve are null (NOT 0)
+        # Verify backfilled Strategy 8 points (2026-12-18..2026-12-31) are all finite positive
         m_data = re.search(r"const DATA = (\{.*\});", js_code)
         self.assertIsNotNone(m_data)
         data_obj = json.loads(m_data.group(1))
         eq_pts = (data_obj.get("multi_paper") or {}).get("equity_curve") or []
-        self.assertGreater(len(eq_pts), 0)
-        last_pt = eq_pts[-1]
-        if last_pt.get("date", "") <= "2026-12-31":
-            self.assertIsNone(last_pt.get("combo_ultra_equity"))
+        self.assertGreaterEqual(len(eq_pts), 10)
+        for pt_row in eq_pts:
+            for col in ("combo_ultra_equity", "m4_ultra_wf_equity", "hs300_ultra_equity"):
+                val = pt_row.get(col)
+                self.assertIsNotNone(val, f"{col} missing on {pt_row.get('date')}")
+                self.assertGreater(float(val), 90000.0, f"{col} invalid on {pt_row.get('date')}: {val}")
+        self.assertEqual(((data_obj.get("strategy8") or {}).get("live") or {}).get("signal_date"), "2026-12-31")
         self.assertNotIn("NaN", json.dumps(data_obj.get("strategy8") or {}))
 
         # JS syntax check via node --check (if node available)
@@ -574,6 +577,22 @@ class TestStrategy8Ultra(unittest.TestCase):
             self.assertIn("s15_dividend", out["summary_by_strat"])
             issue_comps = [it.get("component") for it in (out.get("data_health") or {}).get("issues", [])]
             self.assertIn("strategy8_model", issue_comps)
+
+    def test_08_etf_ex_dividend_credit_idempotent(self) -> None:
+        """_credit_etf_dividends must credit tax-free sh511010 cash dividend once and be idempotent."""
+        gov_df = pd.read_csv(cfg.DATA_CACHE_DIR / f"{cfg.GOV5Y_ETF_CODE}.csv")
+        acct = pt._init_account(100000.0)
+        acct["cash"] = 1000.0
+        acct["positions"][cfg.GOV5Y_ETF_CODE] = {"shares": 300, "avg_cost": 142.013, "last_price": 140.799}
+        notes_1 = pt._credit_etf_dividends(acct, "2026-12-22", "2026-12-21", {cfg.GOV5Y_ETF_CODE: gov_df})
+        self.assertEqual(len(notes_1), 1)
+        self.assertIn("免税", notes_1[0])
+        # 141.922 * (147.298 / 147.313) - 140.799 ≈ 1.1085 RMB/share -> ~332.55 RMB
+        self.assertAlmostEqual(float(acct["cash"]) - 1000.0, 332.56, delta=0.10)
+        cash_after_first = float(acct["cash"])
+        notes_2 = pt._credit_etf_dividends(acct, "2026-12-22", "2026-12-21", {cfg.GOV5Y_ETF_CODE: gov_df})
+        self.assertEqual(notes_2, [])
+        self.assertEqual(float(acct["cash"]), cash_after_first)
 
 
 if __name__ == "__main__":

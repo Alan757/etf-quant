@@ -253,6 +253,50 @@ def _credit_stock_dividends(
     return notes
 
 
+def _credit_etf_dividends(
+    acct: dict[str, Any],
+    trade_date: str,
+    prev_run_date: str,
+    etf_dfs: dict[str, pd.DataFrame | None],
+) -> list[str]:
+    """Automatically credit tax-free cash dividends for held ETFs (e.g. sh511010) on ex-dividend dates."""
+    if not prev_run_date or not trade_date or prev_run_date >= trade_date:
+        return []
+    credited_keys: list[str] = acct.setdefault("credited_dividends", [])
+    notes: list[str] = []
+    for code, pos in list(acct.get("positions", {}).items()):
+        shares = int(pos.get("shares", 0))
+        if shares <= 0 or not _is_etf_code(code):
+            continue
+        df = etf_dfs.get(code)
+        if df is None or df.empty or not all(col in df.columns for col in ("date", "raw_close", "close")):
+            continue
+        try:
+            work = df[["date", "raw_close", "close"]].copy()
+            work["date"] = work["date"].astype(str).str[:10]
+            work = work.drop_duplicates(subset=["date"], keep="last").set_index("date")
+            if prev_run_date not in work.index or trade_date not in work.index:
+                continue
+            prev_raw = float(work.loc[prev_run_date, "raw_close"])
+            cur_raw = float(work.loc[trade_date, "raw_close"])
+            prev_hfq = float(work.loc[prev_run_date, "close"])
+            cur_hfq = float(work.loc[trade_date, "close"])
+            if not all(np.isfinite(x) and x > 0.0 for x in (prev_raw, cur_raw, prev_hfq, cur_hfq)):
+                continue
+            hfq_ret = cur_hfq / prev_hfq - 1.0
+            raw_ret = cur_raw / prev_raw - 1.0
+            dps = prev_raw * (cur_hfq / prev_hfq) - cur_raw
+            key = f"etf_div:{code}:{trade_date}"
+            if dps >= 0.05 and abs(hfq_ret - raw_ret) >= 0.003 and key not in credited_keys:
+                amt = round(shares * dps, 2)
+                acct["cash"] = round(float(acct["cash"]) + amt, 2)
+                credited_keys.append(key)
+                notes.append(f"{_etf_name(code)}现金分红+{amt:.2f}元(免税,{trade_date})")
+        except Exception as exc:
+            print(f"Warning: ETF dividend credit check failed for {code}: {exc}")
+    return notes
+
+
 def _calc_commission(amount: float) -> float:
     return round(max(amount * COMMISSION_RATE, MIN_COMMISSION_RMB), 2)
 
@@ -1231,6 +1275,10 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
             )
             gov_df = None
 
+        etf_dfs_s8: dict[str, pd.DataFrame | None] = {GOV5Y_ETF_CODE: gov_df} if gov_df is not None else {}
+        m4u_div_notes = _credit_etf_dividends(m4u_acct, trade_date, prev_run_date, etf_dfs_s8)
+        hsu_etf_div_notes = _credit_etf_dividends(hsu_acct, trade_date, prev_run_date, etf_dfs_s8)
+
         m4u_res = generate_m4_ultra_wedfri_signal(
             panel,
             gov_df if gov_live_quote is not None else None,
@@ -1241,6 +1289,8 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         w_m4u = dict(m4u_res["weights"])
         m4u_reg = str(m4u_res["regime"])
         m4u_reason = str(m4u_res["reason"])
+        if m4u_div_notes:
+            m4u_reason += " | " + "、".join(m4u_div_notes)
         m4u_prev_w = m4u_acct.get("last_target_weights") or {}
         m4u_target_changed = any(
             abs(float(w_m4u.get(k, 0.0)) - float(m4u_prev_w.get(k, 0.0))) > 1e-4
@@ -1264,8 +1314,8 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         w_hsu = dict(hsu_res["weights"])
         hsu_reg = str(hsu_res["regime"])
         hsu_reason = str(hsu_res["reason"])
-        if hsu_div_notes:
-            hsu_reason += " | " + "、".join(hsu_div_notes)
+        if hsu_div_notes or hsu_etf_div_notes:
+            hsu_reason += " | " + "、".join(hsu_div_notes + hsu_etf_div_notes)
         hsu_allow_trade = bool(hsu_res["ok"]) and ((not hsu_acct.get("positions")) or bool(hsu_res["allow_trade"]))
         hsu_shield_or_event = bool(hsu_res["shield_or_event"])
         hsu_gov_only_switch = bool(hsu_res.get("gov_only_switch", False))
@@ -1396,7 +1446,7 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
             is_stock=is_stk,
             allow_trade=allow_tr,
             greedy_fill=is_stk,
-            default_buy_date=(trade_date if sid == "hs300_ultra" else (state.get("start_date") or "2026-12-18")),
+            default_buy_date=(state.get("start_date") or "2026-12-18"),
             micro_rebal_min_rmb=micro_rmb,
             micro_rebal_ratio=micro_ratio,
             frozen_codes=_frozen_for_acct,
