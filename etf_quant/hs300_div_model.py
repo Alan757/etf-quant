@@ -1298,7 +1298,6 @@ def run_hs300_div_cycle(
         if "symbol" in comb.columns:
             comb["symbol"] = comb["symbol"].astype(str).str.strip().str.zfill(6)
         comb.to_csv(HS300_HISTORY_PATH, index=False)
-        render_hs300_html_page(live)
 
     return {
         "status": "EXECUTED",

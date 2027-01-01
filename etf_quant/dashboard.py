@@ -479,7 +479,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>A股低频量化 · 八大策略实盘追踪（含主力策略⑧中频错峰Ultra）</title>
+  <title>A股量化双方案实盘追踪看板 · 🚀⑦ 低频双核 vs 💎⑧ 中频错峰</title>
   <style>
     :root {
       --bg: #0b111e;
@@ -527,6 +527,34 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
       gap: 12px; margin-bottom: 16px;
     }
+    .kpi-grid-2 {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px; margin-bottom: 12px;
+    }
+    .kpi-grid-4 {
+      display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 10px; margin-bottom: 14px;
+    }
+    .hero-compare-grid {
+      display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px; margin-bottom: 14px;
+    }
+    .hero-cmp-card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+      padding: 13px 15px; box-shadow: 0 4px 18px rgba(0,0,0,0.22);
+    }
+    .hero-cmp-card.s7 { border-top: 3px solid #a855f7; background: linear-gradient(180deg, rgba(168,85,247,0.10) 0%, var(--card) 60%); }
+    .hero-cmp-card.s8 { border-top: 3px solid #14b8a6; background: linear-gradient(180deg, rgba(20,184,166,0.12) 0%, var(--card) 60%); }
+    .sub-tabs {
+      display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 14px;
+      padding: 6px; background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+    }
+    .sub-tab-btn {
+      background: transparent; color: var(--muted); border: 1px solid transparent;
+      padding: 6px 13px; border-radius: 7px; cursor: pointer; font-size: 0.84rem; font-weight: 600;
+    }
+    .sub-tab-btn:hover { color: var(--text); background: var(--card-2); }
+    .sub-tab-btn.active { background: var(--card-2); color: #f8fafc; border-color: var(--blue); }
     .card {
       background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px;
       margin-bottom: 16px; box-shadow: 0 4px 18px rgba(0, 0, 0, 0.22);
@@ -650,11 +678,15 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     .guide-pc-box.pro { border-left: 3px solid #22c55e; }
     .guide-pc-box.con { border-left: 3px solid #f59e0b; }
     .pill-sm { display: inline-block; padding: 2px 7px; border-radius: 999px; color: #fff; font-size: 0.73rem; font-weight: 700; white-space: nowrap; }
+    @media (max-width: 960px) {
+      .kpi-grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
     @media (max-width: 720px) {
       body { padding: 10px; }
       .title { font-size: 1.12rem; }
       .tab-btn { padding: 6px 11px; font-size: 0.8rem; }
       .kpi-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+      .kpi-grid-2, .kpi-grid-4, .hero-compare-grid { grid-template-columns: 1fr; }
       .guide-grid { grid-template-columns: 1fr; }
       .guide-card.g-combo { grid-column: auto; }
       .guide-proscons { grid-template-columns: 1fr; }
@@ -667,25 +699,34 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
 <div class="container">
   <div class="header">
     <div>
-      <div class="title">A股低频量化 · 八大策略实盘追踪与白话详解看板</div>
+      <div class="title">A股量化双方案实盘追踪看板 · 🚀⑦ 低频双核 vs 💎⑧ 中频错峰</div>
       <div class="subtitle" id="sub-meta">加载中...</div>
     </div>
     <div id="regime-badge"></div>
   </div>
 
   <div class="tabs">
-    <button class="tab-btn active" data-tab="paper" onclick="switchTab('paper', this)">📈 八策略实盘总览</button>
-    <button class="tab-btn" data-tab="ultra8" onclick="switchTab('ultra8', this)">💎 策略⑧ 中频错峰(Ultra)</button>
-    <button class="tab-btn" data-tab="guide" onclick="switchTab('guide', this)">📖 白话详解与三周期对比</button>
-    <button class="tab-btn" data-tab="ah" onclick="switchTab('ah', this)">🌏 策略④ 原生高股息(静态20)</button>
-    <button class="tab-btn" data-tab="hs300" onclick="switchTab('hs300', this)">🚀 策略⑥ 沪深300高股息(Pro)</button>
-    <button class="tab-btn" data-tab="allweather" onclick="switchTab('allweather', this)">🌐 全天候 M1/M4</button>
-    <button class="tab-btn" data-tab="dividend" onclick="switchTab('dividend', this)">💎 红利 S15</button>
+    <button class="tab-btn active" data-tab="paper" onclick="switchTab('paper', this)">📊 实盘追踪</button>
+    <button class="tab-btn" data-tab="ultra8" onclick="switchTab('ultra8', this)">⚖️ 双方案对比 (⑦低频 vs ⑧中频)</button>
+    <button class="tab-btn" data-tab="hs300" onclick="switchTab('hs300', this)">🧩 底层双腿透视</button>
+    <button class="tab-btn" data-tab="guide" onclick="switchTab('guide', this)">📖 使用手册与风控</button>
+    <button class="tab-btn" data-tab="archive" onclick="switchTab('archive', this)">🔭 观察池 ①③④⑤</button>
   </div>
 
-  <!-- TAB 1: 100K MULTI-STRATEGY PAPER TRADING -->
+  <!-- TAB 1: DUAL-FLAGSHIP LIVE PAPER TRADING -->
   <div id="tab-paper">
-    <div class="kpi-grid" id="paper-kpis"></div>
+    <div id="paper-kpis">
+      <div style="font-size:0.78rem;color:#94a3b8;font-weight:700;margin-bottom:6px;letter-spacing:0.3px;">🏆 主力双方案（50/50 合成曲线 · 同起点各 100,000 元）</div>
+      <div class="kpi-grid-2" id="paper-kpis-main"></div>
+      <div style="font-size:0.76rem;color:#94a3b8;font-weight:600;margin:2px 0 6px 0;">🧩 主力底层 4 个实盘交易账户（组成 ⑧ 与 ⑦）</div>
+      <div class="kpi-grid-4" id="paper-kpis-legs"></div>
+    </div>
+    <details class="card drawer-card" id="paper-observer-kpis" style="margin-bottom:14px;">
+      <summary>🔭 观察池账户（⭐⑤ 经典双核 + ① M1 / ③ S15 / ④ 静态20 · 正常追踪与邮件播报）</summary>
+      <div class="drawer-body">
+        <div class="kpi-grid-4" id="paper-kpis-obs" style="margin-bottom:0;"></div>
+      </div>
+    </details>
     <div class="signal-box" id="signal-box"></div>
     <div id="entry-idx-live-card"></div>
     <div id="entry-idx-live-drawer" class="card hidden" style="margin-top:-10px;border-top:1px dashed var(--border);border-top-left-radius:0;border-top-right-radius:0;">
@@ -698,7 +739,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:0.73rem;color:var(--muted);">
           <span><i class="legend-dot" style="background:linear-gradient(90deg,#ef4444,#f59e0b,#38bdf8,#22c55e)"></i>评分主线</span>
           <span><span style="display:inline-block;width:14px;height:0;border-top:2px dashed #a78bfa;margin-right:4px;vertical-align:middle;"></span>策略⑦增长(虚线)</span>
-          <button type="button" class="small-btn" onclick="switchTab('guide')">完整验真 ↗</button>
+          <button type="button" class="small-btn" onclick="switchTab('ultra8')">完整验真 ↗</button>
         </div>
       </div>
       <div id="live-ei-stats" style="display:flex;gap:12px;flex-wrap:wrap;font-size:0.75rem;color:#cbd5e1;margin-bottom:6px;"></div>
@@ -710,13 +751,14 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
 
     <div class="card">
       <div class="card-head">
-        <div class="card-title">八大策略实盘收益曲线（同起点各 100,000 元 · 含💎⑧中频错峰Ultra / ⭐⑤ / 🚀⑦ vs 五大基准）</div>
+        <div class="card-title">实盘净值走势对比（默认聚焦 💎⑧ 中频错峰 vs 🚀⑦ 低频双核 · 100,000 元同起点）</div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <div class="win-tabs">
-            <button type="button" class="win-btn active" id="mp-view-all" onclick="setMpView('all')">全部策略</button>
-            <button type="button" class="win-btn" id="mp-view-u8legs" onclick="setMpView('u8_legs')">⑧ vs ⑦ 含双腿</button>
+            <button type="button" class="win-btn active" id="mp-view-dual" onclick="setMpView('dual_main')">双主力 (⑧ vs ⑦)</button>
+            <button type="button" class="win-btn" id="mp-view-u8legs" onclick="setMpView('u8_legs')">含双腿 (⑧ vs ⑦)</button>
             <button type="button" class="win-btn" id="mp-view-etf" onclick="setMpView('etf_leg')">ETF腿 (⑧ vs ②)</button>
             <button type="button" class="win-btn" id="mp-view-stock" onclick="setMpView('stock_leg')">股票腿 (⑧ vs ⑥)</button>
+            <button type="button" class="win-btn" id="mp-view-all" onclick="setMpView('all')">全部8策略</button>
           </div>
           <button class="small-btn active" id="mp-btn-bench" onclick="toggleMpBench()">显示/隐藏基准</button>
         </div>
@@ -730,19 +772,22 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
 
     <div class="card">
       <div class="card-head">
-        <div class="card-title">当前七个交易账户持仓明细 <span style="font-size:0.75rem;font-weight:400;color:var(--muted);">（策略⑤/⑦/⑧ 为纯加权合成曲线，无独立持仓；附 1 万元等比参考）</span></div>
+        <div class="card-title">当前账户持仓明细 <span style="font-size:0.75rem;font-weight:400;color:var(--muted);">（默认显示 ⑦/⑧ 底层 4 账户；合成曲线无独立持仓；附 1 万元等比参考）</span></div>
         <div>
           <label style="font-size:0.8rem;color:var(--muted);margin-right:6px;">筛选策略:</label>
           <select id="mp-hold-filter" onchange="renderMpHoldings()" style="background:var(--card-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:0.82rem;">
-            <option value="all">全部 7 个交易账户</option>
+            <option value="dual_main" selected>🏆 主力双方案底层 4 账户 (⑧+⑦)</option>
             <option value="u8_both">💎 策略⑧ 中频错峰双腿 (ETF+股票)</option>
+            <option value="s7_both">🚀 策略⑦ 低频双核双腿 (②+⑥)</option>
             <option value="m4_ultra_wf">💎 ⑧-ETF腿 M4-Ultra中频错峰</option>
             <option value="hs300_ultra">💎 ⑧-股票腿 HS300-Ultra</option>
-            <option value="m1_daily">① 日频冠军 M1</option>
             <option value="m4_weekly">② 周频冠军 M4</option>
+            <option value="hs300_div20">⑥ 沪深300高股息 Top4(Pro)</option>
+            <option value="obs_only">🔭 仅观察池账户 (①/③/④)</option>
+            <option value="all">全部 7 个交易账户</option>
+            <option value="m1_daily">① 日频冠军 M1</option>
             <option value="s15_dividend">③ 红利冠军 S15</option>
             <option value="ah_div20">④ 原生高股息 Top4(双护盾)</option>
-            <option value="hs300_div20">⑥ 沪深300高股息 Top4(Pro)</option>
           </select>
         </div>
       </div>
@@ -751,7 +796,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
 
     <div class="card">
       <div class="card-head">
-        <div class="card-title">每次操作记录（7 个交易账户买卖明细、成交价、佣金/印花税与已实现盈亏）</div>
+        <div class="card-title">操作记录（默认聚焦 ⑦/⑧ 底层 4 账户 · 含成交价、佣金/印花税与已实现盈亏）</div>
         <div class="filter-bar">
           <select id="mp-trade-action" onchange="mpTradePage=1;renderMpTrades()" style="background:var(--card-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:0.82rem;">
             <option value="all">全部买卖</option>
@@ -759,15 +804,18 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
             <option value="SELL">仅卖出</option>
           </select>
           <select id="mp-trade-filter" onchange="mpTradePage=1;renderMpTrades()" style="background:var(--card-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:0.82rem;">
-            <option value="all">全部 7 个交易账户</option>
+            <option value="dual_main" selected>🏆 主力双方案底层 4 账户 (⑧+⑦)</option>
             <option value="u8_both">💎 策略⑧ 中频错峰双腿 (ETF+股票)</option>
+            <option value="s7_both">🚀 策略⑦ 低频双核双腿 (②+⑥)</option>
             <option value="m4_ultra_wf">💎 ⑧-ETF腿 M4-Ultra中频错峰</option>
             <option value="hs300_ultra">💎 ⑧-股票腿 HS300-Ultra</option>
-            <option value="m1_daily">① 日频冠军 M1</option>
             <option value="m4_weekly">② 周频冠军 M4</option>
+            <option value="hs300_div20">⑥ 沪深300高股息 Top4(Pro)</option>
+            <option value="obs_only">🔭 仅观察池账户 (①/③/④)</option>
+            <option value="all">全部 7 个交易账户</option>
+            <option value="m1_daily">① 日频冠军 M1</option>
             <option value="s15_dividend">③ 红利冠军 S15</option>
             <option value="ah_div20">④ 原生高股息 Top4(双护盾)</option>
-            <option value="hs300_div20">⑥ 沪深300高股息 Top4(Pro)</option>
           </select>
           <select id="mp-trade-size" onchange="mpTradePage=1;renderMpTrades()" style="background:var(--card-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:0.82rem;">
             <option value="10">10 条/页</option>
@@ -786,15 +834,18 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
         <div class="filter-bar">
           <label class="chk-pill"><input type="checkbox" id="mp-dec-rebal-only" onchange="mpDecPage=1;renderMpDecisions()"> 仅看调仓日</label>
           <select id="mp-dec-filter" onchange="mpDecPage=1;renderMpDecisions()" style="background:var(--card-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:0.82rem;">
-            <option value="all">全部 7 个交易账户</option>
+            <option value="dual_main" selected>🏆 主力双方案底层 4 账户 (⑧+⑦)</option>
             <option value="u8_both">💎 策略⑧ 中频错峰双腿 (ETF+股票)</option>
+            <option value="s7_both">🚀 策略⑦ 低频双核双腿 (②+⑥)</option>
             <option value="m4_ultra_wf">💎 ⑧-ETF腿 M4-Ultra中频错峰</option>
             <option value="hs300_ultra">💎 ⑧-股票腿 HS300-Ultra</option>
-            <option value="m1_daily">① 日频冠军 M1</option>
             <option value="m4_weekly">② 周频冠军 M4</option>
+            <option value="hs300_div20">⑥ 沪深300高股息 Top4(Pro)</option>
+            <option value="obs_only">🔭 仅观察池账户 (①/③/④)</option>
+            <option value="all">全部 7 个交易账户</option>
+            <option value="m1_daily">① 日频冠军 M1</option>
             <option value="s15_dividend">③ 红利冠军 S15</option>
             <option value="ah_div20">④ 原生高股息 Top4(双护盾)</option>
-            <option value="hs300_div20">⑥ 沪深300高股息 Top4(Pro)</option>
           </select>
           <select id="mp-dec-size" onchange="mpDecPage=1;renderMpDecisions()" style="background:var(--card-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:0.82rem;">
             <option value="10">10 条/页</option>
@@ -816,8 +867,33 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     </details>
   </div>
 
-  <!-- TAB 2: DEDICATED STRATEGY 8 — ULTRA WED+FRI STAGGERED 50/50 -->
+  <!-- TAB 2: DUAL-FLAGSHIP COMPARISON — LOW-FREQ ⑦ vs MID-FREQ ⑧ -->
   <div id="tab-ultra8" class="hidden">
+    <div class="hero-compare-grid">
+      <div class="hero-cmp-card s7">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+          <div style="font-size:1.0rem;font-weight:700;color:#e9d5ff;">🚀⑦ 低频双核 Pro（最省心方案）</div>
+          <span class="guide-tag" style="color:#d8b4fe;border-color:rgba(168,85,247,0.45);">每周仅周五看 1 次</span>
+        </div>
+        <div style="font-size:0.81rem;color:#cbd5e1;line-height:1.6;">
+          • <b>构成</b>：50% ② 周频冠军 M4（2%防碎单） + 50% ⑥ HS300-Pro（纯现金无债）<br/>
+          • <b>适合谁</b>：上班没空盯盘、追求极简操作、一周只看周五尾盘一次的投资者<br/>
+          • <b>19年参考</b>：年化 <b>+19.10%</b> · 最大回撤 <b>-12.66%</b> · 夏普 <b>1.40</b> · 最长水下 <b>363 天</b>
+        </div>
+      </div>
+      <div class="hero-cmp-card s8">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+          <div style="font-size:1.0rem;font-weight:700;color:#99f6e4;">💎⑧ 中频错峰 Ultra（旗舰优选）</div>
+          <span class="guide-tag" style="color:#5eead4;border-color:rgba(20,184,166,0.5);">周三 / 周五错峰看盘</span>
+        </div>
+        <div style="font-size:0.81rem;color:#cbd5e1;line-height:1.6;">
+          • <b>构成</b>：50% ⑧-ETF腿（核周五+卫三五·6%防碎单+满额美金） + 50% ⑧-股票腿（Score/vol60）<br/>
+          • <b>适合谁</b>：愿意周三多看一次盘，换取更浅回撤、更低深套率与更快解套体验的投资者<br/>
+          • <b>19年参考</b>：年化 <b>+19.15%</b> · 最大回撤 <b>-11.50%</b> · 夏普 <b>1.44</b> · 最长水下 <b>282 天</b>
+        </div>
+      </div>
+    </div>
+
     <div class="kpi-grid" id="u8-kpis"></div>
     <div class="signal-box" id="u8-summary-box" style="border-left-color:#14b8a6;">加载中...</div>
 
@@ -867,15 +943,15 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
           <li><b>为什么已剔除 5 年国债(511010)？</b>：经 5 项双向消融检验，股票腿 511010 在近 9 年样本外几乎无效且略拖回撤，ETF 腿 511010 则引入久期波动与 <code>1.41 万/手</code> 单手门槛；<b>彻底去掉 511010 后，ETF 腿回归原版短融(511360)、股票腿回归纯现金</b>，近 8 年和样本外最大回撤反而更浅。</li>
           <li><b>核周五+卫三五中频错峰 + 6% 防碎单（反过拟合优选）</b>：ETF腿年均看盘 <code>103.6</code> 天、实际动仓 <code>71.3</code> 天（较旧 2×5d·5% 阻尼少 <code>29.2</code> 笔/年、<code>222.5 → 193.3</code> 笔；双边总换手 <code>35.1x → 34.3x</code>）；在累计 90 组试验下 <code>ΔCalmar WRC p=0.078</code>、<b>4/5 历史时代胜出</b>；已淘汰窄脊 <code>EvClk</code>、<code>VolGate</code> 与小资金买不全整手的 <code>2×20d</code>。</li>
           <li><b>全周期帕累托改进 + 25 路径抗运气核验</b>：剔除长债后，<code>8y / 12.5y / 19y / OOS</code> 四个核心窗口年化、回撤、夏普全面占优⑦，全周 25 路径与双倍滑点+T+1 压测全部胜出。</li>
-          <li><b>500 轮防呆与容灾隔离</b>：内置 <b>0 同日反手卖买、0 负现金、0 账务偏差</b> 守卫，独立 <code>try/except</code> 隔离确保绝不影响策略①–⑦。</li>
+          <li><b>500 轮防呆与容灾隔离</b>：内置 <b>0 同日反手卖买、0 负现金、0 账务偏差</b> 守卫，独立 <code>try/except</code> 隔离确保绝不影响其他策略。</li>
         </ul>
       </div>
     </div>
 
     <div class="card">
       <div class="card-head">
-        <div class="card-title">⚖️ 关键数据正面对比：🚀⑦ 双核Pro vs 💎⑧ 中频错峰Ultra（差值 Δ 一目了然）</div>
-        <span style="font-size:0.75rem;color:#94a3b8;">5 调仓相位中位数 · 与 Tab 2 同口径</span>
+        <div class="card-title">⚖️ 关键数据正面对比：🚀⑦ 低频双核Pro vs 💎⑧ 中频错峰Ultra（差值 Δ 一目了然）</div>
+        <span style="font-size:0.75rem;color:#94a3b8;">5 调仓相位中位数 · 同口径对决</span>
       </div>
       <div id="u8-freq-tradeoff-box" style="margin-bottom:12px;"></div>
       <div class="table-wrap" id="u8-vs7-delta-table"></div>
@@ -899,21 +975,6 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       </div>
     </div>
 
-    <div class="two-col">
-      <div class="card">
-        <div class="card-head">
-          <div class="card-title">🌐 ⑧-ETF腿：周三/周五双轨信号合并透视</div>
-        </div>
-        <div class="table-wrap" id="u8-etf-merge-table"></div>
-      </div>
-      <div class="card">
-        <div class="card-head">
-          <div class="card-title">📊 ⑧-股票腿：Top 4 权重对比（⑥ 1/vol60 vs ⑧ Score/vol60）</div>
-        </div>
-        <div class="table-wrap" id="u8-stock-cmp-table"></div>
-      </div>
-    </div>
-
     <div class="card">
       <div class="card-head">
         <div class="card-title">一、19年/12.5年/8年/IS/OOS 五周期核心指标对比（5 调仓相位中位数，含最差相位）</div>
@@ -927,7 +988,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       </div>
       <div class="table-wrap" id="u8-metrics-table"></div>
       <div class="cmp-note" style="margin-top:8px;">
-        口径说明：与网页「白话详解与三周期对比」同口径（FIFO 红利税 + 15bps 股票成本 + 5bps ETF 成本 + ⑥ 闲钱 2.2% 基准计息；<b>已剔除 511010 长债</b>，ETF 腿防守用原版短融 <code>511360</code>，股票腿防守用纯现金）。<code>[ ]</code> 内为 5 个调仓相位最差值。
+        口径说明：FIFO 红利税 + 15bps 股票成本 + 5bps ETF 成本 + ⑥ 闲钱 2.2% 基准计息；<b>已剔除 511010 长债</b>，ETF 腿防守用原版短融 <code>511360</code>，股票腿防守用纯现金。<code>[ ]</code> 内为 5 个调仓相位最差值。
       </div>
     </div>
 
@@ -964,73 +1025,6 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       </div>
     </div>
 
-    <div class="two-col">
-      <div class="card">
-        <div class="card-head"><div class="card-title">四、实盘操作频率对比（近 8 年 2019–2026 年均实测）</div></div>
-        <div class="table-wrap" id="u8-ops-table"></div>
-      </div>
-      <div class="card">
-        <div class="card-head"><div class="card-title">五、四大反过拟合魔鬼压测（检验全面占优）</div></div>
-        <div class="table-wrap" id="u8-stress-table"></div>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card-head"><div class="card-title">六、19 年逐年收益与年内最大回撤对账（2008–2026 · 5 相位中位数）</div></div>
-      <div class="table-wrap" id="u8-years-table"></div>
-    </div>
-  </div>
-
-  <!-- TAB 2: PLAIN-LANGUAGE & DETAILED 7-STRATEGY GUIDE -->
-  <div id="tab-guide" class="hidden">
-    <div class="signal-box" style="border-left-color:#14b8a6;">
-      <b>一句话分工：</b>💎<b>⑧ 双核 Ultra 中频错峰 50/50</b> 为最新主力旗舰（纯结构三核无长债：核周五+卫三五中频错峰 + 6%防碎单 + 满额美金双核 + Score/vol60，19 年 <b>+19.15% / -11.50% / 最长水下 282 天</b>，近 8 年 <b>+26.23% / -10.83%</b>，<a href="javascript:void(0)" onclick="switchTab('ultra8')" style="color:#5eead4;font-weight:700;text-decoration:none;">查看大白话对比与专页 ↗</a>）。①–③ 为场内 ETF 策略（<b>1 万起</b>），其中 <b>② 已升级周频锁仓 + 2% 防碎单</b>；④ 为静态20龙头双护盾，<b>⑥ 为沪深300动态20 (Pro · P1回撤刹车 + 22/16%急杀熔断 · 纯现金无债)</b>；<b>⭐⑤ 双核 50/50</b> = ② + ④，<b>🚀⑦ 双核 Pro 50/50</b> = ② + ⑥。
-    </div>
-
-    <div class="picker-grid">
-      <div class="picker-box" style="border-left-color:#14b8a6;background:rgba(20,184,166,0.10);">
-        <div class="picker-lbl">🧭 3 秒对号入座 · 最新主力旗舰</div>
-        <div class="picker-val">💎⑧ 双核 Ultra 中频错峰 50/50</div>
-        <div class="picker-sub">最新主力旗舰 · 19年 +19.15% / -11.50% / 夏普1.44 / 最长水下282天</div>
-      </div>
-      <div class="picker-box" style="border-left-color:#a855f7;background:rgba(168,85,247,0.08);">
-        <div class="picker-lbl">🧭 3 秒对号入座 · 一周仅看周五一次最省心</div>
-        <div class="picker-val">🚀⑦ 双核 Pro / ⭐⑤ 经典双核</div>
-        <div class="picker-sub">一周仅看周五一次最省心 · ⑦ 19年 +19.1% / -12.7%（夏普1.40）</div>
-      </div>
-      <div class="picker-box pk-easy">
-        <div class="picker-lbl">🧭 3 秒对号入座 · 1 万元极简入门</div>
-        <div class="picker-val">② 周频 M4 / ③ 红利 S15</div>
-        <div class="picker-sub">场内 ETF 门槛低、一周或数天看一次最省心</div>
-      </div>
-      <div class="picker-box pk-div">
-        <div class="picker-lbl">🧭 3 秒对号入座 · 纯 A 股高息蓝筹</div>
-        <div class="picker-val">④ 静态20 / ⑥ 沪深300动态20</div>
-        <div class="picker-sub">④ 3–5万起，⑥ 5–10万推荐，一月轮换一次</div>
-      </div>
-    </div>
-
-    <div class="card">
-      <div class="card-head">
-        <div class="card-title">一、一张表看懂八大策略（定位 / 频率 / 多周期历史表现 / 当前最新持仓）</div>
-        <div class="legend" style="font-size:0.76rem;">各策略均已明确标注回测起止窗口，仅供参考，不代表未来收益</div>
-      </div>
-      <div class="table-wrap" id="guide-overview-table"></div>
-    </div>
-
-    <div class="card">
-      <div class="card-head">
-        <div class="card-title">一·附：核心策略 ② / ④ / ⑥ / ⭐⑤ / 🚀⑦ / 💎⑧ vs 纳指 · 多周期完整对比（含修复天数 &amp; 被套天数）</div>
-        <div class="win-tabs">
-          <button type="button" class="win-btn" id="cmp-btn-8y" onclick="setCoreCmpWin('8y')">近 8 年 (2019–2026)</button>
-          <button type="button" class="win-btn active" id="cmp-btn-12y" onclick="setCoreCmpWin('12y')">12.5 年真实场内 (2014–2026)</button>
-          <button type="button" class="win-btn" id="cmp-btn-19y" onclick="setCoreCmpWin('19y')">19 年超长压力 (2008–2026)</button>
-        </div>
-      </div>
-      <div class="table-wrap" id="core-compare-table"></div>
-      <div class="cmp-note" id="core-compare-note"></div>
-    </div>
-
     <div class="card">
       <div class="card-head" style="gap:10px;flex-wrap:wrap;">
         <div class="win-tabs" id="gviz-mode-tabs">
@@ -1046,7 +1040,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
         </div>
       </div>
       <div style="font-size:0.75rem;color:#94a3b8;margin-bottom:8px;">
-        说明：以下 4 项图表均已支持一键切换 <b>💎⑧ 中频错峰 Ultra</b> 与 <b>🚀⑦ 双核 Pro</b>（入市评分共用最准的 ⑦ 通用温度计，下方成绩单与本卡 3 项结构/收益贡献图均可切换）；策略⑧ 19 年净值/回撤与实盘双腿对比请看顶部「<a href="javascript:void(0)" onclick="switchTab('ultra8')" style="color:#5eead4;font-weight:700;text-decoration:none;">💎 策略⑧</a>」专页。
+        说明：以下 4 项 19 年透视曲线均支持一键切换 <b>💎⑧ 中频错峰 Ultra</b> 与 <b>🚀⑦ 双核 Pro</b>（入市评分共用最准的 ⑦ 通用温度计，下方分档成绩单与本卡 3 项结构/收益贡献图均可切换）。
       </div>
 
       <div id="gviz-panel-entry">
@@ -1139,8 +1133,8 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       </div>
     </div>
 
-    <details class="card drawer-card" open>
-      <summary>📊 二·附：双核 ⑦/⑧ 通用推荐入市指数 · 持股体验分档成绩单与防踏空实测（点击可折叠）</summary>
+    <details class="card drawer-card">
+      <summary>📊 二·附：双核 ⑦/⑧ 通用推荐入市指数 · 持股体验分档成绩单与防踏空实测</summary>
       <div class="drawer-body">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -1167,103 +1161,73 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       </div>
     </details>
 
-    <div class="guide-grid" id="guide-cards"></div>
-
-    <div class="card">
-      <div class="card-head"><div class="card-title">三、日常怎么跟单与看邮件（八策略协同使用手册）</div></div>
-      <div class="two-col" style="font-size:0.84rem;color:#cbd5e1;">
-        <div class="guide-pc-box pro">
-          <div style="font-weight:700;color:#86efac;margin-bottom:5px;">📬 什么时候会给你发邮件？（统一 1 封，不刷屏）</div>
-          <ul class="guide-list">
-            <li><b>主力组合与单策略发生调仓</b>（<b>⑧-ETF腿（核周五+卫三五·6%防碎单）、⑧-股票腿（HS300-Ultra）</b>及 ① M1 / ② M4 / ③ S15 任一有成交）：当天立即发信，含操作前后仓位与 10万 / 1万参考金额。</li>
-            <li><b>高股息 Top4 触发风控或月度信号</b>（④ / ⑥ / ⑧-股票腿 每 20 交易日月度换股、<b>MA120 广度护盾或 P1 回撤刹车切换</b>、<b>下行波动急杀熔断切换</b>、持仓<b>超涨减半</b>、或<b>基本面排雷清仓</b>）：当天立即发信。</li>
-            <li><b>三组双核 50/50 仓位失衡预警（⑧ / ⑦ / ⑤ · 55/45 温和提示 + 60/40 硬预警）</b>：任一双核配比处于 <b>55/45～60/40</b> 区间时，随周五周报或调仓邮件在正文最顶部顺带提示「接近 60/40，如有新资金可优先补弱腿」（不改标题、不额外发信）；突破 <b>60/40（±10%）</b>时邮件标题头与顶部横幅自动告警并建议调回 50/50。</li>
-            <li><b>每周五存活心跳</b>：即使本周没任何交易，周五也会发一封周报确认系统正常运行、汇总八策略（含 💎⑧ / 🚀⑦ / ⭐⑤ 双核 50/50 合成曲线）最新收益。</li>
-            <li><b>系统异常报警</b>：若脚本出现未预期报错（含策略⑧ 独立隔离异常），发送红色异常邮件提醒查看 GitHub Actions 日志。</li>
-          </ul>
+    <details class="card drawer-card" id="u8-deep-verify-drawer">
+      <summary>🔬 深度验证抽屉：操作频率实测 / 四大反过拟合压测 / 19 年逐年对账表</summary>
+      <div class="drawer-body">
+        <div class="two-col">
+          <div class="card" style="margin-bottom:12px;">
+            <div class="card-head"><div class="card-title">四、实盘操作频率对比（近 8 年 2019–2026 年均实测）</div></div>
+            <div class="table-wrap" id="u8-ops-table"></div>
+          </div>
+          <div class="card" style="margin-bottom:12px;">
+            <div class="card-head"><div class="card-title">五、四大反过拟合魔鬼压测（检验全面占优）</div></div>
+            <div class="table-wrap" id="u8-stress-table"></div>
+          </div>
         </div>
-        <div class="guide-pc-box con">
-          <div style="font-weight:700;color:#fcd34d;margin-bottom:5px;">⏱️ 收到邮件怎么下单？延迟怎么办？</div>
-          <ul class="guide-list">
-            <li><b>绿色横幅（15:00 前收到）</b>：尾盘准时信号，15:00 收盘前按接近买一 / 卖一限价单挂单即可。</li>
-            <li><b>红色横幅（15:00 后收到，GitHub 定时偶发延迟）</b>：不要急！下一交易日 <b>09:30 开盘集合竞价或开盘后 5 分钟内</b>补单，切勿盘中追高。</li>
-            <li><b>资金门槛提醒</b>：<b>ETF 策略（①–③）与 ⑧-ETF 腿 1 万元起、无长债门槛</b>（已剔除 <code>511010</code>）；<b>④ 静态20 建议 3 万–5 万起</b>；<b>⑥ 与 ⑧-股票腿 建议 5 万–10 万推荐</b>（余钱贪心凑整，个股持股未满 1 年需按梯度缴纳红利税）。</li>
-            <li><b>多源容灾 + 故障隔离</b>：高股息与策略⑧ 均已接入多级备用接口 + 缓存兜底，并与其它策略独立 <code>try/except</code> 隔离。</li>
-          </ul>
+        <div class="card" style="margin-bottom:0;">
+          <div class="card-head"><div class="card-title">六、19 年逐年收益与年内最大回撤对账（2008–2026 · 5 相位中位数）</div></div>
+          <div class="table-wrap" id="u8-years-table"></div>
         </div>
       </div>
-    </div>
+    </details>
   </div>
 
-  <!-- TAB 3: STRATEGY 4 — STATIC 20 HIGH-DIVIDEND TOP4 + DUAL SHIELD -->
-  <div id="tab-ah" class="hidden">
-    <div class="kpi-grid" id="ah-kpis"></div>
-    <div class="signal-box" id="ah-summary-box" style="border-left-color:#f59e0b;">加载中...</div>
-
-    <div class="card">
-      <div class="card-head">
-        <div class="card-title">一、A股高股息 20 龙头完整排位表（Top4 / Buf7 / Cap2 + 双护盾（MA120 广度半仓 + 20股池急杀熔断） · 月度20交易日）</div>
-        <a href="ah_signals.html" class="small-btn" style="text-decoration:none;">打开独立简版页面 ↗</a>
-      </div>
-      <div class="table-wrap" id="ah-signals-table"></div>
-    </div>
-
-    <div class="card">
-      <div class="card-head"><div class="card-title">二、严格因果回测（2019–2026，5组起始日偏移平均 · 真实含息与保守 hfq 双口径透明度）</div></div>
-      <div class="table-wrap" id="ah-perf-table"></div>
-      <div id="ah-years-wrap" style="margin-top:14px;"></div>
-      <div id="ah-offset-box" style="margin-top:10px;padding:8px 12px;background:var(--card-2);border-radius:6px;font-size:0.8rem;color:#cbd5e1;"></div>
-    </div>
-
+  <!-- TAB 3: UNDERLYING LEGS DEEP-DIVE (ETF MERGE + STOCK CMP + HS300 DYNAMIC 20) -->
+  <div id="tab-hs300" class="hidden">
+    <div style="font-size:0.8rem;color:#94a3b8;font-weight:700;margin-bottom:6px;">Part A · 双方案底层两腿实时信号透视（支撑 💎⑧ 中频错峰 &amp; 🚀⑦ 低频双核）</div>
     <div class="two-col">
       <div class="card">
-        <div class="card-head"><div class="card-title">三、消融 + ±20% 参数扰动 + 双倍成本(30bps)压力测试</div></div>
-        <div class="table-wrap" id="ah-stress-table"></div>
+        <div class="card-head">
+          <div class="card-title">🌐 ⑧-ETF腿：周三/周五双轨信号合并透视</div>
+        </div>
+        <div class="table-wrap" id="u8-etf-merge-table"></div>
       </div>
       <div class="card">
-        <div class="card-head"><div class="card-title">四、留一行业（Leave-One-Sector-Out）泛化审计</div></div>
-        <div class="table-wrap" id="ah-jk-table"></div>
+        <div class="card-head">
+          <div class="card-title">📊 ⑧-股票腿：Top 4 权重对比（⑥ 1/vol60 vs ⑧ Score/vol60）</div>
+        </div>
+        <div class="table-wrap" id="u8-stock-cmp-table"></div>
       </div>
     </div>
 
-    <div class="card">
-      <div class="card-head"><div class="card-title">说明：为什么没有纳入港股（及客观局限提示）</div></div>
-      <div style="font-size:0.83rem;color:#cbd5e1;line-height:1.65;">
-        • 按前期实测与需求，本模型已聚焦<b>纯 A 股 7 大行业 20 只高股息龙头</b>（电力公用 / 银行 / 煤炭 / 油气 / 通信 / 交运收租 / 消费家电），剔除了中小盘纺服/中药里容易出现一次性特殊分红“高息陷阱”的标的。<br/>
-        • <b>客观风险边界</b>：本策略为<b>高仓位 A 股权益策略</b>，极端熊市仍可能出现 -15%~-17% 左右回撤；历史 20 龙头池天然带有一定龙头幸存者红利，实盘预期建议参考“相对中证红利全收益指数 (H00922) 稳步创造 <b>+4%~+6% 年化超额</b>”，而非直接外推绝对回测年化。
-      </div>
-    </div>
-  </div>
-
-  <!-- TAB 4: DEDICATED STRATEGY 6 — HS300 DYNAMIC 20 HIGH-DIVIDEND TOP4 (PRO) -->
-  <div id="tab-hs300" class="hidden">
+    <div style="font-size:0.8rem;color:#94a3b8;font-weight:700;margin:8px 0 6px 0;">Part B · 股票腿母池：沪深300高股息 Top20 动态池与 19 年税后验真（⑥ / ⑧-股票腿共用）</div>
     <div class="kpi-grid" id="hs300-kpis"></div>
     <div class="signal-box" id="hs300-summary-box" style="border-left-color:#06b6d4;">加载中...</div>
     <div id="hs300-board-fallback"></div>
 
     <div class="guide-card g-hs300" style="margin-bottom:16px;">
       <div class="guide-title">
-        <span>🚀 用大白话看懂策略⑥（为什么它是策略④的全面升级版？）</span>
-        <span class="guide-tag">纯现金无债 · 1/5月动态换血 · 1手≤3万过滤茅台</span>
+        <span>🚀 用大白话看懂股票腿（沪深300动态20池 · 纯现金无债）</span>
+        <span class="guide-tag">1/5月动态换血 · 1手≤3万过滤茅台 · 纯现金双盾</span>
       </div>
       <div class="guide-plain">
-        策略④一直用同一批“静态 20 只老龙头”，未来若有行业衰退会拖后腿；<b>策略⑥把母池换成实时沪深300（000300），每年 1 月和 5 月首个交易日自动“优胜劣汰”重选 20 只高息优等生</b>，再配上“平时满仓、慢熊半仓、急杀清仓”的纯现金双盾（不买任何城投债/债券 ETF）。
+        股票腿把母池设为<b>实时沪深300（000300），每年 1 月和 5 月首个交易日自动“优胜劣汰”重选 20 只高息优等生</b>，再配上“平时满仓、慢熊半仓、急杀清仓”的纯现金双盾（不买任何城投债/债券 ETF）。策略⑥按 <code>1/vol60</code> 低波加权，策略⑧-股票腿升级为 <code>Score/vol60</code> 综合评分+低波联合加权。
       </div>
       <div class="two-col" style="margin-top:12px;">
         <div class="guide-pc-box pro">
           <div style="font-weight:700;color:#67e8f9;margin-bottom:5px;">⚙️ 核心规则与实盘细节</div>
           <ul class="guide-list">
             <li><b>1/5月动态换血（Top20）</b>：连续2年分红、股息率≥3%、派息率≤100%（银行豁免）、年化ROE健康、日均成交≥5000万、<b>单价≤300元（1手≤3万，自动排除贵州茅台等超高价股）</b>；按 1/3三年平均ROE + 1/3股息 + 1/3低波动选前20（缓冲前26、单行业≤4只）。</li>
-            <li><b>月度轮换（20交易日）</b>：三柱等权（<b>修复年化ROE/PB口径</b>），持 <b>Top4</b>、老持仓留 <b>Top12</b> 降换手、单行业≤2只、<b>90日涨≥20%不追高新买</b>、1/vol60加权（单票上限35%）。</li>
+            <li><b>月度轮换（20交易日）</b>：三柱等权（<b>修复年化ROE/PB口径</b>），持 <b>Top4</b>、老持仓留 <b>Top12</b> 降换手、单行业≤2只、<b>90日涨≥20%不追高新买</b>、单票上限35%。</li>
             <li><b>灵活整数手（不差一点就弃买）</b>：目标金额差一点够 1 手时（<code>1手 ≤ 1.45×目标金额</code> 且 <code>1手 ≤ 3万元</code>），自动灵活凑满 1 手（防卖了又买白交税费）；茅台等超高价股（1手&gt;3万）硬拦截。</li>
             <li><b>可选纯主板模式（GitHub 手动开关）</b>：默认不屏蔽双创板（19 年实测 Top4 从未买过 1 天）；若未来偶然选入且无权限，邮件与看板会自动给出纯主板替代 Top4，也可在 GitHub Variables 设置 <code>HS300_EXCLUDE_STAR_CHINEXT=true</code> 切换仅主板下单（不影响 20 股池打分标尺）。</li>
           </ul>
         </div>
         <div class="guide-pc-box con">
-          <div style="font-weight:700;color:#fcd34d;margin-bottom:5px;">🛡️ 纯现金双盾 &amp; 与策略④的核心区别</div>
+          <div style="font-weight:700;color:#fcd34d;margin-bottom:5px;">🛡️ 纯现金双盾 &amp; 客观边界</div>
           <ul class="guide-list">
             <li><b>P1 慢熊回撤刹车</b>：链式20股池指数较近250日高点回撤 <b>≤-12% → 50%权益（50%纯现金）</b>，收复至 <b>≥-6%</b> 恢复满仓。</li>
-            <li><b>F2 急杀熔断</b>：20股池自身20日年化下行波动 <b>&gt;22% → 0%纯现金</b>，回落至 <b>&lt;16%</b> 恢复（较④的24%/18%略紧，把19年双核被套天数大幅缩短）。</li>
+            <li><b>F2 急杀熔断</b>：20股池自身20日年化下行波动 <b>&gt;22% → 0%纯现金</b>，回落至 <b>&lt;16%</b> 恢复。</li>
             <li><b>诚实边界</b>：虽已过滤1手&gt;3万超高价股，但池内仍可能有宁德时代（~2万/手）/山西汾酒（~1.5万/手），建议 <b>5万–10万</b> 跟单更平滑；纯现金空仓遇 V 型急弹会有轻微踏空。</li>
           </ul>
         </div>
@@ -1273,7 +1237,6 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     <div class="card">
       <div class="card-head">
         <div class="card-title">一、沪深300高股息 Top20 动态池完整排位（Top4 / Buf12 / Cap2 / 90日≥20%不追高 / 纯现金双盾）</div>
-        <a href="hs300_div_signals.html" class="small-btn" style="text-decoration:none;">打开独立简版页面 ↗</a>
       </div>
       <div class="table-wrap" id="hs300-signals-table"></div>
     </div>
@@ -1294,90 +1257,219 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     </div>
   </div>
 
-  <!-- TAB 3: CSI DIVIDEND 9-PARADIGM ARENA VS V4 -->
-  <div id="tab-dividend" class="hidden">
-    <div class="signal-box" id="div-summary-box">加载中...</div>
+  <!-- TAB 4: FOCUSED USER PLAYBOOK & RISK MANUAL (DUAL-FLAGSHIP) -->
+  <div id="tab-guide" class="hidden">
+    <div class="signal-box" style="border-left-color:#14b8a6;">
+      <b>30 秒选型指南：</b>本系统正式聚焦<b>两大主力方案</b>——追求省心就跟 <b>🚀⑦ 低频双核 Pro</b>（每周仅周五看 1 次）；愿意周三多看一次盘换取更浅回撤与更快解套就跟 <b>💎⑧ 中频错峰 Ultra</b>（核周五+卫三五·6%防碎单·无长债）。其他单腿与观察策略 ①/③/④/⑤ 已收纳至「<a href="javascript:void(0)" onclick="switchTab('archive')" style="color:#93c5fd;font-weight:700;text-decoration:none;">🔭 观察池 ①③④⑤ ↗</a>」继续追踪。
+    </div>
+
+    <div class="hero-compare-grid">
+      <div class="hero-cmp-card s7">
+        <div class="picker-lbl">🧭 方案 A · 低频省心主力</div>
+        <div class="picker-val" style="font-size:1.05rem;">🚀⑦ 双核 Pro 50/50</div>
+        <div class="picker-sub" style="line-height:1.6;margin-top:4px;">50% ②周频M4 + 50% ⑥HS300-Pro（纯现金无债）<br/>每周仅周五尾盘检查 1 次 · 19年 +19.10% / -12.66% / 夏普 1.40</div>
+      </div>
+      <div class="hero-cmp-card s8">
+        <div class="picker-lbl">🧭 方案 B · 中频旗舰优选</div>
+        <div class="picker-val" style="font-size:1.05rem;">💎⑧ 双核 Ultra 中频错峰 50/50</div>
+        <div class="picker-sub" style="line-height:1.6;margin-top:4px;">50% ⑧-ETF（核周五+卫三五·6%防碎单+满额美金） + 50% ⑧-股票（Score/vol60）<br/>周三/周五尾盘检查 · 19年 +19.15% / -11.50% / 夏普 1.44 / 最长水下 282天</div>
+      </div>
+    </div>
 
     <div class="card">
-      <div class="card-head">
-        <div class="card-title">2014–2026 中证红利全收益 (H00922) 最优策略 vs 静态持有 S0 vs 双基准</div>
-        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-          <div class="legend" id="csi-nav-legend"></div>
-          <button class="small-btn active" id="div-btn-linear" onclick="setDivScale(false)">线性坐标</button>
-          <button class="small-btn" id="div-btn-log" onclick="setDivScale(true)">对数坐标</button>
+      <div class="card-head"><div class="card-title">一、日常怎么跟单与看邮件（双方案协同使用手册）</div></div>
+      <div class="two-col" style="font-size:0.84rem;color:#cbd5e1;">
+        <div class="guide-pc-box pro">
+          <div style="font-weight:700;color:#86efac;margin-bottom:5px;">📬 什么时候会给你发邮件？（统一 1 封，不刷屏）</div>
+          <ul class="guide-list">
+            <li><b>主力双方案发生调仓</b>（💎⑧ 中频错峰双腿 / 🚀⑦ 低频双核双腿任一有成交）：当天立即发信，邮件正文<b>最上方优先展示 ⑧ 与 ⑦</b>，含操作前后仓位与 10万 / 1万参考金额。</li>
+            <li><b>高股息 Top4 触发风控或月度信号</b>（每 20 交易日月度换股、<b>P1 回撤刹车 / MA120 广度护盾切换</b>、<b>下行波动急杀熔断</b>、持仓<b>超涨减半</b>、或<b>基本面排雷清仓</b>）：当天立即发信。</li>
+            <li><b>双核 50/50 仓位失衡预警（55/45 温和提示 + 60/40 硬预警）</b>：处于 <b>55/45～60/40</b> 区间时在正文顶部顺带提示「如有新资金优先补弱腿」；突破 <b>60/40（±10%）</b> 时标题头与横幅自动告警建议调回 50/50。</li>
+            <li><b>每周五存活心跳 &amp; 观察池播报</b>：即使无交易，周五也会汇总确认运行正常；观察池 ①/③/④/⑤ 统一排在邮件<b>虚线下方</b>，绝不干扰主力判断。</li>
+            <li><b>系统异常报警</b>：若脚本出现未预期报错（含策略⑧ 独立隔离异常），发送红色异常邮件提醒检查 GitHub Actions 日志。</li>
+          </ul>
+        </div>
+        <div class="guide-pc-box con">
+          <div style="font-weight:700;color:#fcd34d;margin-bottom:5px;">⏱️ 收到邮件怎么下单？延迟与资金门槛怎么办？</div>
+          <ul class="guide-list">
+            <li><b>绿色横幅（15:00 前收到）</b>：尾盘准时信号，15:00 收盘前按接近买一 / 卖一限价单挂单即可。</li>
+            <li><b>红色横幅（15:00 后收到，GitHub 定时偶发延迟）</b>：不要急！下一交易日 <b>09:30 开盘集合竞价或开盘后 5 分钟内</b>补单，切勿盘中追高。</li>
+            <li><b>资金门槛提醒</b>：<b>ETF 腿（② / ⑧-ETF）1 万元起、无长债门槛</b>（已剔除 <code>511010</code>）；<b>股票腿（⑥ / ⑧-股票）建议 5 万–10 万推荐</b>（灵活整数手凑整，未满 1 年分红按中国结算 FIFO 梯度计税）。</li>
+            <li><b>多源容灾 + 故障隔离</b>：高股息与策略⑧ 均接入多级备用接口 + 缓存兜底，独立 <code>try/except</code> 隔离确保单模块故障不影响全局。</li>
+          </ul>
         </div>
       </div>
-      <div class="chart-wrap" id="div-chart-wrap">
-        <div class="tooltip" id="div-tip"></div>
-        <svg id="div-svg" viewBox="0 0 920 330"></svg>
-      </div>
     </div>
 
-    <div class="card">
-      <div class="card-head">
-        <div class="card-title">🧭 中证红利最优策略月度仓位结构（持有 H00922 vs 现金 Cash，总计100%）</div>
-        <div class="legend" id="d4-hold-legend"></div>
-      </div>
-      <div class="chart-wrap" id="d4-hold-wrap">
-        <div class="tooltip" id="d4-hold-tip"></div>
-        <canvas id="d4-hold-canvas" style="width:100%;height:240px;display:block;touch-action:pan-y;"></canvas>
-      </div>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin:14px 0 8px 0;">
+      <div style="font-size:0.9rem;font-weight:700;color:#e2e8f0;">二、主力双方案及其底层双腿核心规则卡（⑧ / ⑦ / ② / ⑥）</div>
+      <a href="javascript:void(0)" onclick="switchTab('all8')" style="font-size:0.78rem;color:#93c5fd;text-decoration:none;">查看全部 8 策略历史存档与旧对比表 ↗</a>
     </div>
-
-    <div class="card">
-      <div class="card-head"><div class="card-title">📅 中证红利最优策略按年度仓位与现金占比统计（2014–2026）</div></div>
-      <div class="table-wrap" id="d4-yearly-table"></div>
-    </div>
-
-    <div class="card">
-      <div class="card-head"><div class="card-title">中证红利 16 大发散+高胜率策略（S0–S16）及基准 12.5年与 OOS 绩效榜</div></div>
-      <div class="table-wrap" id="div-metrics-table"></div>
-    </div>
-
-    <div class="card">
-      <div class="card-head"><div class="card-title">⚔️ 与多资产最优 V4 同区间公平对比（2017-06 ~ 2026-12）</div></div>
-      <div class="table-wrap" id="csi-v4-table"></div>
-    </div>
-
-    <div class="card">
-      <div class="card-head"><div class="card-title">中证红利最优策略锁定参数（configs/best_csi_dividend.json）</div></div>
-      <pre id="div-params-pre" style="font-size:0.82rem;color:#cbd5e1;overflow-x:auto;"></pre>
-    </div>
+    <div class="guide-grid" id="guide-main-cards"></div>
   </div>
 
-  <!-- TAB 4: ALL-WEATHER DUAL-CADENCE ARENA -->
-  <div id="tab-allweather" class="hidden">
-    <div class="kpi-grid" id="aw-kpis"></div>
-    <div class="signal-box" id="aw-summary-box">加载中...</div>
+  <!-- TAB 5: OBSERVER ARCHIVE ① / ③ / ④ / ⑤ + ALL-8 HISTORY -->
+  <div id="tab-archive" class="hidden">
+    <div class="signal-box" style="border-left-color:#64748b;margin-bottom:12px;">
+      <b>观察池说明：</b>这里收纳保留追踪的辅助/历史策略（<b>④ 原生静态20、①/② 全天候 M1/M4、③ 红利 S15</b> 及<b>全 8 策略历史存档对比表</b>）。后台每日数据抓取、模拟盘账本与邮件虚线以下汇总均正常维护。
+    </div>
+    <div class="sub-tabs" id="archive-sub-tabs">
+      <button type="button" class="sub-tab-btn active" data-sub="ah" onclick="setArchiveSub('ah')">🌏 ④ 原生高股息 (静态20)</button>
+      <button type="button" class="sub-tab-btn" data-sub="allweather" onclick="setArchiveSub('allweather')">🌐 ①/② 全天候 M1/M4</button>
+      <button type="button" class="sub-tab-btn" data-sub="dividend" onclick="setArchiveSub('dividend')">💎 ③ 红利 S15</button>
+      <button type="button" class="sub-tab-btn" data-sub="all8" onclick="setArchiveSub('all8')">📜 全8策略对比与卡片存档</button>
+    </div>
 
-    <div class="card">
-      <div class="card-head">
-        <div class="card-title">🌐 全天候双频冠军净值曲线 vs V6_511360 / 纳指IXIC / 513100 / 沪深300（对数坐标）</div>
-        <div class="legend" id="aw-nav-legend"></div>
+    <!-- SUB-TAB: STRATEGY 4 — STATIC 20 HIGH-DIVIDEND TOP4 + DUAL SHIELD -->
+    <div id="tab-ah">
+      <div class="kpi-grid" id="ah-kpis"></div>
+      <div class="signal-box" id="ah-summary-box" style="border-left-color:#f59e0b;">加载中...</div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">一、A股高股息 20 龙头完整排位表（Top4 / Buf7 / Cap2 + 双护盾（MA120 广度半仓 + 20股池急杀熔断） · 月度20交易日）</div>
+        </div>
+        <div class="table-wrap" id="ah-signals-table"></div>
       </div>
-      <div class="chart-wrap">
-        <svg id="aw-svg" viewBox="0 0 920 330"></svg>
+
+      <div class="card">
+        <div class="card-head"><div class="card-title">二、严格因果回测（2019–2026，5组起始日偏移平均 · 真实含息与保守 hfq 双口径透明度）</div></div>
+        <div class="table-wrap" id="ah-perf-table"></div>
+        <div id="ah-years-wrap" style="margin-top:14px;"></div>
+        <div id="ah-offset-box" style="margin-top:10px;padding:8px 12px;background:var(--card-2);border-radius:6px;font-size:0.8rem;color:#cbd5e1;"></div>
+      </div>
+
+      <div class="two-col">
+        <div class="card">
+          <div class="card-head"><div class="card-title">三、消融 + ±20% 参数扰动 + 双倍成本(30bps)压力测试</div></div>
+          <div class="table-wrap" id="ah-stress-table"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><div class="card-title">四、留一行业（Leave-One-Sector-Out）泛化审计</div></div>
+          <div class="table-wrap" id="ah-jk-table"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><div class="card-title">说明：为什么没有纳入港股（及客观局限提示）</div></div>
+        <div style="font-size:0.83rem;color:#cbd5e1;line-height:1.65;">
+          • 按前期实测与需求，本模型已聚焦<b>纯 A 股 7 大行业 20 只高股息龙头</b>（电力公用 / 银行 / 煤炭 / 油气 / 通信 / 交运收租 / 消费家电），剔除了中小盘纺服/中药里容易出现一次性特殊分红“高息陷阱”的标的。<br/>
+          • <b>客观风险边界</b>：本策略为<b>高仓位 A 股权益策略</b>，极端熊市仍可能出现 -15%~-17% 左右回撤；历史 20 龙头池天然带有一定龙头幸存者红利，实盘预期建议参考“相对中证红利全收益指数 (H00922) 稳步创造 <b>+4%~+6% 年化超额</b>”，而非直接外推绝对回测年化。
+        </div>
       </div>
     </div>
 
-    <div class="card">
-      <div class="card-head"><div class="card-title">⚔️ 牛熊五阶段收益 / 回撤对比（熊市抗跌 + 牛市进攻 + 盲测OOS）</div></div>
-      <div class="table-wrap" id="aw-regime-table"></div>
+    <!-- SUB-TAB: ALL-WEATHER DUAL-CADENCE ARENA -->
+    <div id="tab-allweather" class="hidden">
+      <div class="kpi-grid" id="aw-kpis"></div>
+      <div class="signal-box" id="aw-summary-box">加载中...</div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">🌐 全天候双频冠军净值曲线 vs V6_511360 / 纳指IXIC / 513100 / 沪深300（对数坐标）</div>
+          <div class="legend" id="aw-nav-legend"></div>
+        </div>
+        <div class="chart-wrap">
+          <svg id="aw-svg" viewBox="0 0 920 330"></svg>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><div class="card-title">⚔️ 牛熊五阶段收益 / 回撤对比（熊市抗跌 + 牛市进攻 + 盲测OOS）</div></div>
+        <div class="table-wrap" id="aw-regime-table"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><div class="card-title">📅 日频尾盘赛道 (M1–M5) — 含 35% 延迟执行压力测试</div></div>
+        <div class="table-wrap" id="aw-daily-table"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><div class="card-title">🗓️ 周频赛道 (一周操作一次, M1–M5) — 含 35% 延迟执行压力测试</div></div>
+        <div class="table-wrap" id="aw-weekly-table"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><div class="card-title">双频冠军锁定参数（configs/best_all_weather.json）</div></div>
+        <pre id="aw-params-pre" style="font-size:0.82rem;color:#cbd5e1;overflow-x:auto;"></pre>
+      </div>
     </div>
 
-    <div class="card">
-      <div class="card-head"><div class="card-title">📅 日频尾盘赛道 (M1–M5) — 含 35% 延迟执行压力测试</div></div>
-      <div class="table-wrap" id="aw-daily-table"></div>
+    <!-- SUB-TAB: CSI DIVIDEND 9-PARADIGM ARENA VS V4 -->
+    <div id="tab-dividend" class="hidden">
+      <div class="signal-box" id="div-summary-box">加载中...</div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">2014–2026 中证红利全收益 (H00922) 最优策略 vs 静态持有 S0 vs 双基准</div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <div class="legend" id="csi-nav-legend"></div>
+            <button class="small-btn active" id="div-btn-linear" onclick="setDivScale(false)">线性坐标</button>
+            <button class="small-btn" id="div-btn-log" onclick="setDivScale(true)">对数坐标</button>
+          </div>
+        </div>
+        <div class="chart-wrap" id="div-chart-wrap">
+          <div class="tooltip" id="div-tip"></div>
+          <svg id="div-svg" viewBox="0 0 920 330"></svg>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">🧭 中证红利最优策略月度仓位结构（持有 H00922 vs 现金 Cash，总计100%）</div>
+          <div class="legend" id="d4-hold-legend"></div>
+        </div>
+        <div class="chart-wrap" id="d4-hold-wrap">
+          <div class="tooltip" id="d4-hold-tip"></div>
+          <canvas id="d4-hold-canvas" style="width:100%;height:240px;display:block;touch-action:pan-y;"></canvas>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><div class="card-title">📅 中证红利最优策略按年度仓位与现金占比统计（2014–2026）</div></div>
+        <div class="table-wrap" id="d4-yearly-table"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><div class="card-title">中证红利 16 大发散+高胜率策略（S0–S16）及基准 12.5年与 OOS 绩效榜</div></div>
+        <div class="table-wrap" id="div-metrics-table"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><div class="card-title">⚔️ 与多资产最优 V4 同区间公平对比（2017-06 ~ 2026-12）</div></div>
+        <div class="table-wrap" id="csi-v4-table"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><div class="card-title">中证红利最优策略锁定参数（configs/best_csi_dividend.json）</div></div>
+        <pre id="div-params-pre" style="font-size:0.82rem;color:#cbd5e1;overflow-x:auto;"></pre>
+      </div>
     </div>
 
-    <div class="card">
-      <div class="card-head"><div class="card-title">🗓️ 周频赛道 (一周操作一次, M1–M5) — 含 35% 延迟执行压力测试</div></div>
-      <div class="table-wrap" id="aw-weekly-table"></div>
-    </div>
+    <!-- SUB-TAB: ALL-8 LEGACY OVERVIEW, CORE COMPARE & 8 STRATEGY CARDS -->
+    <div id="tab-all8" class="hidden">
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">一、一张表看懂八大策略（历史全集存档 · 定位 / 频率 / 多周期表现 / 最新持仓）</div>
+          <div class="legend" style="font-size:0.76rem;">各策略均已明确标注回测起止窗口，仅供参考，不代表未来收益</div>
+        </div>
+        <div class="table-wrap" id="guide-overview-table"></div>
+      </div>
 
-    <div class="card">
-      <div class="card-head"><div class="card-title">双频冠军锁定参数（configs/best_all_weather.json）</div></div>
-      <pre id="aw-params-pre" style="font-size:0.82rem;color:#cbd5e1;overflow-x:auto;"></pre>
+      <div class="card">
+        <div class="card-head">
+          <div class="card-title">一·附：核心策略 ② / ④ / ⑥ / ⭐⑤ / 🚀⑦ / 💎⑧ vs 纳指 · 多周期完整对比（含修复天数 &amp; 被套天数）</div>
+          <div class="win-tabs">
+            <button type="button" class="win-btn" id="cmp-btn-8y" onclick="setCoreCmpWin('8y')">近 8 年 (2019–2026)</button>
+            <button type="button" class="win-btn active" id="cmp-btn-12y" onclick="setCoreCmpWin('12y')">12.5 年真实场内 (2014–2026)</button>
+            <button type="button" class="win-btn" id="cmp-btn-19y" onclick="setCoreCmpWin('19y')">19 年超长压力 (2008–2026)</button>
+          </div>
+        </div>
+        <div class="table-wrap" id="core-compare-table"></div>
+        <div class="cmp-note" id="core-compare-note"></div>
+      </div>
+
+      <div class="guide-grid" id="guide-cards"></div>
     </div>
   </div>
 </div>
@@ -1408,21 +1500,54 @@ function fmtUw(uw) {
   }
   return `未解套(最长${mx}天+)`;
 }
-function switchTab(tab, btn) {
-  document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
-  const targetBtn = btn || document.querySelector(`.tab-btn[data-tab="${tab}"]`);
-  if (targetBtn) targetBtn.classList.add("active");
-  ["paper", "ultra8", "guide", "ah", "hs300", "dividend", "allweather"].forEach(t => {
-    const el = document.getElementById("tab-" + t);
-    if (el) el.classList.toggle("hidden", tab !== t);
+let curArchiveSub = "ah";
+function setArchiveSub(sub) {
+  const valid = ["ah", "allweather", "dividend", "all8"];
+  const s = valid.includes(sub) ? sub : "ah";
+  curArchiveSub = s;
+  document.querySelectorAll("#archive-sub-tabs .sub-tab-btn").forEach(b => {
+    b.classList.toggle("active", b.getAttribute("data-sub") === s);
   });
-  if (tab === "ultra8") renderUltra8Section();
-  if (tab === "guide") renderGuideSection();
-  if (tab === "ah") renderAhSection();
-  if (tab === "hs300") renderHs300Section();
-  if (tab === "guide") { renderCoreCmpTable(); renderStructCharts(); renderEntryIdxSection(); }
-  if (tab === "dividend") renderD4Holdings();
-  if (tab === "allweather") renderAllWeatherSection();
+  valid.forEach(k => {
+    const el = document.getElementById("tab-" + k);
+    if (el) el.classList.toggle("hidden", k !== s);
+  });
+  if (s === "ah") renderAhSection();
+  if (s === "dividend") { renderDividendChart(); renderD4Holdings(); }
+  if (s === "allweather") renderAllWeatherSection();
+  if (s === "all8") { renderGuideSection(); renderCoreCmpTable(); }
+}
+function normalizeTabRoute(raw) {
+  const h = String(raw || "").replace(/^#/, "").trim().toLowerCase();
+  if (["ah", "allweather", "dividend", "all8"].includes(h)) return { tab: "archive", sub: h };
+  if (h === "archive") return { tab: "archive", sub: curArchiveSub || "ah" };
+  if (h === "compare") return { tab: "ultra8", sub: null };
+  if (h === "legs") return { tab: "hs300", sub: null };
+  if (h === "manual") return { tab: "guide", sub: null };
+  if (["paper", "ultra8", "hs300", "guide"].includes(h)) return { tab: h, sub: null };
+  return { tab: "paper", sub: null };
+}
+function switchTab(tab, btn) {
+  const route = normalizeTabRoute(tab);
+  const topTab = route.tab;
+  document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+  const targetBtn = btn || document.querySelector(`.tab-btn[data-tab="${topTab}"]`);
+  if (targetBtn) targetBtn.classList.add("active");
+  ["paper", "ultra8", "hs300", "guide", "archive"].forEach(t => {
+    const el = document.getElementById("tab-" + t);
+    if (el) el.classList.toggle("hidden", topTab !== t);
+  });
+  if (topTab === "paper") { renderMpChart(); if (liveEiChartOpen) renderLiveEiChart(); }
+  if (topTab === "ultra8") {
+    renderUltra8Section();
+    renderStructCharts();
+    renderEntryIdxSection();
+    if (guideViz === "entry") setGuideViz("entry");
+    else if (guideViz === "c7contrib") renderCombo7Contrib();
+  }
+  if (topTab === "hs300") { renderUltra8LegsTables(); renderHs300Section(); }
+  if (topTab === "guide") renderGuideSection();
+  if (topTab === "archive") setArchiveSub(route.sub || curArchiveSub || "ah");
 }
 
 function setDivScale(isLog) {
@@ -1433,14 +1558,14 @@ function setDivScale(isLog) {
 }
 
 let showMpBench = true;
-let mpChartView = "all";
+let mpChartView = "dual_main";
 function setMpView(v) {
   mpChartView = v;
-  [["all","mp-view-all"],["u8_legs","mp-view-u8legs"],["etf_leg","mp-view-etf"],["stock_leg","mp-view-stock"]].forEach(([k, id]) => {
+  [["dual_main","mp-view-dual"],["u8_legs","mp-view-u8legs"],["etf_leg","mp-view-etf"],["stock_leg","mp-view-stock"],["all","mp-view-all"]].forEach(([k, id]) => {
     const b = document.getElementById(id);
     if (b) b.classList.toggle("active", k === v);
   });
-  showMpBench = (v === "all");
+  showMpBench = (v === "dual_main" || v === "all");
   const bb = document.getElementById("mp-btn-bench");
   if (bb) bb.classList.toggle("active", showMpBench);
   renderMpChart();
@@ -1458,7 +1583,7 @@ function renderHeaderAndKpis() {
   const ahTop = ahSigs.filter(s => Number(s.target_weight || 0) >= 0.01);
   if (!mp || !mp.strategies) return;
   document.getElementById("sub-meta").textContent =
-    `统一自 ${mp.start_date || "待启动"} 起步 · 7×10 万元独立交易账户 + 💎⑧中频错峰Ultra / 🚀⑦Pro / ⭐⑤经典 三条 50/50 合成曲线 · 看板更新 ${DATA.updated_at_bjt} BJT`;
+    `统一自 ${mp.start_date || "待启动"} 起步 · 主力双方案 🚀⑦低频 vs 💎⑧中频（各 100,000 元 · 观察池 ①③④⑤ 同步追踪）· 更新 ${DATA.updated_at_bjt} BJT`;
   document.getElementById("regime-badge").innerHTML = `<span class="badge badge-bond">🟢 最新交易日 ${mp.last_run_date || "待运行"}</span>`;
 
   const eqLast = (mp.equity_curve && mp.equity_curve.length > 0) ? mp.equity_curve[mp.equity_curve.length - 1] : null;
@@ -1512,6 +1637,7 @@ function renderHeaderAndKpis() {
     }
     const sc = stratColors[s.id] || "#3b82f6";
     return {
+      sid: s.id,
       label: `<span class="s-dot" style="background:${sc}"></span>${s.name}`,
       val: `${Number(a.equity).toFixed(0)} 元`,
       sub: `累计 <span class="${clsColor(Number(a.cum_ret || 0))}">${fmtPct(a.cum_ret)}</span> | 今日 <span class="${clsColor(dRet)}">${fmtPct(dRet)}</span> | 回撤 ${(Number(a.dd)*100).toFixed(2)}%<br/>${topH}`,
@@ -1548,6 +1674,7 @@ function renderHeaderAndKpis() {
         ? `<span style="color:#fcd34d;font-weight:600;">💡 M4 ${wM4.toFixed(1)}% / 高股息 ${wAh.toFixed(1)}%（新资金优先补${lightName}）</span>`
         : `<div class="kpi-meta"><span class="kpi-chip">M4 ${wM4.toFixed(1)}% / 股息 ${wAh.toFixed(1)}%</span><span class="kpi-chip">🟢平衡</span><span class="kpi-chip">55/45提示 · 60/40预警</span></div>`));
   kpis.push({
+    sid: "combo_m4_ah",
     label: `⭐⑤ ${cSpec.name}`,
     val: `${cEq.toFixed(0)} 元`,
     sub: `累计 <span class="${clsColor(cCum)}">${fmtPct(cCum)}</span> | 今日 <span class="${clsColor(cDay)}">${fmtPct(cDay)}</span> | 回撤 ${(cDd*100).toFixed(2)}%<br/>${balTxt}`,
@@ -1583,6 +1710,7 @@ function renderHeaderAndKpis() {
         ? `<span style="color:#d8b4fe;font-weight:600;">💡 M4 ${wM42.toFixed(1)}% / Pro ${wHs2.toFixed(1)}%（新钱补${light2}）</span>`
         : `<div class="kpi-meta"><span class="kpi-chip">M4 ${wM42.toFixed(1)}% / Pro ${wHs2.toFixed(1)}%</span><span class="kpi-chip">🟢平衡</span><span class="kpi-chip">纯现金无债</span></div>`));
   kpis.push({
+    sid: "combo_m4_hs300",
     label: `🚀⑦ ${c2Spec.name}`,
     val: `${c2Eq.toFixed(0)} 元`,
     sub: `累计 <span class="${clsColor(c2Cum)}">${fmtPct(c2Cum)}</span> | 今日 <span class="${clsColor(c2Day)}">${fmtPct(c2Day)}</span> | 回撤 ${(c2Dd*100).toFixed(2)}%<br/>${bal2Txt}`,
@@ -1611,6 +1739,7 @@ function renderHeaderAndKpis() {
     ? `累计 <span class="${clsColor(cuCum)}">${fmtPct(cuCum)}</span> | 今日 <span class="${clsColor(cuDay)}">${fmtPct(cuDay)}</span> | 回撤 ${(cuDd*100).toFixed(2)}%<br/><div class="kpi-meta"><span class="kpi-chip">ETF ${wU.toFixed(1)}% / 股 ${(100-wU).toFixed(1)}%</span><span class="kpi-chip">核周五+卫三五·6%防碎单</span><span class="kpi-chip">无长债纯三核</span></div>`
     : `19y回测 <b>+19.15% / -11.50% / UW282d</b><br/><div class="kpi-meta"><span class="kpi-chip">待下个交易日建仓</span><a href="javascript:void(0)" onclick="switchTab('ultra8')" style="color:#5eead4;font-weight:700;text-decoration:none;">详情页 ↗</a></div>`;
   kpis.unshift({
+    sid: "combo_ultra",
     label: `💎⑧ ${cuSpec.name}`,
     val: cuStarted ? `${cuEq.toFixed(0)} 元` : `100,000 元 (待启)`,
     sub: cuSub,
@@ -1618,13 +1747,20 @@ function renderHeaderAndKpis() {
     accent: "border-top:3px solid #14b8a6;background:linear-gradient(180deg, rgba(20,184,166,0.14) 0%, var(--card) 58%);",
   });
 
-  document.getElementById("paper-kpis").innerHTML = kpis.map(k => `
+  const renderKpiCards = (list, bigVal = false) => list.map(k => `
     <div class="card" style="margin-bottom:0;${k.accent}">
       <div class="kpi-label">${k.label}</div>
-      <div class="kpi-val ${k.cls}" style="font-size:1.2rem">${k.val}</div>
+      <div class="kpi-val ${k.cls}" style="font-size:${bigVal ? '1.38rem' : '1.12rem'}">${k.val}</div>
       <div class="kpi-sub">${k.sub}</div>
     </div>
   `).join("");
+  const pickBySid = (order) => order.map(id => kpis.find(x => x.sid === id)).filter(Boolean);
+  const mainEl = document.getElementById("paper-kpis-main");
+  const legsEl = document.getElementById("paper-kpis-legs");
+  const obsEl = document.getElementById("paper-kpis-obs");
+  if (mainEl) mainEl.innerHTML = renderKpiCards(pickBySid(["combo_ultra", "combo_m4_hs300"]), true);
+  if (legsEl) legsEl.innerHTML = renderKpiCards(pickBySid(["m4_ultra_wf", "hs300_ultra", "m4_weekly", "hs300_div20"]), false);
+  if (obsEl) obsEl.innerHTML = renderKpiCards(pickBySid(["combo_m4_ah", "m1_daily", "s15_dividend", "ah_div20"]), false);
 
   if (eqLast) {
     const imbBanner = rebalToday
@@ -1656,10 +1792,10 @@ function renderHeaderAndKpis() {
       `<span class="bench-item">纳指IXIC <b>${Number(eqLast.bench_ixic||100000).toFixed(0)}</b></span>` +
       `</div>` +
       `<div class="bench-links">` +
-      `<a href="javascript:void(0)" onclick="switchTab('ultra8')" class="bench-link" style="color:#5eead4;font-weight:700;">💎 策略⑧中频错峰专页 →</a>` +
-      `<a href="javascript:void(0)" onclick="switchTab('guide')" class="bench-link" style="color:#60a5fa;">📖 白话详解 →</a>` +
-      `<a href="javascript:void(0)" onclick="switchTab('ah')" class="bench-link" style="color:#fbbf24;">🌏 策略④排位 →</a>` +
-      `<a href="javascript:void(0)" onclick="switchTab('hs300')" class="bench-link" style="color:#67e8f9;">🚀 策略⑥专属Tab →</a>` +
+      `<a href="javascript:void(0)" onclick="switchTab('ultra8')" class="bench-link" style="color:#5eead4;font-weight:700;">⚖️ 双方案对比 →</a>` +
+      `<a href="javascript:void(0)" onclick="switchTab('hs300')" class="bench-link" style="color:#67e8f9;">🧩 底层双腿 →</a>` +
+      `<a href="javascript:void(0)" onclick="switchTab('guide')" class="bench-link" style="color:#60a5fa;">📖 使用手册 →</a>` +
+      `<a href="javascript:void(0)" onclick="switchTab('archive')" class="bench-link" style="color:#cbd5e1;">🔭 观察池①③④⑤ →</a>` +
       `</div></div>`;
   } else {
     document.getElementById("signal-box").innerHTML = `等待首个交易日 14:45 BJT 实盘数据记录。`;
@@ -1795,7 +1931,12 @@ function renderMpChart() {
   const dates = rows.map(r => r.date);
   const numOrNull = (v) => (v !== null && v !== undefined && Number(v) > 0) ? Number(v) : null;
   let stratSeries = [];
-  if (mpChartView === "u8_legs") {
+  if (mpChartView === "dual_main") {
+    stratSeries = [
+      { name: "💎⑧ 双核Ultra中频", color: "#14b8a6", width: 3.0, values: rows.map(r => numOrNull(r.combo_ultra_equity)) },
+      { name: "🚀⑦ 双核Pro低频", color: "#a855f7", width: 2.7, values: rows.map(r => Number(r.combo_m4_hs300_equity || 100000)) },
+    ];
+  } else if (mpChartView === "u8_legs") {
     stratSeries = [
       { name: "💎⑧ 双核Ultra中频", color: "#14b8a6", width: 2.8, values: rows.map(r => numOrNull(r.combo_ultra_equity)) },
       { name: "⑧-ETF 中频错峰", color: "#0ea5e9", width: 2.2, values: rows.map(r => numOrNull(r.m4_ultra_wf_equity)) },
@@ -1826,13 +1967,16 @@ function renderMpChart() {
       { name: "💎⑧ 双核Ultra中频错峰", color: "#14b8a6", width: 2.9, values: rows.map(r => numOrNull(r.combo_ultra_equity)) },
     ];
   }
-  const benchSeries = showMpBench ? [
+  const benchSeries = showMpBench ? (mpChartView === "dual_main" ? [
+    { name: "纳指ETF(513100)", color: "#8b5cf6", width: 1.7, dash: "4,3", values: rows.map(r => Number(r.bench_513100)) },
+    { name: "沪深300(510300)", color: "#94a3b8", width: 1.6, dash: "5,4", values: rows.map(r => Number(r.bench_510300)) },
+  ] : [
     { name: "纳指ETF(513100)", color: "#8b5cf6", width: 1.6, dash: "3,2", values: rows.map(r => Number(r.bench_513100)) },
     { name: "标普500(513500)", color: "#3b82f6", width: 1.4, dash: "4,3", values: rows.map(r => Number(r.bench_513500)) },
     { name: "红利ETF(515180)", color: "#22c55e", width: 1.3, dash: "2,2", values: rows.map(r => Number(r.bench_515180)) },
     { name: "沪深300(510300)", color: "#94a3b8", width: 1.3, dash: "5,4", values: rows.map(r => Number(r.bench_510300)) },
     { name: "纳指IXIC", color: "#c084fc", width: 1.3, dash: "6,3", values: rows.map(r => Number(r.bench_ixic)) },
-  ] : [];
+  ]) : [];
   const allSeries = stratSeries.concat(benchSeries);
   document.getElementById("multi-legend").innerHTML = allSeries.map(s =>
     `<span><i class="legend-dot" style="background:${s.color}"></i>${s.name}</span>`
@@ -1854,13 +1998,22 @@ function renderMpChart() {
   }
 }
 
+function matchMpAccountFilter(sid, filt) {
+  if (filt === "all") return true;
+  if (filt === "dual_main") return ["m4_ultra_wf", "hs300_ultra", "m4_weekly", "hs300_div20"].includes(sid);
+  if (filt === "u8_both") return ["m4_ultra_wf", "hs300_ultra"].includes(sid);
+  if (filt === "s7_both") return ["m4_weekly", "hs300_div20"].includes(sid);
+  if (filt === "obs_only") return ["m1_daily", "s15_dividend", "ah_div20"].includes(sid);
+  return sid === filt;
+}
+
 function renderMpHoldings() {
   const mp = DATA.multi_paper;
   const filt = document.getElementById("mp-hold-filter").value;
   if (!mp || !mp.accounts) return;
-  const sids = filt === "all"
-    ? mp.strategies.map(s => s.id)
-    : (filt === "u8_both" ? ["m4_ultra_wf", "hs300_ultra"] : [filt]);
+  const order = ["m4_ultra_wf", "hs300_ultra", "m4_weekly", "hs300_div20", "m1_daily", "s15_dividend", "ah_div20"];
+  const avail = mp.strategies.map(s => s.id);
+  const sids = order.filter(id => avail.includes(id)).concat(avail.filter(id => !order.includes(id))).filter(sid => matchMpAccountFilter(sid, filt));
   const sCol = { m1_daily: "#ef4444", m4_weekly: "#0ea5e9", s15_dividend: "#10b981", ah_div20: "#f59e0b", hs300_div20: "#06b6d4", m4_ultra_wf: "#14b8a6", hs300_ultra: "#0284c7" };
   let rows = [];
   sids.forEach((sid, gIdx) => {
@@ -1920,7 +2073,7 @@ function renderMpTrades() {
   const filt = document.getElementById("mp-trade-filter").value;
   const actFilt = (document.getElementById("mp-trade-action") || {}).value || "all";
   const pageSize = Number((document.getElementById("mp-trade-size") || {}).value || 20);
-  const matchFilt = (sid) => filt === "all" || (filt === "u8_both" ? (sid === "m4_ultra_wf" || sid === "hs300_ultra") : sid === filt);
+  const matchFilt = (sid) => matchMpAccountFilter(sid, filt);
   const list = (mp && mp.trades ? mp.trades : []).filter(t =>
     matchFilt(t.strategy) && (actFilt === "all" || t.action === actFilt)
   );
@@ -1954,7 +2107,7 @@ function renderMpDecisions() {
   const filt = document.getElementById("mp-dec-filter").value;
   const rebalOnly = Boolean((document.getElementById("mp-dec-rebal-only") || {}).checked);
   const pageSize = Number((document.getElementById("mp-dec-size") || {}).value || 20);
-  const matchFilt = (sid) => filt === "all" || (filt === "u8_both" ? (sid === "m4_ultra_wf" || sid === "hs300_ultra") : sid === filt);
+  const matchFilt = (sid) => matchMpAccountFilter(sid, filt);
   const list = (mp && mp.decisions ? mp.decisions : []).filter(d =>
     matchFilt(d.strategy) && (!rebalOnly || d.action_type === "REBALANCE")
   );
@@ -3286,7 +3439,7 @@ function renderGuideSection() {
     },
   ];
 
-  document.getElementById("guide-cards").innerHTML = cards.map(c => `
+  const renderCardHtml = (c) => `
     <div class="guide-card ${c.cls}">
       <div class="guide-title">
         <span>${c.title}</span>
@@ -3305,7 +3458,15 @@ function renderGuideSection() {
         <div class="guide-pc-box con"><b style="color:#fcd34d;">⚠️ 诚实局限 / 注意事项</b><div style="margin-top:3px;color:#cbd5e1;">${c.cons}</div></div>
       </div>
     </div>
-  `).join("");
+  `;
+  const allCardsEl = document.getElementById("guide-cards");
+  if (allCardsEl) allCardsEl.innerHTML = cards.map(renderCardHtml).join("");
+  const mainCardsEl = document.getElementById("guide-main-cards");
+  if (mainCardsEl) {
+    const mainOrder = ["g-ultra8", "g-combo2", "g-m4", "g-hs300"];
+    const mainList = mainOrder.map(k => cards.find(c => c.cls === k)).filter(Boolean);
+    mainCardsEl.innerHTML = mainList.map(renderCardHtml).join("");
+  }
   renderCoreCmpTable();
   renderStructCharts();
 }
@@ -4267,6 +4428,42 @@ function renderU8Chart() {
   }
 }
 
+function renderUltra8LegsTables() {
+  const s8Live = ((DATA.strategy8 || {}).live) || {};
+  const m4u = s8Live.m4_ultra || {};
+  const hsu = s8Live.hs300_ultra || {};
+  const etfTbl = document.getElementById("u8-etf-merge-table");
+  if (etfTbl) {
+    if (m4u.weights) {
+      etfTbl.innerHTML = `<table><thead><tr><th>轨道</th><th>目标权重</th></tr></thead><tbody>
+        <tr><td><b>周三子模型 (50%)</b></td><td>${fmtWMapHtml(m4u.w_wed)}</td></tr>
+        <tr><td><b>周五子模型 (50%)</b></td><td>${fmtWMapHtml(m4u.w_fri)}</td></tr>
+        <tr style="background:rgba(20,184,166,0.12);"><td><b>合并目标 (单账户)</b></td><td>${fmtWMapHtml(m4u.weights)}</td></tr>
+      </tbody></table>`;
+    } else {
+      etfTbl.innerHTML = `<div class="empty-msg">待下个交易日生成周三/周五合并信号。平时仅需在<b>周三、周五收盘前</b>关注此表，周一/二/四锁仓不动。</div>`;
+    }
+  }
+
+  const stkTbl = document.getElementById("u8-stock-cmp-table");
+  if (stkTbl) {
+    const cmp = hsu.comparison || [];
+    if (cmp.length > 0) {
+      stkTbl.innerHTML = `<table><thead><tr><th>排名 / 标的</th><th class="num">评分</th><th class="num">波动60d</th><th class="num">⑥ 1/vol60</th><th class="num">⑧ Score/vol60</th><th class="num">变化</th></tr></thead><tbody>` +
+        cmp.map(r => `<tr>
+          <td>#${r.rank} <b>${r.name}</b>(${r.symbol}) · ${r.sector}</td>
+          <td class="num">${Number(r.pool_score).toFixed(3)}</td>
+          <td class="num">${Number(r.vol60_pct).toFixed(1)}%</td>
+          <td class="num">${(Number(r.w_s6)*100).toFixed(1)}%</td>
+          <td class="num"><b>${(Number(r.w_s8)*100).toFixed(1)}%</b></td>
+          <td class="num ${r.delta_pct > 0 ? 'pos' : (r.delta_pct < 0 ? 'neg' : '')}">${r.delta_pct >= 0 ? '+' : ''}${Number(r.delta_pct).toFixed(1)}%</td>
+        </tr>`).join("") + `</tbody></table>`;
+    } else {
+      stkTbl.innerHTML = `<div class="empty-msg">待首个交易日生成 Top 4 权重对比（复用策略⑥选股结果，零额外请求）。</div>`;
+    }
+  }
+}
+
 function renderUltra8Section() {
   const mp = DATA.multi_paper || {};
   const accts = mp.accounts || {};
@@ -4376,36 +4573,7 @@ function renderUltra8Section() {
       </tr>`).join("") + `</tbody></table>`;
   }
 
-  const etfTbl = document.getElementById("u8-etf-merge-table");
-  if (etfTbl) {
-    if (m4u.weights) {
-      etfTbl.innerHTML = `<table><thead><tr><th>轨道</th><th>目标权重</th></tr></thead><tbody>
-        <tr><td><b>周三子模型 (50%)</b></td><td>${fmtWMapHtml(m4u.w_wed)}</td></tr>
-        <tr><td><b>周五子模型 (50%)</b></td><td>${fmtWMapHtml(m4u.w_fri)}</td></tr>
-        <tr style="background:rgba(20,184,166,0.12);"><td><b>合并目标 (单账户)</b></td><td>${fmtWMapHtml(m4u.weights)}</td></tr>
-      </tbody></table>`;
-    } else {
-      etfTbl.innerHTML = `<div class="empty-msg">待下个交易日生成周三/周五合并信号。平时仅需在<b>周三、周五收盘前</b>关注此表，周一/二/四锁仓不动。</div>`;
-    }
-  }
-
-  const stkTbl = document.getElementById("u8-stock-cmp-table");
-  if (stkTbl) {
-    const cmp = hsu.comparison || [];
-    if (cmp.length > 0) {
-      stkTbl.innerHTML = `<table><thead><tr><th>排名 / 标的</th><th class="num">评分</th><th class="num">波动60d</th><th class="num">⑥ 1/vol60</th><th class="num">⑧ Score/vol60</th><th class="num">变化</th></tr></thead><tbody>` +
-        cmp.map(r => `<tr>
-          <td>#${r.rank} <b>${r.name}</b>(${r.symbol}) · ${r.sector}</td>
-          <td class="num">${Number(r.pool_score).toFixed(3)}</td>
-          <td class="num">${Number(r.vol60_pct).toFixed(1)}%</td>
-          <td class="num">${(Number(r.w_s6)*100).toFixed(1)}%</td>
-          <td class="num"><b>${(Number(r.w_s8)*100).toFixed(1)}%</b></td>
-          <td class="num ${r.delta_pct > 0 ? 'pos' : (r.delta_pct < 0 ? 'neg' : '')}">${r.delta_pct >= 0 ? '+' : ''}${Number(r.delta_pct).toFixed(1)}%</td>
-        </tr>`).join("") + `</tbody></table>`;
-    } else {
-      stkTbl.innerHTML = `<div class="empty-msg">待首个交易日生成 Top 4 权重对比（复用策略⑥选股结果，零额外请求）。</div>`;
-    }
-  }
+  renderUltra8LegsTables();
 
   renderU8LiveChart();
   renderU8MetricsTable();
@@ -4473,6 +4641,7 @@ renderHeaderAndKpis();
 renderEntryIdxLiveCard();
 renderPaperSection();
 renderUltra8Section();
+renderUltra8LegsTables();
 renderGuideSection();
 renderEntryIdxSection();
 renderAhSection();
@@ -4480,10 +4649,12 @@ renderHs300Section();
 renderDividendSection();
 renderAllWeatherSection();
 (function() {
-  const h = (location.hash || "").replace("#", "");
-  if (["paper", "ultra8", "guide", "ah", "hs300", "dividend", "allweather"].includes(h)) {
-    switchTab(h);
-  }
+  const applyHash = () => {
+    const h = (location.hash || "").replace("#", "");
+    if (h) switchTab(h);
+  };
+  applyHash();
+  window.addEventListener("hashchange", applyHash);
 })();
 </script>
 </body>

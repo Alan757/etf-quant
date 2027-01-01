@@ -2525,9 +2525,9 @@ def build_notification_email(
     if dash_url:
         d_base = dash_url.rstrip("/")
         btn_html = (
-            f'<a href="{html.escape(d_base)}/#ultra8" style="display:inline-block;background:#0d9488;color:#ffffff;text-decoration:none;padding:6px 12px;border-radius:6px;font-size:11.5px;font-weight:700;white-space:nowrap;">💎策略⑧中频错峰 ↗</a>'
-            f'<a href="{html.escape(d_base)}/" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;padding:6px 10px;border-radius:6px;font-size:11.5px;font-weight:700;margin-left:6px;white-space:nowrap;">总览看板</a>'
-            f'<a href="{html.escape(d_base)}/#guide" style="display:inline-block;background:rgba(255,255,255,0.12);color:#e2e8f0;border:1px solid rgba(255,255,255,0.28);text-decoration:none;padding:5px 9px;border-radius:6px;font-size:11.5px;font-weight:600;margin-left:6px;white-space:nowrap;">白话详解</a>'
+            f'<a href="{html.escape(d_base)}/#ultra8" style="display:inline-block;background:#0d9488;color:#ffffff;text-decoration:none;padding:6px 12px;border-radius:6px;font-size:11.5px;font-weight:700;white-space:nowrap;">⚖️ 双方案对比 ↗</a>'
+            f'<a href="{html.escape(d_base)}/" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;padding:6px 10px;border-radius:6px;font-size:11.5px;font-weight:700;margin-left:6px;white-space:nowrap;">📊 实盘看板</a>'
+            f'<a href="{html.escape(d_base)}/#guide" style="display:inline-block;background:rgba(255,255,255,0.12);color:#e2e8f0;border:1px solid rgba(255,255,255,0.28);text-decoration:none;padding:5px 9px;border-radius:6px;font-size:11.5px;font-weight:600;margin-left:6px;white-space:nowrap;">📖 使用手册</a>'
         )
 
     # Compact 7-strategy Executive Summary Strip (2 clean rows, email-safe table layout)
@@ -2594,7 +2594,7 @@ def build_notification_email(
                 f'</td>'
             )
         focus_ultra_html = (
-            '<div style="font-size:12px;font-weight:700;color:#0f766e;margin:2px 0 4px 0;">💎 新主力策略⑧：双核 Ultra 中频错峰 50/50（核周五+卫三五 + 6%防碎单 + 满额美金双核 + 评分/波动 · 纯短融/现金无长债）</div>'
+            '<div style="font-size:12px;font-weight:700;color:#0f766e;margin:2px 0 4px 0;">💎 中频主力策略⑧：双核 Ultra 中频错峰 50/50（核周五+卫三五 · 6%防碎单 · 满额美金 + 评分/波动 · 纯短融/现金）</div>'
             '<table class="m-kpi-table" style="width:100%;border-collapse:separate;border-spacing:6px 0;margin:0 -6px 10px -6px;">'
             f'<tr>{"".join(u_cells)}</tr></table>'
         )
@@ -2617,6 +2617,7 @@ def build_notification_email(
             f'</td>'
         )
     focus_strip_html = (
+        '<div style="font-size:12px;font-weight:700;color:#6b21a8;margin:2px 0 4px 0;">🚀 低频主力策略⑦：双核 Pro 50/50（每周仅周五检查 1 次 · 50% ②周频M4 + 50% ⑥HS300-Pro · 纯现金无债）</div>'
         '<table class="m-kpi-table" style="width:100%;border-collapse:separate;border-spacing:6px 0;margin:0 -6px 10px -6px;">'
         f'<tr>{"".join(focus_cells)}</tr></table>'
     )

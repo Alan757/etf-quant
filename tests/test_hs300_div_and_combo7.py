@@ -199,12 +199,10 @@ class TestHS300DivAndCombo7(unittest.TestCase):
         self.assertIn("combo_m4_hs300", idx_html)
         self.assertIn('id="tab-hs300"', idx_html)
         self.assertIn('data-tab="hs300"', idx_html)
+        self.assertIn('id="tab-archive"', idx_html)
         self.assertNotIn('id="div-panel-hs300"', idx_html)
         self.assertIn('id="hs300-years-table"', idx_html)
-        self.assertTrue(HS300_DASHBOARD_PATH.exists())
-        hs_html = HS300_DASHBOARD_PATH.read_text(encoding="utf-8")
-        self.assertIn("被套天数", hs_html)
-        self.assertIn("回撤修复", hs_html)
+        self.assertFalse(HS300_DASHBOARD_PATH.exists(), "Standalone hs300_div_signals.html should be removed")
 
         # Extract inline <script> and validate syntax with node if installed
         m = re.search(r"<script>(.*)</script>", idx_html, re.S)
@@ -228,9 +226,11 @@ class TestHS300DivAndCombo7(unittest.TestCase):
         finally:
             Path(tmp_js).unlink(missing_ok=True)
 
-        # Workflow check: must include docs/hs300_div_signals.html in git add & keep workflow_dispatch + cron
+        # Workflow check: keep docs/index.html & drop removed standalone HTMLs, keep workflow_dispatch + cron
         wf = (REPO_ROOT / ".github" / "workflows" / "daily_paper.yml").read_text(encoding="utf-8")
-        self.assertIn("docs/hs300_div_signals.html", wf)
+        self.assertIn("docs/index.html", wf)
+        self.assertNotIn("docs/hs300_div_signals.html", wf)
+        self.assertNotIn("docs/ah_signals.html", wf)
         self.assertIn("workflow_dispatch:", wf)
         self.assertIn('cron: "52 6 * * 1-5"', wf)
         self.assertIn('cron: "24 7 * * 1-5"', wf)

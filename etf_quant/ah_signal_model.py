@@ -1514,7 +1514,7 @@ def build_ah_signal_email(
     macro = live_payload["macro"]
     triggered = events["triggered"]
     dash_url = os.environ.get("DASHBOARD_URL", "").strip()
-    board_url = (dash_url.rstrip("/") + "/ah_signals.html") if dash_url else ""
+    board_url = (dash_url.rstrip("/") + "/#ah") if dash_url else ""
 
     if is_test:
         tag = "[测试·高股息月度选股]"
@@ -1892,7 +1892,7 @@ def run_ah_signal_cycle(
 
     live_payload = evaluate_live_ah_signals(use_cache=use_cache, priority_codes=priority_codes)
     val_res = run_validation_suite(use_cache=True) if (run_validation or not AH_VALIDATION_JSON_PATH.exists()) else None
-    dash_path = generate_ah_signals_html(live_payload, validation=val_res)
+    dash_path = f"{DOCS_DIR / 'index.html'}#ah"
 
     if test_email:
         events = detect_signal_events(live_payload, prev_state)

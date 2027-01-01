@@ -138,7 +138,8 @@ class TestM4V2AndStructureCharts(unittest.TestCase):
 
     def test_04_dashboard_and_standalone_dom_and_js_syntax(self) -> None:
         idx_html = (ROOT / "docs" / "index.html").read_text(encoding="utf-8")
-        hs_html = (ROOT / "docs" / "hs300_div_signals.html").read_text(encoding="utf-8")
+        self.assertFalse((ROOT / "docs" / "hs300_div_signals.html").exists())
+        self.assertFalse((ROOT / "docs" / "ah_signals.html").exists())
         for tok in (
             "struct-m4-svg",
             "struct-c7-svg",
@@ -155,12 +156,16 @@ class TestM4V2AndStructureCharts(unittest.TestCase):
             "c7c-mode-details",
             "drawCombo7ContribChart",
             "renderCombo7Contrib",
+            "平均持股时间与历史收益拆解",
+            "股价波动",
+            "税后红利",
+            "纯现金息",
         ):
             self.assertIn(tok, idx_html, f"Missing {tok} in docs/index.html")
         self.assertNotIn("原版不动", idx_html)
         self.assertNotIn("原版不动", (ROOT / "README.md").read_text(encoding="utf-8"))
-        for tok in ("平均持股时间与历史收益拆解", "股价波动", "税后红利", "纯现金息"):
-            self.assertIn(tok, hs_html, f"Missing {tok} in docs/hs300_div_signals.html")
+        self.assertNotIn("hs300_div_signals.html", idx_html)
+        self.assertNotIn("ah_signals.html", idx_html)
 
         # Validate JS syntax with node --check if node is installed
         m = re.search(r"<script>(.*)</script>\s*</body>", idx_html, re.S)
