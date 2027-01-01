@@ -8,7 +8,7 @@ Tracks 7 live trading accounts (100,000 RMB each) + 3 pure weighted composite cu
   5. combo_m4_ah    - ⭐ 原生双核组合 50/50 (50% ②M4 + 50% ④原生高股息, 60/40再平衡)
   6. hs300_div20    - 沪深300高股息 Top4(Pro: 1/5月动态20池 + P1回撤刹车 + 22/16%急杀熔断)
   7. combo_m4_hs300 - 🚀 双核组合 Pro 50/50 (50% ②M4 + 50% ⑥沪深300高股息Pro, 60/40再平衡)
-  8. combo_ultra    - 💎 双核 Ultra 错峰 50/50 (纯结构三核无长债: 50% m4_ultra_wf + 50% hs300_ultra, 60/40再平衡)
+  8. combo_ultra    - 💎 双核 Ultra 中频错峰 50/50 (纯结构三核无长债·5%防碎单: 50% m4_ultra_wf + 50% hs300_ultra, 60/40再平衡)
 
 Benchmarks normalized to 100,000 RMB on Day 1:
   bench_513100 (纳指ETF 513100), bench_ixic (纳斯达克综指 IXIC),
@@ -79,6 +79,8 @@ MAX_STOCK_LOT_COST_RMB = 30000.0  # Hard affordability ceiling: 1 lot > 30k RMB 
 FLEX_ONE_LOT_MAX_RATIO = 1.45     # Allow rounding 0 -> 1 lot when lot_cost <= 1.45x target value (stops sell->rebuy churn)
 M4_MICRO_REBAL_MIN_RMB = 2000.0   # Strategy 2 (M4) micro-rebalance floor (RMB) on same-ETF holds
 M4_MICRO_REBAL_MIN_RATIO = 0.02   # Strategy 2 (M4) micro-rebalance band (2.0% of account equity)
+M4_ULTRA_MICRO_REBAL_MIN_RMB = 2000.0   # Strategy 8 ETF leg micro-rebalance floor (RMB) on same-ETF holds
+M4_ULTRA_MICRO_REBAL_MIN_RATIO = 0.05   # Strategy 8 ETF leg 5.0% plateau damper (anti-overfit verified)
 HS300_MICRO_REBAL_MIN_RMB = 2000.0   # Strategy 6 (HS300-Pro) micro-rebalance floor (RMB) on kept stocks
 HS300_MICRO_REBAL_MIN_RATIO = 0.10   # Strategy 6 (HS300-Pro) 10% drift deadband on kept stocks (ordinary rebalances)
 
@@ -88,7 +90,7 @@ STRATEGY_SPECS: list[tuple[str, str]] = [
     ("s15_dividend", "红利冠军 S15"),
     ("ah_div20", "高股息 Top4(双护盾)"),
     ("hs300_div20", "沪深300高股息 Top4(Pro)"),
-    ("m4_ultra_wf", "⑧-ETF腿 M4-Ultra错峰"),
+    ("m4_ultra_wf", "⑧-ETF腿 M4-Ultra中频错峰"),
     ("hs300_ultra", "⑧-股票腿 HS300-Ultra"),
 ]
 
@@ -105,8 +107,8 @@ COMBO_V2_SPEC: tuple[str, str, str] = (
 )
 COMBO_ULTRA_SPEC: tuple[str, str, str] = (
     "combo_ultra",
-    "双核 Ultra 错峰 50/50",
-    "50% ⑧-ETF腿(周三五错峰) + 50% ⑧-股票腿(HS300-Ultra)",
+    "双核 Ultra 中频错峰 50/50",
+    "50% ⑧-ETF腿(周三五中频错峰·5%防碎单) + 50% ⑧-股票腿(HS300-Ultra)",
 )
 COMBO_REBAL_NEAR_BAND = 0.05   # Soft top-banner hint on existing emails when >= 55/45 (< 60/40); no subject change, no extra email
 COMBO_REBAL_BAND = 0.10        # Alert when |w_m4 - 0.50| >= 10% (i.e. >= 60/40 or <= 40/60)
@@ -1220,7 +1222,7 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         hs_allow_trade = False
         hs_reason = f"沪深300高股息Pro数据异常已隔离(维持原仓位估值): {str(hs_exc)[:80]}"
 
-    # Fault-isolated 8th strategy: 💎 双核 Ultra 错峰 50/50 (纯结构三核 · 无长债: Wed+Fri + Full US+Gold + Score/vol60)
+    # Fault-isolated 8th strategy: 💎 双核 Ultra 中频错峰 50/50 (纯结构三核 · 无长债 · 5%防碎单)
     m4u_acct = state["accounts"].setdefault("m4_ultra_wf", _init_account(INITIAL_PAPER_CAPITAL))
     hsu_acct = state["accounts"].setdefault("hs300_ultra", _init_account(INITIAL_PAPER_CAPITAL))
     w_m4u: dict[str, float] = dict(m4u_acct.get("last_target_weights") or {})
@@ -1363,7 +1365,10 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
                 )
             )
         )
-        if sid in ("m1_daily", "m4_weekly", "s15_dividend", "m4_ultra_wf"):
+        if sid == "m4_ultra_wf":
+            micro_rmb = M4_ULTRA_MICRO_REBAL_MIN_RMB
+            micro_ratio = M4_ULTRA_MICRO_REBAL_MIN_RATIO
+        elif sid in ("m1_daily", "m4_weekly", "s15_dividend"):
             micro_rmb = M4_MICRO_REBAL_MIN_RMB
             micro_ratio = M4_MICRO_REBAL_MIN_RATIO
         elif (
@@ -1566,7 +1571,7 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         "balance": c2_bal,
     }
 
-    # Strategy #8: virtual-leg 60/40 (±10%) threshold-rebalanced composite (50% M4-Ultra错峰 + 50% HS300-Ultra)
+    # Strategy #8: virtual-leg 60/40 (±10%) threshold-rebalanced composite (50% M4-Ultra中频错峰 + 50% HS300-Ultra)
     cu = state.setdefault("combo_ultra_state", {"prev_val": INITIAL_PAPER_CAPITAL, "peak_val": INITIAL_PAPER_CAPITAL})
     if "leg_m4" in cu and "leg_hs300" in cu:
         legu_m4 = float(cu["leg_m4"]) * (1.0 + float(eq_row["m4_ultra_wf_daily_ret"]))
@@ -1580,7 +1585,7 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         legu_m4,
         legu_hs,
         prev_active=prev_imbu,
-        m4_label="⑧-ETF腿 M4-Ultra错峰",
+        m4_label="⑧-ETF腿 M4-Ultra中频错峰",
         light_label="⑧-股票腿 HS300-Ultra",
     )
     if cu_bal["imbalanced"]:
@@ -1957,7 +1962,7 @@ def build_notification_email(
         cu_bal = compute_combo_balance(
             float(smap.get("m4_ultra_wf", {}).get("equity", INITIAL_PAPER_CAPITAL)),
             float(smap.get("hs300_ultra", {}).get("equity", INITIAL_PAPER_CAPITAL)),
-            m4_label="⑧-ETF腿 M4-Ultra错峰",
+            m4_label="⑧-ETF腿 M4-Ultra中频错峰",
             light_label="⑧-股票腿 HS300-Ultra",
         )
     imb_near = bool(c_bal.get("near_imbalance", False))
@@ -2153,7 +2158,7 @@ def build_notification_email(
     elif imb_warn or imb2_warn or imbu_warn:
         bits = []
         if imbu_warn:
-            bits.append(f"⑧双核Ultra {imbu_w_m4:.1f}/{imbu_w_hs:.1f}")
+            bits.append(f"⑧双核Ultra中频错峰 {imbu_w_m4:.1f}/{imbu_w_hs:.1f}")
         if imb2_warn:
             bits.append(f"⑦双核Pro {imb2_w_m4:.1f}/{imb2_w_hs:.1f}")
         if imb_warn:
@@ -2217,12 +2222,12 @@ def build_notification_email(
         )
     if imbu_warn:
         t_lines.append(
-            f"⚖️ ⑧ 双核Ultra 50/50 仓位失衡提醒: 当前实时配比 ⑧-ETF {imbu_w_m4:.1f}% / ⑧-股票 {imbu_w_hs:.1f}%（已偏离 60/40 边界）。"
+            f"⚖️ ⑧ 双核Ultra中频错峰 50/50 仓位失衡提醒: 当前实时配比 ⑧-ETF {imbu_w_m4:.1f}% / ⑧-股票 {imbu_w_hs:.1f}%（已偏离 60/40 边界）。"
             f"建议将超配的 {cu_bal['heavy_side']} 约 {cu_bal['transfer_pct']:.1f}% 总资金划转至 {cu_bal['light_side']}，恢复 50/50 平衡。"
         )
     elif imbu_near:
         t_lines.append(
-            f"💡 ⑧ 双核Ultra 50/50 配比接近 60/40（当前 ⑧-ETF {imbu_w_m4:.1f}% / ⑧-股票 {imbu_w_hs:.1f}%）：暂未触发硬再平衡，如有新资金可优先补弱腿（{cu_bal['light_side']}）。"
+            f"💡 ⑧ 双核Ultra中频错峰 50/50 配比接近 60/40（当前 ⑧-ETF {imbu_w_m4:.1f}% / ⑧-股票 {imbu_w_hs:.1f}%）：暂未触发硬再平衡，如有新资金可优先补弱腿（{cu_bal['light_side']}）。"
         )
     if imb2_warn:
         t_lines.append(
@@ -2258,7 +2263,7 @@ def build_notification_email(
         lines.append(f"  调仓后: {si.get('actual_detail', si.get('actual_holding', '-'))}")
         lines.append(f"  原因: {si.get('reason', '-')}")
 
-    t_lines.append("\n=== 一、主力组合专区（3秒速览）：💎⑧ Ultra 错峰 & 🚀⑦ 双核 Pro ===")
+    t_lines.append("\n=== 一、主力组合专区（3秒速览）：💎⑧ 中频错峰 Ultra & 🚀⑦ 双核 Pro ===")
     if focus_has_action:
         t_timing = "⚠️已过15:00收盘，请于次日 09:30 开盘5分钟内补单" if delayed else "请于 15:00 收盘前按限价单执行"
         if focus_trades_count > 0:
@@ -2353,7 +2358,7 @@ def build_notification_email(
     s8_hsu_cmp = list(s8_hsu.get("comparison") or [])
 
     if smap.get("m4_ultra_wf"):
-        t_lines.append(f"\n💎 ⑧-ETF 错峰当前持仓(纯短融511360防守): {smap['m4_ultra_wf'].get('actual_detail', smap['m4_ultra_wf'].get('actual_holding', '-'))}")
+        t_lines.append(f"\n💎 ⑧-ETF 中频错峰当前持仓(5%防碎单·纯短融511360防守): {smap['m4_ultra_wf'].get('actual_detail', smap['m4_ultra_wf'].get('actual_holding', '-'))}")
         if s8_m4u.get("weights"):
             t_lines.append(
                 f"  周三/周五合并目标: 周三[{_fmt_w_brief(s8_m4u.get('w_wed'))}] · "
@@ -2539,7 +2544,7 @@ def build_notification_email(
         "s15_dividend": "③ S15 红利",
         "ah_div20": "④ 原生高股息",
         "hs300_div20": "⑥ HS300-Pro",
-        "m4_ultra_wf": "⑧-ETF 错峰",
+        "m4_ultra_wf": "⑧-ETF 中频错峰",
         "hs300_ultra": "⑧-股票 Ultra",
     }
     def _strat_cell(sid: str, width_pct: str = "25%", show_meta: bool = False) -> str:
@@ -2579,7 +2584,7 @@ def build_notification_email(
             imbu_txt = f"⚖️ 失衡 {imbu_short}" if imbu_warn else (f"💡 接近60/40 ({imbu_short})" if imbu_near else f"配比 {imbu_w_m4:.0f}/{imbu_w_hs:.0f}")
             u_cells.append(
                 f'<td class="m-stack m-kpi-cell" style="width:33.4%;padding:8px 8px;border:1px solid #5eead4;border-top:3px solid #0d9488;background:#f0fdfa;vertical-align:top;border-radius:4px;">'
-                f'<div style="font-size:11.5px;font-weight:700;color:#115e59;white-space:nowrap;">💎⑧ 双核Ultra错峰</div>'
+                f'<div style="font-size:11.5px;font-weight:700;color:#115e59;white-space:nowrap;">💎⑧ 双核Ultra中频错峰</div>'
                 f'<div style="font-size:16px;font-weight:800;color:{_pct_color(combo_ultra_sum["cum_ret"])};margin-top:3px;">{_fmt_pct_signed(combo_ultra_sum["cum_ret"])}</div>'
                 f'<div style="font-size:10.5px;color:#134e4a;margin-top:1px;">今日 <span style="color:{_pct_color(combo_ultra_sum["daily_ret"])};font-weight:600;">{_fmt_pct_signed(combo_ultra_sum["daily_ret"])}</span></div>'
                 f'<div style="font-size:10.5px;color:#0f766e;margin-top:2px;">净值 {combo_ultra_sum["equity"]:,.0f} · 回撤 {combo_ultra_sum["dd"]*100:.2f}%</div>'
@@ -2587,7 +2592,7 @@ def build_notification_email(
                 f'</td>'
             )
         focus_ultra_html = (
-            '<div style="font-size:12px;font-weight:700;color:#0f766e;margin:2px 0 4px 0;">💎 新主力策略⑧：双核 Ultra 错峰 50/50（周三五错峰 + 满额美金双核 + 评分/波动 · 纯短融/现金无长债）</div>'
+            '<div style="font-size:12px;font-weight:700;color:#0f766e;margin:2px 0 4px 0;">💎 新主力策略⑧：双核 Ultra 中频错峰 50/50（周三五错峰 + 5%防碎单 + 满额美金双核 + 评分/波动 · 纯短融/现金无长债）</div>'
             '<table class="m-kpi-table" style="width:100%;border-collapse:separate;border-spacing:6px 0;margin:0 -6px 10px -6px;">'
             f'<tr>{"".join(u_cells)}</tr></table>'
         )
@@ -2806,7 +2811,7 @@ def build_notification_email(
                 )
             u8_parts.append(
                 f'<div style="font-size:12px;color:#134e4a;">'
-                f'<b>💎 ⑧-ETF腿当前持仓（周三+周五错峰 · 2%防碎单 · 短融511360防守）：</b>'
+                f'<b>💎 ⑧-ETF腿当前持仓（周三+周五中频错峰 · 5%防碎单 · 短融511360防守）：</b>'
                 f'{html.escape(str(m4u_si.get("actual_detail", m4u_si.get("actual_holding", "-"))))}'
                 f'{u8_wf_line}</div>'
             )
@@ -3261,7 +3266,7 @@ def build_notification_email(
         combo_imb_banner_html += (
             f'<div style="background:{ibu_bg};border:1px solid {ibu_bd};border-left:4px solid {ibu_bd};'
             f'border-radius:6px;padding:9px 12px;font-size:12.5px;color:{ibu_fg};margin-bottom:14px;">'
-            f'<b>⚖️ ⑧ 双核Ultra 50/50 仓位失衡提醒（≥60/40）：</b>当前实时配比 '
+            f'<b>⚖️ ⑧ 双核Ultra中频错峰 50/50 仓位失衡提醒（≥60/40）：</b>当前实时配比 '
             f'<b>⑧-ETF {imbu_w_m4:.1f}% / ⑧-股票 {imbu_w_hs:.1f}%</b>。'
             f'建议将超配的 <b>{html.escape(cu_bal["heavy_side"])}</b> 约 <b>{cu_bal["transfer_pct"]:.1f}%</b> 总资金划转至 '
             f'<b>{html.escape(cu_bal["light_side"])}</b>，恢复 50/50 平衡。'
@@ -3271,7 +3276,7 @@ def build_notification_email(
         combo_imb_banner_html += (
             f'<div style="background:#f0fdfa;border:1px solid #0d9488;border-left:4px solid #0d9488;'
             f'border-radius:6px;padding:9px 12px;font-size:12.5px;color:#115e59;margin-bottom:14px;">'
-            f'<b>💡 ⑧ 双核Ultra 50/50 接近 60/40（当前 ⑧-ETF {imbu_w_m4:.1f}% / ⑧-股票 {imbu_w_hs:.1f}%）：</b>'
+            f'<b>💡 ⑧ 双核Ultra中频错峰 50/50 接近 60/40（当前 ⑧-ETF {imbu_w_m4:.1f}% / ⑧-股票 {imbu_w_hs:.1f}%）：</b>'
             f'暂未超线；如有新资金可优先补弱腿（{html.escape(cu_bal["light_side"])}）。'
             f'</div>'
         )
@@ -3337,7 +3342,7 @@ def build_notification_email(
         else ("💡接近60/40，如有新资金可优先补弱腿" if imb2_near else "正常")
     )
     hb_combo_txt = (
-        f" ⑧双核Ultra配比 ⑧-ETF {imbu_w_m4:.1f}% / ⑧-股票 {imbu_w_hs:.1f}%（{hb_combou_status}）；"
+        f" ⑧双核Ultra中频错峰配比 ⑧-ETF {imbu_w_m4:.1f}% / ⑧-股票 {imbu_w_hs:.1f}%（{hb_combou_status}）；"
         f"⑤原生双核配比 M4 {imb_w_m4:.1f}% / 高股息④ {imb_w_ah:.1f}%（{hb_combo_status}）；"
         f"⑦双核Pro配比 M4 {imb2_w_m4:.1f}% / HS300-Pro⑥ {imb2_w_hs:.1f}%（{hb_combo2_status}）。"
     )
@@ -3404,7 +3409,7 @@ def build_notification_email(
     focus_section_html = f"""
     <div class="m-focus-box" style="border:1.5px solid #5eead4;border-top:4px solid #0d9488;border-radius:10px;padding:13px 15px;margin-bottom:4px;background:#fcfefe;">
       <div style="font-size:15px;font-weight:800;color:#115e59;margin-bottom:8px;">
-        一、主力组合专区（3秒速览）：💎⑧ Ultra 错峰 &amp; 🚀⑦ 双核 Pro
+        一、主力组合专区（3秒速览）：💎⑧ 中频错峰 Ultra &amp; 🚀⑦ 双核 Pro
       </div>
       {focus_verdict_html}
       {focus_trades_html}
@@ -3604,7 +3609,7 @@ def send_trade_notification(
         combo_ultra_bal = compute_combo_balance(
             float(smap_now.get("m4_ultra_wf", {}).get("equity", INITIAL_PAPER_CAPITAL)),
             float(smap_now.get("hs300_ultra", {}).get("equity", INITIAL_PAPER_CAPITAL)),
-            m4_label="⑧-ETF腿 M4-Ultra错峰",
+            m4_label="⑧-ETF腿 M4-Ultra中频错峰",
             light_label="⑧-股票腿 HS300-Ultra",
         )
     data_health = result.get("data_health") or {}

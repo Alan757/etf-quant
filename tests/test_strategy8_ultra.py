@@ -198,7 +198,11 @@ class TestStrategy8Ultra(unittest.TestCase):
             self.assertNotIn("sh511010", trig.get("stale_etfs", []))
 
     def test_04_m4_ultra_wedfri_lock_and_high_lot_etf_damper(self) -> None:
-        """ETF leg enforces 2.0% / 2000 RMB damper (including high-lot sh511360) and respects weekday lock."""
+        """ETF leg enforces 5.0% / 2000 RMB damper (m4_weekly stays 2.0%), high-lot guard & weekday lock."""
+        self.assertEqual(pt.M4_MICRO_REBAL_MIN_RATIO, 0.02)
+        self.assertEqual(pt.M4_ULTRA_MICRO_REBAL_MIN_RATIO, 0.05)
+        self.assertEqual(pt.M4_ULTRA_MICRO_REBAL_MIN_RMB, 2000.0)
+
         quotes = {
             "sh513100": _make_quote("sh513100", 1.80),
             "sh518880": _make_quote("sh518880", 6.00),
@@ -206,21 +210,21 @@ class TestStrategy8Ultra(unittest.TestCase):
         }
         acct = pt._init_account(100000.0)
         acct["positions"] = {
-            "sh513100": {"shares": 20000, "avg_cost": 1.80, "last_price": 1.80},
-            "sh518880": {"shares": 6000, "avg_cost": 6.00, "last_price": 6.00},
-            "sh511360": {"shares": 100, "avg_cost": 114.30, "last_price": 114.30},  # 11,430
+            "sh513100": {"shares": 20000, "avg_cost": 1.80, "last_price": 1.80},  # 36,000 (36%)
+            "sh518880": {"shares": 6000, "avg_cost": 6.00, "last_price": 6.00},   # 36,000 (36%)
+            "sh511360": {"shares": 100, "avg_cost": 114.30, "last_price": 114.30},  # 11,430 (11.43%)
         }
         acct["cash"] = 100000.0 - (20000 * 1.80 + 6000 * 6.00 + 100 * 114.30)
 
-        # Tiny drift where 1 lot of sh511360 slightly exceeds 11.4% target must NOT liquidate
-        tw_tiny = {"sh513100": 0.37, "sh518880": 0.35, "sh511360": 0.114}
+        # 3.5% drift on sh513100/sh518880 + tiny drift on high-lot sh511360 must ALL be suppressed by 5% damper
+        tw_35 = {"sh513100": 0.395, "sh518880": 0.325, "sh511360": 0.114}
         tr_tiny, _, _, _, _ = pt._rebalance_account(
-            acct, tw_tiny, quotes,
-            sid="m4_ultra_wf", sname="⑧-ETF腿 M4-Ultra错峰",
-            trade_date="2027-01-06", time_bjt="14:44:00", reason="damper test",
+            acct, tw_35, quotes,
+            sid="m4_ultra_wf", sname="⑧-ETF腿 M4-Ultra中频错峰",
+            trade_date="2027-01-06", time_bjt="14:44:00", reason="5% damper test",
             is_stock=False, allow_trade=True, greedy_fill=False,
-            micro_rebal_min_rmb=pt.M4_MICRO_REBAL_MIN_RMB,
-            micro_rebal_ratio=pt.M4_MICRO_REBAL_MIN_RATIO,
+            micro_rebal_min_rmb=pt.M4_ULTRA_MICRO_REBAL_MIN_RMB,
+            micro_rebal_ratio=pt.M4_ULTRA_MICRO_REBAL_MIN_RATIO,
         )
         self.assertEqual(tr_tiny, [])
 
@@ -228,13 +232,26 @@ class TestStrategy8Ultra(unittest.TestCase):
         tw_big = {"sh513100": 0.10, "sh518880": 0.10, "sh511360": 0.70}
         tr_locked, _, _, _, _ = pt._rebalance_account(
             acct, tw_big, quotes,
-            sid="m4_ultra_wf", sname="⑧-ETF腿 M4-Ultra错峰",
+            sid="m4_ultra_wf", sname="⑧-ETF腿 M4-Ultra中频错峰",
             trade_date="2027-01-07", time_bjt="14:44:00", reason="weekday lock test",
             is_stock=False, allow_trade=False, greedy_fill=False,
-            micro_rebal_min_rmb=pt.M4_MICRO_REBAL_MIN_RMB,
-            micro_rebal_ratio=pt.M4_MICRO_REBAL_MIN_RATIO,
+            micro_rebal_min_rmb=pt.M4_ULTRA_MICRO_REBAL_MIN_RMB,
+            micro_rebal_ratio=pt.M4_ULTRA_MICRO_REBAL_MIN_RATIO,
         )
         self.assertEqual(tr_locked, [])
+
+        # 6.5% drift on decision day passes 5% damper cleanly
+        tw_65 = {"sh513100": 0.425, "sh518880": 0.295, "sh511360": 0.114}
+        tr_move, _, _, _, _ = pt._rebalance_account(
+            acct, tw_65, quotes,
+            sid="m4_ultra_wf", sname="⑧-ETF腿 M4-Ultra中频错峰",
+            trade_date="2027-01-08", time_bjt="14:44:00", reason=">5% move test",
+            is_stock=False, allow_trade=True, greedy_fill=False,
+            micro_rebal_min_rmb=pt.M4_ULTRA_MICRO_REBAL_MIN_RMB,
+            micro_rebal_ratio=pt.M4_ULTRA_MICRO_REBAL_MIN_RATIO,
+        )
+        self.assertTrue(len(tr_move) >= 2)
+        self.assertNotIn("sh511360", {t["code"] for t in tr_move})
 
     def test_05_hs300_ultra_pure_stock_tax_and_10pct_damper(self) -> None:
         """hs300_ultra is pure stock + cash: pays stamp/FIFO tax, obeys 10% damper, bypasses on shields."""
@@ -346,16 +363,21 @@ class TestStrategy8Ultra(unittest.TestCase):
             'id="u8-live-svg"',
             'id="u8l-btn-etf"',
             'id="u8l-btn-stock"',
-            "纯结构三核 · 无长债",
+            "纯结构三核 · 中频错峰 · 5%防碎单 · 无长债",
             "大白话看懂：策略⑧ 和 策略⑦ 到底哪里不一样？",
-            "关键数据正面对比：🚀⑦ 双核Pro vs 💎⑧ 错峰Ultra",
+            "关键数据正面对比：🚀⑦ 双核Pro vs 💎⑧ 中频错峰Ultra",
+            "中频错峰",
+            "5%防碎单",
+            "18.98%",
+            "26.01%",
+            "25.45%",
             "row-combo-u8",
             "g-ultra8",
             "imbuBanner",
             "对照 / 旧版 19y (年化/MDD/Sh)",
         ):
             self.assertIn(needle, html_txt)
-        for stale in ("七大策略", "七策略", "四策略", "五策略", "(N5)"):
+        for stale in ("七大策略", "七策略", "四策略", "五策略", "(N5)", "18.96%", "25.98%", "25.36%", "34.6x", "239.4笔", "82.0天", "82.0 天", "82.0次"):
             self.assertNotIn(stale, html_txt)
 
         # Ensure sh511010 does NOT leak into live holdings/positions or universe metadata
@@ -427,7 +449,7 @@ class TestStrategy8Ultra(unittest.TestCase):
         # Email rendering (live S8 payload + Section 3 parity + imbalance subject + isolated crash alert)
         replay = rdp._build_replay_result_for_test()
         replay["summary_by_strat"]["m4_ultra_wf"] = {
-            "name": "⑧-ETF腿 M4-Ultra错峰", "equity": 100803.19, "cum_ret": 0.008032,
+            "name": "⑧-ETF腿 M4-Ultra中频错峰", "equity": 100803.19, "cum_ret": 0.008032,
             "daily_ret": -0.010564, "dd": -0.016301, "trades_count": 0, "trades": [],
             "actual_holding": "513500 87% + 510880 13%", "actual_detail": "标普500 87% + 红利 13%",
         }
@@ -446,16 +468,19 @@ class TestStrategy8Ultra(unittest.TestCase):
         subj, txt_b, html_b = pt.build_notification_email(replay, is_heartbeat=True)
         self.assertIn("⑧", html_b)
         self.assertIn("#ultra8", html_b)
+        self.assertIn("中频错峰", html_b)
+        self.assertIn("5%防碎单", html_b)
         self.assertIn("⑧-ETF腿当前持仓", html_b)
         self.assertIn("⑧-股票腿当前持仓", html_b)
         self.assertIn("成都银行", html_b)
         self.assertNotIn("511010", html_b)
+        self.assertNotIn("⑧-ETF腿当前持仓（周三+周五错峰 · 2%防碎单", html_b)
         for stale in ("七大策略", "七策略", "四策略", "五策略"):
             self.assertNotIn(stale, subj)
             self.assertNotIn(stale, txt_b)
             self.assertNotIn(stale, html_b)
         sec3_txt = txt_b.split("=== 三、八大策略")[1]
-        self.assertIn("⑧-ETF腿 M4-Ultra错峰", sec3_txt)
+        self.assertIn("⑧-ETF腿 M4-Ultra中频错峰", sec3_txt)
         self.assertIn("⑧-股票腿 HS300-Ultra", sec3_txt)
         self.assertTrue(len(subj) > 5 and len(txt_b) > 100)
 
@@ -468,8 +493,8 @@ class TestStrategy8Ultra(unittest.TestCase):
         cu_imb = pt.compute_combo_balance(125000.0, 80000.0, m4_label="⑧-ETF腿", light_label="⑧-股票腿")
         subj_imb, txt_imb, html_imb = pt.build_notification_email(replay_imb, combo_ultra_balance=cu_imb)
         self.assertIn("仓位失衡⑧61/39", subj_imb)
-        self.assertIn("⑧ 双核Ultra 50/50 仓位失衡提醒", txt_imb)
-        self.assertIn("⑧ 双核Ultra 50/50 仓位失衡提醒", html_imb)
+        self.assertIn("⑧ 双核Ultra中频错峰 50/50 仓位失衡提醒", txt_imb)
+        self.assertIn("⑧ 双核Ultra中频错峰 50/50 仓位失衡提醒", html_imb)
 
         replay_err = dict(replay)
         replay_err["strategy8_result"] = {"status": "ERROR", "error": "boom-s8"}

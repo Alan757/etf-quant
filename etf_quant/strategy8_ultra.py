@@ -1,4 +1,4 @@
-"""Production Strategy 8 Engine: 💎 双核 Ultra 错峰 50/50 (纯结构三核 · 无长债).
+"""Production Strategy 8 Engine: 💎 双核 Ultra 中频错峰 50/50 (纯结构三核 · 无长债 · 5%防碎单).
 
 Ablation-verified flagship composite pairing 3 clean structural upgrades (zero 511010 long-bond leg),
 strictly Pareto-dominating Strategy 7 across 8y, 12.5y, 19y, OOS, 25-path anti-luck,
@@ -317,7 +317,7 @@ def generate_m4_ultra_wedfri_signal(
     core_txt = "+".join(c[2:] for c in (fri_diag["core_codes"] or wed_diag["core_codes"])) or "511360"
     sat_w = "+".join(c[2:] for c in wed_diag["sat_codes"]) or "防守"
     sat_f = "+".join(c[2:] for c in fri_diag["sat_codes"]) or "防守"
-    reason = f"M4-Ultra错峰[{day_tag}] 满额美金逆波核({core_txt}) | 周三:{sat_w} · 周五:{sat_f} | 防守:511360/现金"
+    reason = f"M4-Ultra中频错峰[{day_tag}] 满额美金逆波核({core_txt}) | 周三:{sat_w} · 周五:{sat_f} | 5%防碎单 · 防守:511360/现金"
 
     return {
         "weights": w_merged,
