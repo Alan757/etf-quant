@@ -2330,13 +2330,15 @@ def build_notification_email(
         ei_tier = entry_idx.get("tier") or {}
         ei_sub = entry_idx.get("sub_scores") or {}
         t_lines.append(
-            f"\n[🧭 策略⑦(双核Pro)推荐入市指数·持股体验：{entry_idx['score']:.1f}/100 ({ei_tier.get('short_label', '')} · 较5日前 {entry_idx.get('delta_5d', 0.0):+.1f})]"
+            f"\n[🧭 双核⑦/⑧通用推荐入市指数·持股体验：{entry_idx['score']:.1f}/100 ({ei_tier.get('short_label', '')} · 较5日前 {entry_idx.get('delta_5d', 0.0):+.1f})]"
         )
         t_lines.append(
             f"双副分：长期赔率分 {ei_sub.get('val_odds_score', 0.0):.0f} | 短期防坑分 {ei_sub.get('dd_safety_score', 0.0):.0f}"
         )
+        if entry_idx.get("s8_history_summary"):
+            t_lines.append(f"{entry_idx.get('s8_history_summary', '')}")
         if entry_idx.get("history_summary"):
-            t_lines.append(f"{entry_idx.get('history_summary', '')}")
+            t_lines.append(f"🚀⑦ {entry_idx.get('history_summary', '')}")
         t_lines.append("18年回测显示偏热区持币等高分在1年/2年维度几乎全部跑输直接满仓。")
 
     def _fmt_w_brief(wm: dict[str, Any] | None) -> str:
@@ -2634,22 +2636,45 @@ def build_notification_email(
         ei_h250 = ei_tf.get("h250") or {}
         ei_h120 = ei_tf.get("h120") or {}
         ei_lt = ei_tf.get("lifetime") or {}
+        ei_s8_tf = entry_idx.get("s8_tier_stats_full") or {}
+        ei_s8_h250 = ei_s8_tf.get("h250") or {}
+        ei_s8_lt = ei_s8_tf.get("lifetime") or {}
         ei_hist_strip = ""
         if ei_h250 and ei_lt:
-            p8_col = "#dc2626" if float(ei_lt["p_loss_le8"]) >= 10 else ("#d97706" if float(ei_lt["p_loss_le8"]) > 0 else "#16a34a")
-            p_tr20 = float(ei_lt.get("p_trapped_20d", 0.0))
-            tr_mean = float(ei_lt.get("trapped20_rec_mean_td", ei_lt.get("hit_rec_mean_td", 0.0)))
-            tr_med = float(ei_lt.get("trapped20_rec_med_td", ei_lt.get("hit_rec_med_td", 0.0)))
-            tr_col = "#dc2626" if p_tr20 >= 46 else ("#d97706" if p_tr20 >= 44 else ("#0284c7" if p_tr20 >= 36 else "#16a34a"))
+            def _ei_metrics_row(tag_html: str, h250_d: dict[str, Any], lt_d: dict[str, Any]) -> str:
+                p8_col_r = "#dc2626" if float(lt_d["p_loss_le8"]) >= 10 else ("#d97706" if float(lt_d["p_loss_le8"]) > 0 else "#16a34a")
+                p_tr20_r = float(lt_d.get("p_trapped_20d", 0.0))
+                tr_mean_r = float(lt_d.get("trapped20_rec_mean_td", lt_d.get("hit_rec_mean_td", 0.0)))
+                tr_med_r = float(lt_d.get("trapped20_rec_med_td", lt_d.get("hit_rec_med_td", 0.0)))
+                tr_col_r = "#dc2626" if p_tr20_r >= 55 else ("#d97706" if p_tr20_r >= 42 else ("#0284c7" if p_tr20_r >= 30 else "#16a34a"))
+                return (
+                    f'<div style="margin-top:3px;">{tag_html}'
+                    f'<span style="display:inline-block;margin-right:8px;white-space:nowrap;">1年胜率 <b style="color:{ei_col};">{h250_d["win_rate"]:.1f}%</b></span>'
+                    f'<span style="display:inline-block;margin-right:8px;white-space:nowrap;">1年均收益 <b>{h250_d["mean_ret"]:+.1f}%</b></span>'
+                    f'<span style="display:inline-block;margin-right:8px;white-space:nowrap;">总体均浮亏 <b>{lt_d["mean_loss"]:.2f}%</b></span>'
+                    f'<span style="display:inline-block;margin-right:8px;white-space:nowrap;">浮亏8%以上概率 <b style="color:{p8_col_r};">{lt_d["p_loss_le8"]:.1f}%</b></span>'
+                    f'<span style="display:inline-block;margin-right:8px;white-space:nowrap;">被套概率 <b style="color:{tr_col_r};">{p_tr20_r:.1f}%</b>（连续20天不回本是被套）</span>'
+                    f'<span style="display:inline-block;white-space:nowrap;">若被套回本平均 <b>{tr_mean_r:.0f}天</b>（中位 {tr_med_r:.0f}天）</span>'
+                    f'</div>'
+                )
+
+            rows_dual = ""
+            if ei_s8_h250 and ei_s8_lt:
+                rows_dual += _ei_metrics_row(
+                    '<span style="display:inline-block;min-width:68px;font-weight:700;color:#0f766e;">💎⑧ Ultra</span> ',
+                    ei_s8_h250,
+                    ei_s8_lt,
+                )
+            rows_dual += _ei_metrics_row(
+                '<span style="display:inline-block;min-width:68px;font-weight:700;color:#6d28d9;">🚀⑦ Pro</span> ',
+                ei_h250,
+                ei_lt,
+            )
+            hdr_dual = "当前档位18年满仓实测（一分双表 · ⑧ vs ⑦）：" if (ei_s8_h250 and ei_s8_lt) else "当前档位18年满仓实测："
             ei_hist_strip = (
                 f'<div style="background:{ei_bg};border:1px solid {ei_col};border-radius:6px;padding:7px 10px;margin:8px 0;font-size:11.5px;color:#0f172a;line-height:1.75;">'
-                f'<div style="margin-bottom:2px;"><b>当前档位18年满仓实测：</b></div>'
-                f'<span style="display:inline-block;margin-right:8px;white-space:nowrap;">1年胜率 <b style="color:{ei_col};">{ei_h250["win_rate"]:.1f}%</b></span>'
-                f'<span style="display:inline-block;margin-right:8px;white-space:nowrap;">1年均收益 <b>{ei_h250["mean_ret"]:+.1f}%</b></span>'
-                f'<span style="display:inline-block;margin-right:8px;white-space:nowrap;">总体均浮亏 <b>{ei_lt["mean_loss"]:.2f}%</b></span>'
-                f'<span style="display:inline-block;margin-right:8px;white-space:nowrap;">浮亏8%以上概率 <b style="color:{p8_col};">{ei_lt["p_loss_le8"]:.1f}%</b></span>'
-                f'<span style="display:inline-block;margin-right:8px;white-space:nowrap;">被套概率 <b style="color:{tr_col};">{p_tr20:.1f}%</b>（连续20天不回本是被套）</span>'
-                f'<span style="display:inline-block;white-space:nowrap;">若被套回本平均 <b>{tr_mean:.0f}天</b>（中位 {tr_med:.0f}天）</span>'
+                f'<div style="margin-bottom:2px;"><b>{hdr_dual}</b></div>'
+                f'{rows_dual}'
                 f'</div>'
             )
         elif ei_h250 and ei_h120:
@@ -2666,7 +2691,7 @@ def build_notification_email(
             f'<div style="border:1px solid #cbd5e1;border-top:3px solid {ei_col};border-radius:8px;padding:11px 13px;margin-top:10px;margin-bottom:0;background:#ffffff;">'
             f'<table style="width:100%;border-collapse:collapse;"><tr>'
             f'<td class="m-stack" style="vertical-align:middle;">'
-            f'<div style="font-size:13.5px;font-weight:700;color:#0f172a;line-height:1.45;">🧭 策略 ⑦（双核 Pro）推荐入市指数 · 持股体验 '
+            f'<div style="font-size:13.5px;font-weight:700;color:#0f172a;line-height:1.45;">🧭 双核 ⑦/⑧ 通用推荐入市指数 · 持股体验 '
             f'<span style="display:inline-block;margin-left:4px;padding:2px 8px;border-radius:999px;background:{ei_col};color:#ffffff;font-size:11px;font-weight:700;vertical-align:middle;">{ei_emoji} {html.escape(ei_lbl)}</span></div>'
             f'<div style="font-size:11px;color:#64748b;margin-top:3px;">数据截至 {html.escape(str(entry_idx.get("as_of_date", "")))} · '
             f'长期赔率分 <b style="color:#0f172a;">{ei_sub.get("val_odds_score", 0.0):.0f}</b> · '

@@ -1033,7 +1033,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     <div class="card">
       <div class="card-head" style="gap:10px;flex-wrap:wrap;">
         <div class="win-tabs" id="gviz-mode-tabs">
-          <button type="button" class="win-btn active" id="gviz-tab-entry" onclick="setGuideViz('entry')">🧭 ⑦ 入市与持股体验评分</button>
+          <button type="button" class="win-btn active" id="gviz-tab-entry" onclick="setGuideViz('entry')">🧭 ⑦/⑧ 通用入市与持股体验</button>
           <button type="button" class="win-btn" id="gviz-tab-c7" onclick="setGuideViz('c7')">🚀 ⑦ 持股结构演变</button>
           <button type="button" class="win-btn" id="gviz-tab-c7contrib" onclick="setGuideViz('c7contrib')">💰 ⑦ 资产收益贡献</button>
           <button type="button" class="win-btn" id="gviz-tab-m4" onclick="setGuideViz('m4')">🌐 ② M4 持股结构演变</button>
@@ -1045,7 +1045,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
         </div>
       </div>
       <div style="font-size:0.75rem;color:#94a3b8;margin-bottom:8px;">
-        说明：以下 4 项结构与入市评分图表基于现行双核⑦ 19 年验真；策略⑧ 19 年净值/回撤与实盘双腿对比请看顶部「<a href="javascript:void(0)" onclick="switchTab('ultra8')" style="color:#5eead4;font-weight:700;text-decoration:none;">💎 策略⑧</a>」专页。
+        说明：入市评分采用「双核 ⑦/⑧ 通用温度计」（复用⑦双锚配方，18年与OOS预测力同时优于纯⑧），下方成绩单可一键切换 ⑧ / ⑦；结构演变与收益归因基于双核⑦ 19 年验真，策略⑧ 19 年净值/回撤与实盘双腿对比请看顶部「<a href="javascript:void(0)" onclick="switchTab('ultra8')" style="color:#5eead4;font-weight:700;text-decoration:none;">💎 策略⑧</a>」专页。
       </div>
 
       <div id="gviz-panel-entry">
@@ -1061,7 +1061,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
           <div id="entry-idx-tip" class="tooltip hidden"></div>
         </div>
         <div class="cmp-note" style="margin-top:8px;">
-          <b>读图说明：</b>彩色主线为策略 ⑦ 推荐入市指数（0–100，红偏热 / 橙偏温 / 蓝舒适 / 绿黄金）；紫色虚线为策略 ⑦ 同期增长净值曲线（每次切换窗口自动从 <b>1.00x</b> 起算）。19 年视图下 2008–2009 为滚动窗口预热期，虚线收益照常完整展示。
+          <b>读图说明：</b>彩色主线为<b>双核 ⑦/⑧ 通用推荐入市指数</b>（0–100，红偏热 / 橙偏温 / 蓝舒适 / 绿黄金）；紫色虚线为策略 ⑦ 同期增长净值曲线（作为参考锚，每次切换窗口自动从 <b>1.00x</b> 起算）。19 年视图下 2008–2009 为滚动窗口预热期，虚线收益照常完整展示。
         </div>
       </div>
 
@@ -1121,14 +1121,23 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     </div>
 
     <details class="card drawer-card" open>
-      <summary>📊 二·附：策略 ⑦ 推荐入市指数 · 持股体验分档成绩单与防踏空实测（点击可折叠）</summary>
+      <summary>📊 二·附：双核 ⑦/⑧ 通用推荐入市指数 · 持股体验分档成绩单与防踏空实测（点击可折叠）</summary>
       <div class="drawer-body">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
-          <span style="font-size:0.8rem;color:#94a3b8;">切换验真样本区间：</span>
-          <div class="win-tabs">
-            <button type="button" class="win-btn active" id="ei-btn-full" onclick="setEntryIdxWin('full')">全周期 (2009–2026)</button>
-            <button type="button" class="win-btn" id="ei-btn-early" onclick="setEntryIdxWin('early')">前半 (2009–2017)</button>
-            <button type="button" class="win-btn" id="ei-btn-recent" onclick="setEntryIdxWin('recent')">后半样本外 (2018–2026)</button>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span style="font-size:0.8rem;color:#94a3b8;">体验成绩单：</span>
+            <div class="win-tabs">
+              <button type="button" class="win-btn active" id="ei-strat-s8" onclick="setEntryIdxStrat('s8')">💎 ⑧ 中频错峰 Ultra</button>
+              <button type="button" class="win-btn" id="ei-strat-s7" onclick="setEntryIdxStrat('s7')">🚀 ⑦ 双核 Pro</button>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span style="font-size:0.8rem;color:#94a3b8;">验真区间：</span>
+            <div class="win-tabs">
+              <button type="button" class="win-btn active" id="ei-btn-full" onclick="setEntryIdxWin('full')">全周期 (2009–2026)</button>
+              <button type="button" class="win-btn" id="ei-btn-early" onclick="setEntryIdxWin('early')">前半 (2009–2017)</button>
+              <button type="button" class="win-btn" id="ei-btn-recent" onclick="setEntryIdxWin('recent')">后半样本外 (2018–2026)</button>
+            </div>
           </div>
         </div>
         <div class="signal-box" id="entry-idx-guide-summary" style="border-left-color:#06b6d4;margin-bottom:12px;"></div>
@@ -3557,11 +3566,20 @@ function renderLiveEiChart() {
 }
 
 let entryIdxWin = "full";
+let entryIdxStrat = "s8";
 function setEntryIdxWin(w) {
   entryIdxWin = w;
   ["full", "early", "recent"].forEach(k => {
     const b = document.getElementById("ei-btn-" + k);
     if (b) b.classList.toggle("active", k === w);
+  });
+  renderEntryIdxSection();
+}
+function setEntryIdxStrat(s) {
+  entryIdxStrat = s;
+  [["s8", "ei-strat-s8"], ["s7", "ei-strat-s7"]].forEach(([k, id]) => {
+    const b = document.getElementById(id);
+    if (b) b.classList.toggle("active", k === s);
   });
   renderEntryIdxSection();
 }
@@ -3601,17 +3619,27 @@ function renderEntryIdxLiveCard() {
     </div>`;
   }).join("");
 
-  const p8Col = lt ? (Number(lt.p_loss_le8) >= 10 ? "#ef4444" : (Number(lt.p_loss_le8) > 0 ? "#f59e0b" : "#22c55e")) : "#e2e8f0";
-  const trCol = lt ? (Number(lt.p_trapped_20d) >= 55 ? "#ef4444" : (Number(lt.p_trapped_20d) >= 42 ? "#f59e0b" : (Number(lt.p_trapped_20d) >= 30 ? "#38bdf8" : "#22c55e"))) : "#e2e8f0";
+  const s8tf = ei.s8_tier_stats_full || {};
+  const s8h250 = s8tf.h250 || {};
+  const s8lt = s8tf.lifetime || null;
+  const _fmtMiniRow = (tagHtml, h250Obj, ltObj) => {
+    const p8c = Number(ltObj.p_loss_le8) >= 10 ? "#ef4444" : (Number(ltObj.p_loss_le8) > 0 ? "#f59e0b" : "#22c55e");
+    const trc = Number(ltObj.p_trapped_20d) >= 55 ? "#ef4444" : (Number(ltObj.p_trapped_20d) >= 42 ? "#f59e0b" : (Number(ltObj.p_trapped_20d) >= 30 ? "#38bdf8" : "#22c55e"));
+    return `<div style="display:flex;gap:12px;flex-wrap:wrap;align-items:baseline;">
+      ${tagHtml}
+      <span>1年胜率 <b style="color:${col};">${Number(h250Obj.win_rate).toFixed(1)}%</b></span>
+      <span>1年均收益 <b class="pos">${Number(h250Obj.mean_ret) >= 0 ? "+" : ""}${Number(h250Obj.mean_ret).toFixed(1)}%</b></span>
+      <span>总体均浮亏 <b class="neg">${Number(ltObj.mean_loss).toFixed(2)}%</b></span>
+      <span>浮亏8%以上概率 <b style="color:${p8c};">${Number(ltObj.p_loss_le8).toFixed(1)}%</b></span>
+      <span>被套概率 <b style="color:${trc};">${Number(ltObj.p_trapped_20d).toFixed(1)}%</b><span style="color:var(--muted);">（连续20天不回本是被套）</span></span>
+      <span>若被套回本平均 <b style="color:#f8fafc;">${Number(ltObj.trapped20_rec_mean_td ?? ltObj.hit_rec_mean_td).toFixed(0)}天</b>（中位 ${Number(ltObj.trapped20_rec_med_td ?? ltObj.hit_rec_med_td).toFixed(0)}天）</span>
+    </div>`;
+  };
   const histMini = (h250.win_rate !== undefined && lt)
-    ? `<div style="display:flex;gap:14px;flex-wrap:wrap;font-size:0.78rem;margin-top:8px;padding:7px 10px;background:rgba(15,23,42,0.55);border-radius:6px;border:1px solid var(--border);">
-        <span>当前档位18年满仓实测：</span>
-        <span>1年胜率 <b style="color:${col};">${Number(h250.win_rate).toFixed(1)}%</b></span>
-        <span>1年均收益 <b class="pos">${Number(h250.mean_ret) >= 0 ? "+" : ""}${Number(h250.mean_ret).toFixed(1)}%</b></span>
-        <span>总体均浮亏 <b class="neg">${Number(lt.mean_loss).toFixed(2)}%</b></span>
-        <span>浮亏8%以上概率 <b style="color:${p8Col};">${Number(lt.p_loss_le8).toFixed(1)}%</b></span>
-        <span>被套概率 <b style="color:${trCol};">${Number(lt.p_trapped_20d).toFixed(1)}%</b><span style="color:var(--muted);">（连续20天不回本是被套）</span></span>
-        <span>若被套回本平均 <b style="color:#f8fafc;">${Number(lt.trapped20_rec_mean_td ?? lt.hit_rec_mean_td).toFixed(0)}天</b>（中位 ${Number(lt.trapped20_rec_med_td ?? lt.hit_rec_med_td).toFixed(0)}天）</span>
+    ? `<div style="display:flex;flex-direction:column;gap:5px;font-size:0.78rem;margin-top:8px;padding:8px 10px;background:rgba(15,23,42,0.55);border-radius:6px;border:1px solid var(--border);">
+        <div style="font-size:0.73rem;color:#94a3b8;font-weight:600;">当前档位 18 年满仓实测（一分双表 · ⑧ vs ⑦）：</div>
+        ${(s8h250.win_rate !== undefined && s8lt) ? _fmtMiniRow('<span style="display:inline-block;min-width:74px;color:#5eead4;font-weight:700;">💎⑧ Ultra</span>', s8h250, s8lt) : ""}
+        ${_fmtMiniRow('<span style="display:inline-block;min-width:74px;color:#c4b5fd;font-weight:700;">🚀⑦ Pro</span>', h250, lt)}
       </div>`
     : ((h250.win_rate !== undefined && h120.mean_dd !== undefined)
       ? `<div style="display:flex;gap:14px;flex-wrap:wrap;font-size:0.78rem;margin-top:8px;padding:7px 10px;background:rgba(15,23,42,0.55);border-radius:6px;border:1px solid var(--border);">
@@ -3627,7 +3655,7 @@ function renderEntryIdxLiveCard() {
     <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap;">
       <div style="flex:1;min-width:240px;">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <span style="font-size:0.98rem;font-weight:700;color:#f8fafc;">🧭 策略 ⑦（双核 Pro）推荐入市指数 · 持股体验</span>
+          <span style="font-size:0.98rem;font-weight:700;color:#f8fafc;">🧭 双核 ⑦/⑧ 通用推荐入市指数 · 持股体验</span>
           <span class="pill-sm" style="background:${col};">${tier.emoji || ""} ${tier.label || tier.short_label || ""}</span>
         </div>
         <div style="font-size:0.76rem;color:var(--muted);margin-top:4px;">
@@ -3861,11 +3889,15 @@ function renderEntryIdxSection() {
   const sc = ref.scorecard || {};
   const ic = sc.ic_summary || {};
   const abl = sc.ablation_vs_ew || {};
+  const s8ic = sc.s8_ic_summary || {};
   const curScTxt = (ei.score !== undefined) ? `当前最新读数 <b>${Number(ei.score).toFixed(1)} 分（${(ei.tier || {}).short_label || ""}）</b>。` : "";
+  const s8IcTxt = (s8ic.corr_s7_s8 !== undefined)
+    ? `实测 <b>⑦ 与 ⑧ 自建温度计相关性高达 ${Number(s8ic.corr_s7_s8).toFixed(3)}</b>，且即使用来预测 ⑧，统一使用 ⑦ 温度计在近 8 年样本外仍更准（1年收益 IC <b>+${Number(s8ic.s7_on_s8_oos_r250).toFixed(3)}</b> vs 纯⑧ +${Number(s8ic.s8_on_s8_oos_r250).toFixed(3)}；浅浮亏 IC <b>+${Number(s8ic.s7_on_s8_oos_loss).toFixed(3)}</b> vs +${Number(s8ic.s8_on_s8_oos_loss).toFixed(3)}），因此采用<b>「一分双表」</b>共用同一分数、并排看 ⑧ 与 ⑦ 体验。`
+    : "";
   if (sumEl) {
     sumEl.innerHTML = `<b>30 秒看懂指数怎么算、怎么用：</b>` +
       `本指数按 <b>「50% ⑥母池股息利差 + 25% ②年线降温 + 25% ⑦整体年线降温」</b>（双锚混合：50% 经济固定锚 + 50% 5 年平滑正态 Z 分布 + EMA(3) 防抖）合成 0–100 分；相比旧版纯 5 年滚动（W9），<b>全 18 年综合 IC 从 ${Number(abl.ew_full_comp || 0).toFixed(3)} 提升到 ${Number(abl.win_full_comp || 0).toFixed(3)}、样本外 2018–2026 综合 IC 从 ${Number(abl.ew_oos_comp || 0).toFixed(3)} 提升到 ${Number(abl.win_oos_comp || 0).toFixed(3)}</b>，换档频率仅 <b>${abl.win_crossings_per_yr || 9.1} 次/年</b>。` +
-      `${curScTxt}<br/><b>用法只有一条：</b>无论几分都按策略 ⑦ 直接满仓跟进（现金跟随策略风控），高分（≥70）是加仓/大额建仓的黄金窗口，低分（&lt;30）只用来提示“前半年多扛点波动”。`;
+      `${s8IcTxt}${curScTxt}<br/><b>用法只有一条：</b>无论几分都按策略 ⑦/⑧ 直接满仓跟进（现金跟随策略风控），高分（≥70）是加仓/大额建仓的黄金窗口，低分（&lt;30）只用来提示“前半年多扛点波动（且同分下 ⑧ 的 ≥8% 深跌概率远低于 ⑦）”。`;
   }
 
   drawEntryIdxChart(
@@ -3878,10 +3910,14 @@ function renderEntryIdxSection() {
     document.getElementById("entry-idx-kpi-strip")
   );
 
-  const rows = sc[entryIdxWin] || sc.full || [];
+  const useS8 = (entryIdxStrat === "s8") && Array.isArray(sc["s8_" + entryIdxWin]) && sc["s8_" + entryIdxWin].length > 0;
+  const rows = useS8 ? sc["s8_" + entryIdxWin] : (sc[entryIdxWin] || sc.full || []);
+  const stratTitle = useS8 ? "💎 ⑧ 中频错峰 Ultra" : "🚀 ⑦ 双核 Pro";
   const winLbl = entryIdxWin === "early" ? "2009–2017 前半段" : (entryIdxWin === "recent" ? "2018–2025 后半样本外" : "2009–2025 全周期 (5偏移中位数)");
   const tierColors = { hot: "#ef4444", neutral_low: "#f59e0b", neutral_high: "#38bdf8", gold: "#22c55e" };
-  const uncond = (sc.unconditional_lifetime || {})[entryIdxWin] || null;
+  const uncond = useS8
+    ? ((sc.s8_unconditional_lifetime || {})[entryIdxWin] || null)
+    : ((sc.unconditional_lifetime || {})[entryIdxWin] || null);
   const uncondRowHtml = uncond ? `<tr style="border-top:2px solid #475569;background:rgba(15,23,42,0.5);color:#cbd5e1;">
       <td style="white-space:nowrap;"><b>全样本（无择时）</b></td>
       <td class="num">100.0%</td>
@@ -3893,7 +3929,7 @@ function renderEntryIdxSection() {
       <td class="num"><b>${Number(uncond.trapped20_rec_mean_td).toFixed(0)}</b> / ${Number(uncond.trapped20_rec_med_td).toFixed(0)}天</td>
       <td class="num ${Number(uncond.ret250_mean) >= 0 ? "pos" : "neg"}">${Number(uncond.ret250_mean) >= 0 ? "+" : ""}${Number(uncond.ret250_mean).toFixed(2)}% (${Number(uncond.ret250_win).toFixed(1)}%)</td>
     </tr>` : "";
-  tiersEl.innerHTML = `<div style="font-size:0.78rem;color:#93c5fd;margin-bottom:6px;font-weight:600;">${winLbl} · 一把满仓进场后的真实持股体验（总体最大浮亏 · 被套概率[连续20天不回本] · 单次回本天数）</div>
+  tiersEl.innerHTML = `<div style="font-size:0.78rem;color:${useS8 ? "#5eead4" : "#93c5fd"};margin-bottom:6px;font-weight:600;">${stratTitle} · ${winLbl} · 一把满仓进场后的真实持股体验（统一 ⑦ 温度计分档 · 总体最大浮亏 · 被套概率[连续20天不回本] · 单次回本天数）</div>
     <table style="font-size:0.78rem;">
       <thead><tr>
         <th>分数档位</th><th class="num">占比</th>

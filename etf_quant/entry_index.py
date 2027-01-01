@@ -269,8 +269,9 @@ def _build_plain_explanations(
         hist = ""
 
     method = (
-        "说明：0–100分由「⑥股息利差(50%) + ②年线降温(25%) + ⑦整体年线降温(25%)」经双锚混合(50%经济固定锚+50%5年平滑Z)+EMA(3)合成（固定锚与权重保持简洁整数刻度，2009–2017/2018–2025双段验证）。"
-        "按满仓原则直接跟策略⑦，现金完全跟随策略自身风控；18年回测显示偏热区持币等高分在1年/2年维度几乎全部跑输直接满仓。"
+        "说明：0–100分采用「双核⑦/⑧通用温度计」（复用⑦双锚混合配方：⑥股息利差50%+②年线降温25%+⑦整体年线降温25%，EMA3），"
+        "经18年与近8年OOS实测其预测力同时优于纯⑧打分，一分双表同时对应 ⑧Ultra 与 ⑦Pro 持股体验成绩单。"
+        "按满仓原则直接跟策略⑦/⑧，现金完全跟随策略自身风控；18年回测显示偏热区持币等高分在1年/2年维度几乎全部跑输直接满仓。"
     )
     return reason, hist, method
 
@@ -489,14 +490,33 @@ def update_and_evaluate_entry_index(
     tier_defs = list(base.get("tier_defs") or [])
     tier = _resolve_tier(score_r, tier_defs)
     tid = tier.get("id", "")
-    sc_full_map = {r["id"]: r for r in ((base.get("scorecard") or {}).get("full") or [])}
-    sc_recent_map = {r["id"]: r for r in ((base.get("scorecard") or {}).get("recent") or [])}
+    sc_obj = base.get("scorecard") or {}
+    sc_full_map = {r["id"]: r for r in (sc_obj.get("full") or [])}
+    sc_recent_map = {r["id"]: r for r in (sc_obj.get("recent") or [])}
+    s8_full_map = {r["id"]: r for r in (sc_obj.get("s8_full") or [])}
+    s8_recent_map = {r["id"]: r for r in (sc_obj.get("s8_recent") or [])}
     tier_stats_full = sc_full_map.get(tid) or {}
     tier_stats_recent = sc_recent_map.get(tid) or {}
+    s8_tier_stats_full = s8_full_map.get(tid) or {}
+    s8_tier_stats_recent = s8_recent_map.get(tid) or {}
 
     reason_summary, history_summary, method_oneliner = _build_plain_explanations(
         score_r, delta_5d, tier, pillars_out, tier_stats_full, tier_stats_recent, sub_odds, sub_safety
     )
+    s8_history_summary = ""
+    s8_h250 = s8_tier_stats_full.get("h250") or {}
+    s8_lt = s8_tier_stats_full.get("lifetime") or {}
+    s8_r250 = s8_tier_stats_recent.get("h250") or {}
+    if s8_h250 and s8_lt:
+        s8_recent_tail = f"，近8年该档1年胜率 {s8_r250['win_rate']:.0f}%" if s8_r250.get("win_rate") is not None else ""
+        s8_tr_mean = float(s8_lt.get("trapped20_rec_mean_td", s8_lt.get("hit_rec_mean_td", 0.0)))
+        s8_tr_med = float(s8_lt.get("trapped20_rec_med_td", s8_lt.get("hit_rec_med_td", 0.0)))
+        s8_p_tr20 = float(s8_lt.get("p_trapped_20d", 0.0))
+        s8_history_summary = (
+            f"💎⑧ 同档18年满仓实测：持有1年胜率 {s8_h250['win_rate']:.1f}%（平均 {s8_h250['mean_ret']:+.1f}%{s8_recent_tail}），"
+            f"总体均浮亏 {s8_lt['mean_loss']:.2f}%，浮亏8%以上概率 {s8_lt['p_loss_le8']:.1f}%，"
+            f"被套概率 {s8_p_tr20:.1f}%（连续20天不回本是被套），若被套回本平均 {s8_tr_mean:.0f} 天（中位 {s8_tr_med:.0f} 天）。"
+        )
 
     return {
         "as_of_date": dates_out[-1],
@@ -523,10 +543,13 @@ def update_and_evaluate_entry_index(
         "tier": tier,
         "tier_stats_full": tier_stats_full,
         "tier_stats_recent": tier_stats_recent,
+        "s8_tier_stats_full": s8_tier_stats_full,
+        "s8_tier_stats_recent": s8_tier_stats_recent,
         "pillars": pillars_out,
         "advice": str(tier.get("action_hint", "")),
         "reason_summary": reason_summary,
         "history_summary": history_summary,
+        "s8_history_summary": s8_history_summary,
         "method_oneliner": method_oneliner,
         "live_tail_days": len(new_dates_added),
     }

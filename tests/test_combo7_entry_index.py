@@ -57,8 +57,17 @@ class TestCombo7EntryIndex(unittest.TestCase):
                 self.assertGreater(full_rows[i]["lifetime"][key], full_rows[i + 1]["lifetime"][key])
         for wk in ("full", "early", "recent"):
             self.assertIn(wk, base["scorecard"]["unconditional_lifetime"])
+            self.assertIn(wk, base["scorecard"]["s8_unconditional_lifetime"])
+            self.assertEqual(len(base["scorecard"][f"s8_{wk}"]), 4)
             for r in base["scorecard"][wk]:
                 self.assertIn("lifetime", r)
+            for r8 in base["scorecard"][f"s8_{wk}"]:
+                self.assertIn("lifetime", r8)
+        self.assertIn("s8_ic_summary", base["scorecard"])
+        self.assertLess(
+            base["scorecard"]["s8_full"][0]["lifetime"]["p_loss_le8"],
+            base["scorecard"]["full"][0]["lifetime"]["p_loss_le8"],
+        )
 
         # Public ref omits bulky seed_daily & carries full 19y monthly history
         pub = load_entry_index_public_ref()
@@ -87,6 +96,8 @@ class TestCombo7EntryIndex(unittest.TestCase):
         self.assertAlmostEqual(r24_a["pool_dy_med"], 4.54, delta=0.05)
         self.assertIn("长期赔率分", r24_a["reason_summary"])
         self.assertIn("18年同档位一把满仓实测", r24_a["history_summary"])
+        self.assertIn("s8_tier_stats_full", r24_a)
+        self.assertIn("💎⑧ 同档18年满仓实测", r24_a["s8_history_summary"])
         self.assertTrue(r24_a["advice"])
         self.assertTrue(r24_a["method_oneliner"])
         self.assertNotIn("）（", r24_a["history_summary"])
@@ -120,6 +131,11 @@ class TestCombo7EntryIndex(unittest.TestCase):
         self.assertIn("当前档位18年满仓实测", html_b)
         self.assertNotIn("白话状态", html_b)
         self.assertNotIn("经5年平滑Z分布+EMA(3)合成", html_b)
+        self.assertIn("双核⑦/⑧通用推荐入市指数", text_b)
+        self.assertIn("💎⑧ 同档18年满仓实测", text_b)
+        self.assertIn("双核 ⑦/⑧ 通用推荐入市指数", html_b)
+        self.assertIn("一分双表", html_b)
+        self.assertIn("💎⑧ Ultra", html_b)
         self.assertIn("18年回测显示偏热区持币等高分在1年/2年维度几乎全部跑输直接满仓。", html_b)
         self.assertIn("18年回测显示偏热区持币等高分在1年/2年维度几乎全部跑输直接满仓。", text_b)
 
@@ -168,6 +184,11 @@ class TestCombo7EntryIndex(unittest.TestCase):
             "连续20天不回本是被套",
             "若被套单次回本",
             "若被套回本平均",
+            'id="ei-strat-s8"',
+            'id="ei-strat-s7"',
+            "双核 ⑦/⑧ 通用推荐入市指数",
+            "一分双表",
+            "s8_full",
         ):
             self.assertIn(needle, idx_html, f"Missing expected content in docs/index.html: {needle}")
         self.assertNotIn('"seed_daily":', idx_html)  # Bulky raw seed must NOT be embedded in HTML
