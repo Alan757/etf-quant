@@ -400,8 +400,10 @@ class TestStrategy8Ultra(unittest.TestCase):
         ):
             self.assertIn(needle, html_txt)
         html_ui_only = re.sub(r"const DATA = .*?;\r?\n", "", html_txt, count=1, flags=re.S)
-        for stale in ("七大策略", "七策略", "四策略", "五策略", "(N5)", "5%防碎单", "5%阻尼", "222.5笔", "78.9天", "78.9 天", "34.2x"):
+        for stale in ("七大策略", "七策略", "四策略", "五策略", "(N5)", "5%阻尼", "222.5笔", "78.9天", "78.9 天", "34.2x"):
             self.assertNotIn(stale, html_ui_only)
+        for stale_full in ("5%防碎单", "M4-Ultra错峰", "周三+周五错峰"):
+            self.assertNotIn(stale_full, html_txt)
 
         # Ensure sh511010 does NOT leak into live holdings/positions or universe metadata
         m_js = re.search(r"<script>\s*(.*)\s*</script>", html_txt, flags=re.S)
@@ -453,7 +455,8 @@ class TestStrategy8Ultra(unittest.TestCase):
                     self.assertNotIn(bad_tok, br_res.stderr)
                     self.assertNotIn(bad_tok, br_res.stdout)
                 self.assertNotIn("加载中...", br_res.stdout)
-                for dom_needle in ("g-ultra8", "row-combo-u8", "100803"):
+                m4_int_str = str(int(json.loads((cfg.PAPER_DIR / "multi_state.json").read_text(encoding="utf-8"))["accounts"]["m4_ultra_wf"]["prev_equity"]))
+                for dom_needle in ("g-ultra8", "row-combo-u8", m4_int_str):
                     self.assertIn(dom_needle, br_res.stdout)
 
         m_data = re.search(r"const DATA = (\{.*\});", js_code)
@@ -471,8 +474,10 @@ class TestStrategy8Ultra(unittest.TestCase):
 
         # Email rendering (live S8 payload + Section 3 parity + imbalance subject + isolated crash alert)
         replay = rdp._build_replay_result_for_test()
+        m4_st = json.loads((cfg.PAPER_DIR / "multi_state.json").read_text(encoding="utf-8"))["accounts"]["m4_ultra_wf"]
         replay["summary_by_strat"]["m4_ultra_wf"] = {
-            "name": "⑧-ETF腿 M4-Ultra中频错峰", "equity": 100803.19, "cum_ret": 0.008032,
+            "name": "⑧-ETF腿 M4-Ultra中频错峰", "equity": float(m4_st["prev_equity"]),
+            "cum_ret": round(float(m4_st["prev_equity"]) / cfg.INITIAL_PAPER_CAPITAL - 1.0, 6),
             "daily_ret": -0.010564, "dd": -0.016301, "trades_count": 0, "trades": [],
             "actual_holding": "513500 87% + 510880 13%", "actual_detail": "标普500 87% + 红利 13%",
         }

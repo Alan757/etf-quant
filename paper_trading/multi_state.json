@@ -225,13 +225,13 @@
     },
     "m4_ultra_wf": {
       "initial_capital": 100000.0,
-      "cash": 339.59,
+      "cash": 401.6,
       "positions": {
         "sh513500": {
           "code": "sh513500",
           "name": "标普500ETF",
-          "shares": 34100,
-          "avg_cost": 2.5438,
+          "shares": 34200,
+          "avg_cost": 2.536,
           "last_price": 2.554
         },
         "sh510880": {
@@ -242,14 +242,14 @@
           "last_price": 3.519
         }
       },
-      "peak_equity": 102473.59,
-      "prev_equity": 100803.19,
+      "peak_equity": 102796.4,
+      "prev_equity": 101120.6,
       "last_regime": "HEAVY",
       "last_target_weights": {
         "sh510880": 0.13,
         "sh513500": 0.87
       },
-      "last_reason": "M4-Ultra错峰[非调仓日] 满额美金逆波核(513500) | 周三:513500+513500 · 周五:513500+510880 | 防守:511360/现金"
+      "last_reason": "M4-Ultra中频错峰[非调仓日] 核周五(513500) + 卫三五(周三:513500+513500·周五:513500+510880) | 6%防碎单 · 防守:511360/现金"
     },
     "hs300_ultra": {
       "initial_capital": 100000.0,
@@ -321,7 +321,8 @@
         "sz000333": 0.2589,
         "sh600809": 0.1324
       },
-      "last_reason": "HS300-Ultra[2026-05] 评分/波动加权 Top4均息=5.72% | 250d回撤=-0.67% | 20d下行波动=5.49%(满仓) | 距调仓10天"
+      "last_reason": "HS300-Ultra[2026-05] 评分/波动加权 Top4均息=5.72% | 250d回撤=-0.67% | 20d下行波动=5.49%(满仓) | 距调仓10天",
+      "credited_dividends": []
     }
   },
   "updated_at_bjt": "2026-12-31 15:00:22",
@@ -349,11 +350,11 @@
     "summary_line": "全部数据源更新正常"
   },
   "combo_ultra_state": {
-    "prev_val": 101443.64,
-    "peak_val": 102498.75,
+    "prev_val": 101602.36,
+    "peak_val": 102658.96,
     "imbalance_active": false,
     "start_date": "2026-12-18",
-    "leg_m4": 50401.61,
+    "leg_m4": 50560.33,
     "leg_hs300": 51042.03
   }
 }

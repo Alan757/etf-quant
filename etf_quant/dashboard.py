@@ -1478,7 +1478,7 @@ function renderHeaderAndKpis() {
         : `待首个交易日建仓 (Score/vol60 · 纯现金防守)`;
     } else if (s.id === "m4_ultra_wf") {
       const posL = (a.positions || []).map(p => `${p.name}(${p.code.slice(2)}) ${p.weight_pct.toFixed(0)}%`).join(" + ");
-      topH = posL ? ("持仓: " + posL) : "待首个交易日建仓 (周三+周五错峰 + 满额美金核)";
+      topH = posL ? ("持仓: " + posL) : "待首个交易日建仓 (核周五+卫三五 + 满额美金核)";
     } else {
       topH = "持仓: " + ((a.positions || []).map(p => `${p.name}(${p.code.slice(2)}) ${p.weight_pct.toFixed(0)}%`).join(" + ") || "100% 现金");
     }

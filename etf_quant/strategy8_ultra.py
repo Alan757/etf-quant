@@ -6,7 +6,7 @@ Pareto-dominating Strategy 7 across 8y, 12.5y, 19y, OOS, 25-path anti-luck,
   1. ETF Leg (`m4_ultra_wf`, 50%):
        - Core/Satellite cadence decoupling: 35% US+Gold dual core updates strictly on Friday;
          65% Momentum/RSRS satellite merges 50% Wednesday + 50% Friday staggered cadence
-       - Live 6.0% / 2000 RMB micro-rebalance damper (cuts ~32.6 orders/yr vs 2x5d d=5%, WRC ΔCalmar p=0.078)
+       - Live 6.0% / 2000 RMB micro-rebalance damper (cuts 29.2 orders/yr vs 2x5d d=5%, WRC ΔCalmar p=0.078)
        - Full-budget 35% inverse-downside-vol US + Gold dual core (fixes legacy 25% dead-cash cap)
        - Defensive parking uses `sh511360` (short-term bond ETF) / pure cash (zero 511010 duration risk)
   2. Stock Leg (`hs300_ultra`, 50%):
