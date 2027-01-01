@@ -1035,9 +1035,9 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       <div class="card-head" style="gap:10px;flex-wrap:wrap;">
         <div class="win-tabs" id="gviz-mode-tabs">
           <button type="button" class="win-btn active" id="gviz-tab-entry" onclick="setGuideViz('entry')">🧭 ⑦/⑧ 通用入市与持股体验</button>
-          <button type="button" class="win-btn" id="gviz-tab-c7" onclick="setGuideViz('c7')">🚀 ⑦ 持股结构演变</button>
-          <button type="button" class="win-btn" id="gviz-tab-c7contrib" onclick="setGuideViz('c7contrib')">💰 ⑦ 资产收益贡献</button>
-          <button type="button" class="win-btn" id="gviz-tab-m4" onclick="setGuideViz('m4')">🌐 ② M4 持股结构演变</button>
+          <button type="button" class="win-btn" id="gviz-tab-c7" onclick="setGuideViz('c7')">💎/🚀 ⑦/⑧ 持股结构演变</button>
+          <button type="button" class="win-btn" id="gviz-tab-c7contrib" onclick="setGuideViz('c7contrib')">💰 ⑦/⑧ 资产收益贡献</button>
+          <button type="button" class="win-btn" id="gviz-tab-m4" onclick="setGuideViz('m4')">🌐 ②/⑧-ETF 持股结构演变</button>
         </div>
         <div class="win-tabs">
           <button type="button" class="win-btn" id="st-btn-8y" onclick="setStructWin('8y')">近 8 年 (2019–2026)</button>
@@ -1046,7 +1046,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
         </div>
       </div>
       <div style="font-size:0.75rem;color:#94a3b8;margin-bottom:8px;">
-        说明：入市评分采用「双核 ⑦/⑧ 通用温度计」（复用⑦双锚配方，18年与OOS预测力同时优于纯⑧），下方成绩单可一键切换 ⑧ / ⑦；结构演变与收益归因基于双核⑦ 19 年验真，策略⑧ 19 年净值/回撤与实盘双腿对比请看顶部「<a href="javascript:void(0)" onclick="switchTab('ultra8')" style="color:#5eead4;font-weight:700;text-decoration:none;">💎 策略⑧</a>」专页。
+        说明：以下 4 项图表均已支持一键切换 <b>💎⑧ 中频错峰 Ultra</b> 与 <b>🚀⑦ 双核 Pro</b>（入市评分共用最准的 ⑦ 通用温度计，下方成绩单与本卡 3 项结构/收益贡献图均可切换）；策略⑧ 19 年净值/回撤与实盘双腿对比请看顶部「<a href="javascript:void(0)" onclick="switchTab('ultra8')" style="color:#5eead4;font-weight:700;text-decoration:none;">💎 策略⑧</a>」专页。
       </div>
 
       <div id="gviz-panel-entry">
@@ -1067,18 +1067,24 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       </div>
 
       <div id="gviz-panel-c7" class="hidden">
-        <div style="font-size:0.82rem;font-weight:700;color:#d8b4fe;margin-bottom:4px;">🚀⑦ 双核 Pro 50/50（穿透到底层：② M4 + ⑥ 沪深300高股息Pro）— 月度平均资产配置（合计 100%）</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+          <div id="struct-combo-title" style="font-size:0.82rem;font-weight:700;color:#5eead4;">💎⑧ 双核 Ultra 中频错峰 50/50 — 月度平均资产配置（合计 100%）</div>
+          <div class="win-tabs">
+            <button type="button" class="win-btn active" id="struct-strat-s8" onclick="setStructStrat('s8')">💎 ⑧ 中频错峰 Ultra</button>
+            <button type="button" class="win-btn" id="struct-strat-s7" onclick="setStructStrat('s7')">🚀 ⑦ 双核 Pro</button>
+          </div>
+        </div>
         <div class="legend" id="struct-c7-legend" style="margin-bottom:6px;font-size:0.75rem;"></div>
         <div class="chart-wrap" id="struct-c7-wrap" style="position:relative;">
           <svg id="struct-c7-svg" viewBox="0 0 920 240" style="width:100%;height:auto;display:block;"></svg>
           <div id="struct-c7-tip" class="tooltip hidden"></div>
         </div>
         <div class="cmp-note" style="margin-top:8px;">
-          <b>读图说明：</b>月度日均持仓权重堆叠面积图（悬停查看任意月份占比），合计严格 <b>100%</b>。2008–2014 段 ② 含人民币折算 QQQ/SPY/GLD 代理，⑥ 按历史沪深300成分股半年度滚动（纯现金无城投债）。
+          <b>读图说明：</b>月度日均持仓权重堆叠面积图（悬停查看任意月份占比），合计严格 <b>100%</b>。2008–2014 段 ETF 腿含人民币折算 QQQ/SPY/GLD 代理，股票腿按历史沪深300成分股半年度滚动（纯现金无城投债/长债）。
         </div>
         <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--border);">
           <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
-            <div style="font-size:0.82rem;font-weight:700;color:#e2e8f0;">💰 各资产对策略 ⑦ 总收益贡献（8 年 / 12.5 年 / 19 年 · 精确可加 · 负贡献显式展示）</div>
+            <div id="struct-combo-contrib-title" style="font-size:0.82rem;font-weight:700;color:#e2e8f0;">💰 各资产对策略 ⑧ 总收益贡献（8 年 / 12.5 年 / 19 年 · 精确可加 · 负贡献显式展示）</div>
             <button type="button" class="small-btn" onclick="setGuideViz('c7contrib')">查看零轴柱状图与ETF明细 ↗</button>
           </div>
           <div class="table-wrap" id="struct-c7-contrib-table"></div>
@@ -1088,10 +1094,16 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
 
       <div id="gviz-panel-c7contrib" class="hidden">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
-          <div style="font-size:0.82rem;font-weight:700;color:#d8b4fe;">🚀⑦ 双核 Pro 50/50 — 各资产对总收益精确贡献（含负贡献与摩擦项）</div>
-          <div class="win-tabs">
-            <button type="button" class="win-btn active" id="c7c-mode-buckets" onclick="setC7ContribMode('buckets')">五大类资产（对应结构图）</button>
-            <button type="button" class="win-btn" id="c7c-mode-details" onclick="setC7ContribMode('details')">穿透全部细项（含具体ETF/负贡献）</button>
+          <div id="c7c-panel-title" style="font-size:0.82rem;font-weight:700;color:#5eead4;">💎⑧ 双核 Ultra 中频错峰 50/50 — 各资产对总收益精确贡献（含负贡献与摩擦项）</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <div class="win-tabs">
+              <button type="button" class="win-btn active" id="c7c-strat-s8" onclick="setStructStrat('s8')">💎 ⑧ 中频错峰 Ultra</button>
+              <button type="button" class="win-btn" id="c7c-strat-s7" onclick="setStructStrat('s7')">🚀 ⑦ 双核 Pro</button>
+            </div>
+            <div class="win-tabs">
+              <button type="button" class="win-btn active" id="c7c-mode-buckets" onclick="setC7ContribMode('buckets')">五大类资产（对应结构图）</button>
+              <button type="button" class="win-btn" id="c7c-mode-details" onclick="setC7ContribMode('details')">穿透全部细项（含具体ETF/负贡献）</button>
+            </div>
           </div>
         </div>
         <div id="c7-contrib-kpi" style="display:flex;gap:12px;flex-wrap:wrap;font-size:0.76rem;color:#cbd5e1;margin-bottom:8px;padding:6px 10px;background:var(--card-2);border:1px solid var(--border);border-radius:8px;"></div>
@@ -1109,7 +1121,13 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       </div>
 
       <div id="gviz-panel-m4" class="hidden">
-        <div style="font-size:0.82rem;font-weight:700;color:#93c5fd;margin-bottom:4px;">② 周频冠军 M4（周频锁仓 · 2%防碎单）— 月度平均资产配置（合计 100%）</div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+          <div id="struct-m4-title" style="font-size:0.82rem;font-weight:700;color:#5eead4;">💎 ⑧-ETF腿 M4-Ultra中频错峰（核周五+卫三五·6%防碎单）— 月度平均资产配置（合计 100%）</div>
+          <div class="win-tabs">
+            <button type="button" class="win-btn active" id="m4s-strat-s8" onclick="setStructStrat('s8')">💎 ⑧-ETF 中频错峰</button>
+            <button type="button" class="win-btn" id="m4s-strat-s7" onclick="setStructStrat('s7')">🌐 ② 周频冠军 M4</button>
+          </div>
+        </div>
         <div class="legend" id="struct-m4-legend" style="margin-bottom:6px;font-size:0.75rem;"></div>
         <div class="chart-wrap" id="struct-m4-wrap" style="position:relative;">
           <svg id="struct-m4-svg" viewBox="0 0 920 240" style="width:100%;height:auto;display:block;"></svg>
@@ -2556,8 +2574,19 @@ const CORE_CMP_DATA = {
 };
 
 let structWin = "19y";
+let structStrat = "s8";
 let guideViz = "entry";
 let c7ContribMode = "buckets";
+function setStructStrat(s) {
+  structStrat = s;
+  [["s8", "struct-strat-s8"], ["s7", "struct-strat-s7"],
+   ["s8", "c7c-strat-s8"], ["s7", "c7c-strat-s7"],
+   ["s8", "m4s-strat-s8"], ["s7", "m4s-strat-s7"]].forEach(([k, id]) => {
+    const b = document.getElementById(id);
+    if (b) b.classList.toggle("active", k === s);
+  });
+  renderStructCharts();
+}
 function setC7ContribMode(m) {
   c7ContribMode = m;
   ["buckets", "details"].forEach(k => {
@@ -2689,7 +2718,17 @@ function renderStructCharts() {
   const startYm = structWin === "8y" ? "2019-01" : (structWin === "12y" ? "2014-07" : "2008-01");
   const avgKey = structWin === "8y" ? "avg_8y" : (structWin === "12y" ? "avg_12y" : "avg_19y");
 
-  const m4 = st.m4_19y;
+  const isS8 = (structStrat === "s8") && Boolean(st.combo8_19y);
+  const isS8M4 = (structStrat === "s8") && Boolean(st.m4_ultra_19y);
+
+  const m4 = isS8M4 ? st.m4_ultra_19y : st.m4_19y;
+  const m4TitleEl = document.getElementById("struct-m4-title");
+  if (m4TitleEl) {
+    m4TitleEl.style.color = isS8M4 ? "#5eead4" : "#93c5fd";
+    m4TitleEl.textContent = isS8M4
+      ? "💎 ⑧-ETF腿 M4-Ultra中频错峰（核周五+卫三五·6%防碎单·满额美金核）— 月度平均资产配置（合计 100%）"
+      : "② 周频冠军 M4（周频锁仓 · 2%防碎单）— 月度平均资产配置（合计 100%）";
+  }
   if (m4 && m4.dates) {
     const idxs = [];
     m4.dates.forEach((d, i) => { if (d >= startYm) idxs.push(i); });
@@ -2709,13 +2748,32 @@ function renderStructCharts() {
     drawStackedAreaSvg(document.getElementById("struct-m4-svg"), document.getElementById("struct-m4-tip"), document.getElementById("struct-m4-wrap"), dates, layers, avg);
   }
 
-  const c7 = st.combo7_19y;
+  const c7 = isS8 ? st.combo8_19y : st.combo7_19y;
+  const cTitleEl = document.getElementById("struct-combo-title");
+  if (cTitleEl) {
+    cTitleEl.style.color = isS8 ? "#5eead4" : "#d8b4fe";
+    cTitleEl.textContent = isS8
+      ? "💎⑧ 双核 Ultra 中频错峰 50/50（穿透到底层：⑧-ETF中频错峰 + ⑧-股票HS300-Ultra）— 月度平均资产配置（合计 100%）"
+      : "🚀⑦ 双核 Pro 50/50（穿透到底层：② M4 + ⑥ 沪深300高股息Pro）— 月度平均资产配置（合计 100%）";
+  }
+  const cSubTitleEl = document.getElementById("struct-combo-contrib-title");
+  if (cSubTitleEl) {
+    cSubTitleEl.textContent = isS8
+      ? "💰 各资产对策略 ⑧ 总收益贡献（8 年 / 12.5 年 / 19 年 · 精确可加 · 负贡献显式展示）"
+      : "💰 各资产对策略 ⑦ 总收益贡献（8 年 / 12.5 年 / 19 年 · 精确可加 · 负贡献显式展示）";
+  }
   if (c7 && c7.dates) {
     const idxs = [];
     c7.dates.forEach((d, i) => { if (d >= startYm) idxs.push(i); });
     const dates = idxs.map(i => c7.dates[i]);
     const avg = c7[avgKey] || c7.avg_19y || {};
-    const layers = [
+    const layers = isS8 ? [
+      { key: "hs300_div", label: "⑧-股票腿 沪深300高股息", color: "#06b6d4", values: idxs.map(i => c7.series.hs300_div[i]) },
+      { key: "us", label: "美股 ETF (来自⑧-ETF)", color: "#3b82f6", values: idxs.map(i => c7.series.us[i]) },
+      { key: "gold", label: "黄金 ETF (来自⑧-ETF)", color: "#eab308", values: idxs.map(i => c7.series.gold[i]) },
+      { key: "a_etf", label: "A股/中概 ETF (来自⑧-ETF)", color: "#ef4444", values: idxs.map(i => c7.series.a_etf[i]) },
+      { key: "cash_def", label: "纯现金&短融防守", color: "#64748b", values: idxs.map(i => c7.series.cash_def[i]) },
+    ] : [
       { key: "hs300_div", label: "⑥ 沪深300高股息个股", color: "#06b6d4", values: idxs.map(i => c7.series.hs300_div[i]) },
       { key: "us", label: "美股 ETF (来自②)", color: "#3b82f6", values: idxs.map(i => c7.series.us[i]) },
       { key: "gold", label: "黄金 ETF (来自②)", color: "#eab308", values: idxs.map(i => c7.series.gold[i]) },
@@ -2837,13 +2895,18 @@ function drawCombo7ContribChart(svgEl, tipEl, wrapEl, hData, items) {
   });
 }
 
-function buildCombo7ContribTableHtml(rc, mode, activeWinKey) {
+function buildCombo7ContribTableHtml(rc, mode, activeWinKey, isS8 = false) {
   const hz = (rc && rc.horizons) ? rc.horizons : {};
   const keys = ["8y", "12.5y", "19y"].filter(k => hz[k]);
   if (!keys.length) return `<div class="empty-msg">暂无收益贡献数据</div>`;
   const winMap = { "8y": "8y", "12y": "12.5y", "19y": "19y" };
   const hiKey = winMap[activeWinKey] || "19y";
   const listKey = mode === "details" ? "details" : "buckets";
+  const hiBg = isS8 ? "rgba(20,184,166,0.08)" : "rgba(168,85,247,0.07)";
+  const hiHdrBg = isS8 ? "rgba(20,184,166,0.16)" : "rgba(168,85,247,0.16)";
+  const hiHdrCol = isS8 ? "#99f6e4" : "#e9d5ff";
+  const totLabel = isS8 ? "💎 策略 ⑧ 合计（精确对账）" : "🚀 策略 ⑦ 合计（精确对账）";
+  const shareNote = isS8 ? "共用⑧" : "共用⑥";
 
   // Collect ordered row union across all 3 horizons
   const rowOrder = [];
@@ -2858,7 +2921,7 @@ function buildCombo7ContribTableHtml(rc, mode, activeWinKey) {
   });
 
   const fmtCell = (it, isHi) => {
-    const bgStyle = isHi ? "background:rgba(168,85,247,0.07);" : "";
+    const bgStyle = isHi ? `background:${hiBg};` : "";
     if (!it) return `<td class="num" style="color:var(--muted);${bgStyle}">—</td>`;
     const rawV = Number(it.cagr_contrib || 0);
     const v = Math.abs(rawV) < 0.0005 ? 0 : rawV;
@@ -2866,7 +2929,7 @@ function buildCombo7ContribTableHtml(rc, mode, activeWinKey) {
     const sh = Math.abs(rawSh) < 0.05 ? 0 : rawSh;
     const w = Number(it.avg_w_pct || 0);
     const cls = v < 0 ? "neg" : (v > 0 ? "pos" : "");
-    const wTxt = (it.weight_note && w < 0.01) ? `共用⑥` : `${w.toFixed(1)}%`;
+    const wTxt = (it.weight_note && w < 0.01) ? shareNote : `${w.toFixed(1)}%`;
     return `<td class="num" style="line-height:1.35;${bgStyle}">` +
       `<span class="${cls}"><b>${v >= 0 ? '+' : ''}${v.toFixed(2)}%</b></span> ` +
       `<span class="${cls}" style="font-size:0.73rem;">(${sh >= 0 ? '+' : ''}${sh.toFixed(1)}%)</span>` +
@@ -2875,7 +2938,7 @@ function buildCombo7ContribTableHtml(rc, mode, activeWinKey) {
   };
 
   const thCols = keys.map(k => {
-    const hi = k === hiKey ? 'style="background:rgba(168,85,247,0.16);color:#e9d5ff;"' : "";
+    const hi = k === hiKey ? `style="background:${hiHdrBg};color:${hiHdrCol};"` : "";
     return `<th class="num" ${hi}>${hz[k].label || k}<div style="font-size:0.68rem;font-weight:400;color:#94a3b8;">年化贡献 (占比)</div></th>`;
   }).join("");
 
@@ -2890,30 +2953,41 @@ function buildCombo7ContribTableHtml(rc, mode, activeWinKey) {
 
   const totTds = keys.map(k => {
     const h = hz[k];
-    const hi = k === hiKey ? 'style="background:rgba(168,85,247,0.14);"' : "";
+    const hi = k === hiKey ? `style="background:${hiHdrBg};"` : "";
     return `<td class="num" ${hi}><span class="pos"><b>${Number(h.cagr_pct).toFixed(2)}%</b></span> <span style="font-size:0.73rem;color:#e2e8f0;">(100.0%)</span><div style="font-size:0.7rem;color:#cbd5e1;">累计 ×${Number(h.total_mult).toFixed(2)} · 再平衡 ${h.rebs} 次</div></td>`;
   }).join("");
 
   return `<table style="font-size:0.78rem;">` +
     `<thead><tr><th>${mode === "details" ? "细项资产（含ETF与红利/摩擦拆分）" : "资产类别（对应上方持股结构）"}</th>${thCols}</tr></thead>` +
-    `<tbody>${bodyRows}<tr style="border-top:2px solid #475569;background:rgba(15,23,42,0.55);"><td><b>🚀 策略 ⑦ 合计（精确对账）</b></td>${totTds}</tr></tbody>` +
+    `<tbody>${bodyRows}<tr style="border-top:2px solid #475569;background:rgba(15,23,42,0.55);"><td><b>${totLabel}</b></td>${totTds}</tr></tbody>` +
     `</table>`;
 }
 
 function renderCombo7Contrib() {
-  const rc = (DATA.structure_19y || {}).combo7_return_contrib;
+  const st = DATA.structure_19y || {};
+  const isS8 = (structStrat === "s8") && Boolean(st.combo8_return_contrib && st.combo8_return_contrib.horizons);
+  const rc = isS8 ? st.combo8_return_contrib : st.combo7_return_contrib;
   if (!rc || !rc.horizons) return;
   const winMap = { "8y": "8y", "12y": "12.5y", "19y": "19y" };
   const hk = winMap[structWin] || "19y";
   const hData = rc.horizons[hk] || rc.horizons["19y"];
   const items = c7ContribMode === "details" ? (hData.details || []) : (hData.buckets || []);
 
-  // Compact 5-bucket table directly under Strategy 7 holding structure chart
+  const panelTitleEl = document.getElementById("c7c-panel-title");
+  if (panelTitleEl) {
+    panelTitleEl.style.color = isS8 ? "#5eead4" : "#d8b4fe";
+    panelTitleEl.textContent = isS8
+      ? "💎⑧ 双核 Ultra 中频错峰 50/50 — 各资产对总收益精确贡献（含负贡献与摩擦项）"
+      : "🚀⑦ 双核 Pro 50/50 — 各资产对总收益精确贡献（含负贡献与摩擦项）";
+  }
+
+  // Compact 5-bucket table directly under holding structure chart
   const subTbl = document.getElementById("struct-c7-contrib-table");
-  if (subTbl) subTbl.innerHTML = buildCombo7ContribTableHtml(rc, "buckets", structWin);
+  if (subTbl) subTbl.innerHTML = buildCombo7ContribTableHtml(rc, "buckets", structWin, isS8);
   const subNote = document.getElementById("struct-c7-contrib-note");
   const fullNote = document.getElementById("c7-contrib-note");
-  const noteTxt = `<b>归因说明：</b>${rc.method || "Carino 对数精确归因"}。各行「年化贡献」严格相加 = 策略 ⑦ 总年化，「占比」严格相加 = <b>100.0%</b>，各「复利倍数 ×」相乘 ≈ 策略累计净值倍数；负贡献按 <b>A股红涨绿跌</b> 口径如实标绿展示（不截断、不隐藏）。「② 短融/货币」在 2019–2026 小幅负贡献主要来自换手交易费（5bps），「⑥ 红利与价差」共用同一股票仓位（总仓位合计严格 100.0%）。`;
+  const sTag = isS8 ? "策略 ⑧" : "策略 ⑦";
+  const noteTxt = `<b>归因说明：</b>${rc.method || "Carino 对数精确归因"}。各行「年化贡献」严格相加 = ${sTag} 总年化，「占比」严格相加 = <b>100.0%</b>，各「复利倍数 ×」相乘 ≈ 策略累计净值倍数；负贡献按 <b>A股红涨绿跌</b> 口径如实标绿展示（不截断、不隐藏）。「短融/货币」在部分窗口小幅负贡献主要来自换手交易费（5bps），「红利与价差」共用同一股票仓位（总仓位合计严格 100.0%）。`;
   if (subNote) subNote.innerHTML = noteTxt;
   if (fullNote) fullNote.innerHTML = noteTxt;
 
@@ -2940,7 +3014,7 @@ function renderCombo7Contrib() {
     items
   );
   const fullTbl = document.getElementById("c7-contrib-table");
-  if (fullTbl) fullTbl.innerHTML = buildCombo7ContribTableHtml(rc, c7ContribMode, structWin);
+  if (fullTbl) fullTbl.innerHTML = buildCombo7ContribTableHtml(rc, c7ContribMode, structWin, isS8);
 }
 
 function setCoreCmpWin(w) {
