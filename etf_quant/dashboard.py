@@ -824,10 +824,10 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     <div class="card" style="border-top:3px solid #14b8a6;">
       <div class="card-head">
         <div class="card-title">🗣️ 大白话看懂：策略⑧ 和 策略⑦ 到底哪里不一样？</div>
-        <span class="badge badge-bond" style="background:rgba(20,184,166,0.16);border:1px solid #14b8a6;color:#5eead4;">纯结构三核 · 中频错峰 · 5%防碎单 · 无长债</span>
+        <span class="badge badge-bond" style="background:rgba(20,184,166,0.16);border:1px solid #14b8a6;color:#5eead4;">纯结构三核 · 核周五+卫三五 · 6%防碎单 · 无长债</span>
       </div>
       <div style="font-size:0.83rem;color:#cbd5e1;margin-bottom:10px;line-height:1.6;">
-        <b>一句话总结：</b>策略⑧ <b>没有换股票池、没有新增国债标的、也没有调魔法参数</b>，只保留经 5 项双向消融检验<b>真正有效</b>的 3 处结构升级——<b>买得更稳（周三五中频错峰 + 5%防碎单）、防得更准（满额美金双核）、分得更聪明（评分+低波）</b>。
+        <b>一句话总结：</b>策略⑧ <b>没有换股票池、没有新增国债标的、也没有调魔法参数</b>，只保留经 5 项双向消融与两轮反过拟合检验<b>真正有效</b>的 3 处结构升级——<b>买得更稳（核周五+卫三五中频错峰 + 6%防碎单）、防得更准（满额美金双核）、分得更聪明（评分+低波）</b>。
       </div>
       <div class="table-wrap">
         <table style="font-size:0.81rem;line-height:1.55;">
@@ -843,14 +843,14 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
             <tr>
               <td><b>① 看盘与下单节奏</b><br/><span style="font-size:0.72rem;color:#94a3b8;">ETF腿</span></td>
               <td>仅周五收盘前看一次，一次调满全仓</td>
-              <td><b>周三、周五各看一次（中频错峰），每次只动半仓 + 5%防碎单阻尼</b>（合并成一个持仓清单）</td>
-              <td>拆成两半避开单日大涨大跌的坑，19年最长不创新高从 <b>354 天减到 285 天（少等 69 天）</b>；叠加强稳健的 <b>5% 防碎单</b>，总换手降至 <code>34.2x</code>（低于⑦ <code>35.1x</code>），唯一代价是每周多看一次周三尾盘。</td>
+              <td><b>35% 美金核心仅周五调 1 次；65% 卫星动量周三/周五错峰各动半仓 + 6%防碎单阻尼</b>（合并成一个持仓清单）</td>
+              <td>慢趋势核心锁在周五减少无谓来回倒腾，卫星继续拆半避开单日大涨大跌，19年最长不创新高从 <b>354 天减到 282 天（少等 72 天）</b>；叠加 <b>6% 防碎单</b>，ETF 下单笔数从 <code>222.5 → 193.3</code> 笔/年（<b>再省 29.2 笔</b>），总换手降至 <code>34.3x</code>（低于⑦ <code>35.1x</code>）。</td>
             </tr>
             <tr>
               <td><b>② 美股与黄金底仓</b><br/><span style="font-size:0.72rem;color:#94a3b8;">ETF腿</span></td>
               <td>35% 压舱石单押美股（且旧双核实验曾因 25% 上限留 10% 死钱）</td>
               <td><b>美股和黄金谁更稳（波动小）谁多拿，两个一起打满 35% 底仓</b>；单个走强也能拿满 35%</td>
-              <td>美股回调时有黄金顶着，19年 <b>≥8% 深套概率从 6.46% 压到 4.29%（降超三分之一）</b>，OOS <b>≥10% 极深套从 1.45% 压到 0.62%</b>。</td>
+              <td>美股回调时有黄金顶着，19年 <b>≥8% 深套概率从 6.46% 压到 3.37%（降近一半）</b>，19年与 OOS <b>≥10% 极深套双双压到 0.42%</b>。</td>
             </tr>
             <tr>
               <td><b>③ 股票 Top 4 怎么分钱</b><br/><span style="font-size:0.72rem;color:#94a3b8;">股票腿</span></td>
@@ -865,7 +865,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
         <div style="font-weight:700;color:#fcd34d;margin-bottom:4px;">⚠️ 上车前必须知晓的客观代价与消融取舍</div>
         <ul class="guide-list">
           <li><b>为什么已剔除 5 年国债(511010)？</b>：经 5 项双向消融检验，股票腿 511010 在近 9 年样本外几乎无效且略拖回撤，ETF 腿 511010 则引入久期波动与 <code>1.41 万/手</code> 单手门槛；<b>彻底去掉 511010 后，ETF 腿回归原版短融(511360)、股票腿回归纯现金</b>，近 8 年和样本外最大回撤反而更浅。</li>
-          <li><b>中频错峰（周三+周五）+ 5% 防碎单平坦高原</b>：ETF腿年均看盘 <code>103.6</code> 天、实际动仓 <code>78.9</code> 天（较旧 2% 阻尼少 <code>16.1</code> 笔/年、<code>238.6 → 222.5</code> 笔；双边总换手 <code>35.1x → 34.2x</code>）；反过拟合核验确认 <code>0%–6%</code> 均为平坦高原，并已淘汰相位方差过大的 <code>1×3d</code> 与 <code>AltWF</code>。</li>
+          <li><b>核周五+卫三五中频错峰 + 6% 防碎单（反过拟合优选）</b>：ETF腿年均看盘 <code>103.6</code> 天、实际动仓 <code>71.3</code> 天（较旧 2×5d·5% 阻尼少 <code>29.2</code> 笔/年、<code>222.5 → 193.3</code> 笔；双边总换手 <code>35.1x → 34.3x</code>）；在累计 90 组试验下 <code>ΔCalmar WRC p=0.078</code>、<b>4/5 历史时代胜出</b>；已淘汰窄脊 <code>EvClk</code>、<code>VolGate</code> 与小资金买不全整手的 <code>2×20d</code>。</li>
           <li><b>全周期帕累托改进 + 25 路径抗运气核验</b>：剔除长债后，<code>8y / 12.5y / 19y / OOS</code> 四个核心窗口年化、回撤、夏普全面占优⑦，全周 25 路径与双倍滑点+T+1 压测全部胜出。</li>
           <li><b>500 轮防呆与容灾隔离</b>：内置 <b>0 同日反手卖买、0 负现金、0 账务偏差</b> 守卫，独立 <code>try/except</code> 隔离确保绝不影响策略①–⑦。</li>
         </ul>
@@ -953,7 +953,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
         </div>
       </div>
       <div class="legend" style="margin-bottom:6px;font-size:0.76rem;">
-        <span><i class="legend-dot" style="background:#14b8a6"></i>💎⑧ 双核 Ultra 中频错峰 (纯三核·5%阻尼)</span>
+        <span><i class="legend-dot" style="background:#14b8a6"></i>💎⑧ 双核 Ultra 中频错峰 (核周五+卫三五·6%阻尼)</span>
         <span><i class="legend-dot" style="background:#a855f7"></i>🚀⑦ 双核 Pro (现行基线)</span>
         <span style="color:#94a3b8;margin-left:auto;">月末净值采样 · 8年/12.5年切窗自动从起点重算</span>
       </div>
@@ -983,14 +983,14 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
   <!-- TAB 2: PLAIN-LANGUAGE & DETAILED 7-STRATEGY GUIDE -->
   <div id="tab-guide" class="hidden">
     <div class="signal-box" style="border-left-color:#14b8a6;">
-      <b>一句话分工：</b>💎<b>⑧ 双核 Ultra 中频错峰 50/50</b> 为最新主力旗舰（纯结构三核无长债：周三/五中频错峰 + 5%防碎单 + 满额美金双核 + Score/vol60，19 年 <b>+18.98% / -11.80% / 最长水下 285 天</b>，近 8 年 <b>+26.01% / -11.34%</b>，<a href="javascript:void(0)" onclick="switchTab('ultra8')" style="color:#5eead4;font-weight:700;text-decoration:none;">查看大白话对比与专页 ↗</a>）。①–③ 为场内 ETF 策略（<b>1 万起</b>），其中 <b>② 已升级周频锁仓 + 2% 防碎单</b>；④ 为静态20龙头双护盾，<b>⑥ 为沪深300动态20 (Pro · P1回撤刹车 + 22/16%急杀熔断 · 纯现金无债)</b>；<b>⭐⑤ 双核 50/50</b> = ② + ④，<b>🚀⑦ 双核 Pro 50/50</b> = ② + ⑥。
+      <b>一句话分工：</b>💎<b>⑧ 双核 Ultra 中频错峰 50/50</b> 为最新主力旗舰（纯结构三核无长债：核周五+卫三五中频错峰 + 6%防碎单 + 满额美金双核 + Score/vol60，19 年 <b>+19.15% / -11.50% / 最长水下 282 天</b>，近 8 年 <b>+26.23% / -10.83%</b>，<a href="javascript:void(0)" onclick="switchTab('ultra8')" style="color:#5eead4;font-weight:700;text-decoration:none;">查看大白话对比与专页 ↗</a>）。①–③ 为场内 ETF 策略（<b>1 万起</b>），其中 <b>② 已升级周频锁仓 + 2% 防碎单</b>；④ 为静态20龙头双护盾，<b>⑥ 为沪深300动态20 (Pro · P1回撤刹车 + 22/16%急杀熔断 · 纯现金无债)</b>；<b>⭐⑤ 双核 50/50</b> = ② + ④，<b>🚀⑦ 双核 Pro 50/50</b> = ② + ⑥。
     </div>
 
     <div class="picker-grid">
       <div class="picker-box" style="border-left-color:#14b8a6;background:rgba(20,184,166,0.10);">
         <div class="picker-lbl">🧭 3 秒对号入座 · 最新主力旗舰</div>
         <div class="picker-val">💎⑧ 双核 Ultra 中频错峰 50/50</div>
-        <div class="picker-sub">最新主力旗舰 · 19年 +18.98% / -11.80% / 夏普1.43 / 最长水下285天</div>
+        <div class="picker-sub">最新主力旗舰 · 19年 +19.15% / -11.50% / 夏普1.44 / 最长水下282天</div>
       </div>
       <div class="picker-box" style="border-left-color:#a855f7;background:rgba(168,85,247,0.08);">
         <div class="picker-lbl">🧭 3 秒对号入座 · 一周仅看周五一次最省心</div>
@@ -1147,7 +1147,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
         <div class="guide-pc-box pro">
           <div style="font-weight:700;color:#86efac;margin-bottom:5px;">📬 什么时候会给你发邮件？（统一 1 封，不刷屏）</div>
           <ul class="guide-list">
-            <li><b>主力组合与单策略发生调仓</b>（<b>⑧-ETF腿（周三/五中频错峰·5%防碎单）、⑧-股票腿（HS300-Ultra）</b>及 ① M1 / ② M4 / ③ S15 任一有成交）：当天立即发信，含操作前后仓位与 10万 / 1万参考金额。</li>
+            <li><b>主力组合与单策略发生调仓</b>（<b>⑧-ETF腿（核周五+卫三五·6%防碎单）、⑧-股票腿（HS300-Ultra）</b>及 ① M1 / ② M4 / ③ S15 任一有成交）：当天立即发信，含操作前后仓位与 10万 / 1万参考金额。</li>
             <li><b>高股息 Top4 触发风控或月度信号</b>（④ / ⑥ / ⑧-股票腿 每 20 交易日月度换股、<b>MA120 广度护盾或 P1 回撤刹车切换</b>、<b>下行波动急杀熔断切换</b>、持仓<b>超涨减半</b>、或<b>基本面排雷清仓</b>）：当天立即发信。</li>
             <li><b>三组双核 50/50 仓位失衡预警（⑧ / ⑦ / ⑤ · 55/45 温和提示 + 60/40 硬预警）</b>：任一双核配比处于 <b>55/45～60/40</b> 区间时，随周五周报或调仓邮件在正文最顶部顺带提示「接近 60/40，如有新资金可优先补弱腿」（不改标题、不额外发信）；突破 <b>60/40（±10%）</b>时邮件标题头与顶部横幅自动告警并建议调回 50/50。</li>
             <li><b>每周五存活心跳</b>：即使本周没任何交易，周五也会发一封周报确认系统正常运行、汇总八策略（含 💎⑧ / 🚀⑦ / ⭐⑤ 双核 50/50 合成曲线）最新收益。</li>
@@ -1580,8 +1580,8 @@ function renderHeaderAndKpis() {
   const isNearU = cuStarted && !isImbU && Math.abs(wU - 50) >= 5;
   const lightU = wU >= 50 ? "⑧-股票腿" : "⑧-ETF腿";
   const cuSub = cuStarted
-    ? `累计 <span class="${clsColor(cuCum)}">${fmtPct(cuCum)}</span> | 今日 <span class="${clsColor(cuDay)}">${fmtPct(cuDay)}</span> | 回撤 ${(cuDd*100).toFixed(2)}%<br/><div class="kpi-meta"><span class="kpi-chip">ETF ${wU.toFixed(1)}% / 股 ${(100-wU).toFixed(1)}%</span><span class="kpi-chip">中频错峰·5%防碎单</span><span class="kpi-chip">无长债纯三核</span></div>`
-    : `19y回测 <b>+18.98% / -11.80% / UW285d</b><br/><div class="kpi-meta"><span class="kpi-chip">待下个交易日建仓</span><a href="javascript:void(0)" onclick="switchTab('ultra8')" style="color:#5eead4;font-weight:700;text-decoration:none;">详情页 ↗</a></div>`;
+    ? `累计 <span class="${clsColor(cuCum)}">${fmtPct(cuCum)}</span> | 今日 <span class="${clsColor(cuDay)}">${fmtPct(cuDay)}</span> | 回撤 ${(cuDd*100).toFixed(2)}%<br/><div class="kpi-meta"><span class="kpi-chip">ETF ${wU.toFixed(1)}% / 股 ${(100-wU).toFixed(1)}%</span><span class="kpi-chip">核周五+卫三五·6%防碎单</span><span class="kpi-chip">无长债纯三核</span></div>`
+    : `19y回测 <b>+19.15% / -11.50% / UW282d</b><br/><div class="kpi-meta"><span class="kpi-chip">待下个交易日建仓</span><a href="javascript:void(0)" onclick="switchTab('ultra8')" style="color:#5eead4;font-weight:700;text-decoration:none;">详情页 ↗</a></div>`;
   kpis.unshift({
     label: `💎⑧ ${cuSpec.name}`,
     val: cuStarted ? `${cuEq.toFixed(0)} 元` : `100,000 元 (待启)`,
@@ -2500,14 +2500,14 @@ let coreCmpWin = "12y";
 const CORE_CMP_DATA = {
   "8y": {
     label: "近 8 年统一同窗：2019-01-02 ~ 2026-12-21（100% 真实场内 ETF + 真实个股 · 严格FIFO红利税 + 15bps · ②已启用周频锁仓2%防碎单）",
-    note: "<b>指标口径说明：</b><b>回撤修复</b> = 最大回撤<b>谷底→收复前高</b>交易日数；<b>被套天数</b> = 最大回撤<b>前高→收复前高完整被套</b>交易日数（下跌+修复=总被套，括号内为全周期最长水下天数，均取 5 偏移单一代表中位序列）。<b>⑥/⑦/💎⑧ 均为纯现金/短融风控（无长债 511010）</b>。<b>💎⑧</b> 采用 2007-07 预热 5 偏移中位数 + <b>5% ETF防碎单</b>；同口径 ⑧ vs ⑦ 差值对账见顶部「💎 策略⑧ 中频错峰(Ultra)」专页。夏普比率 = 年化平均收益÷波动率；卡玛比率 = CAGR÷|最大回撤|。",
+    note: "<b>指标口径说明：</b><b>回撤修复</b> = 最大回撤<b>谷底→收复前高</b>交易日数；<b>被套天数</b> = 最大回撤<b>前高→收复前高完整被套</b>交易日数（下跌+修复=总被套，括号内为全周期最长水下天数，均取 5 偏移单一代表中位序列）。<b>⑥/⑦/💎⑧ 均为纯现金/短融风控（无长债 511010）</b>。<b>💎⑧</b> 采用 2007-07 预热 5 偏移中位数 + <b>核周五+卫三五 · 6% ETF防碎单</b>；同口径 ⑧ vs ⑦ 差值对账见顶部「💎 策略⑧ 中频错峰(Ultra)」专页。夏普比率 = 年化平均收益÷波动率；卡玛比率 = CAGR÷|最大回撤|。",
     rows: [
       { cls: "", name: "② 周频冠军 M4 (周频锁仓·2%防碎单)", cagr: "+24.70%", mdd: "-13.98%", rec: "193天", uw: "236天 (最长342天)", vol: "17.00%", sh: "1.38", cal: "1.77", freq: "6.6天 (~10自然日)", ord: "2.82 笔", hold: "2.35 只" },
       { cls: "", name: "④ 原生高股息 Top4 (双护盾·税后)", cagr: "+23.84%", mdd: "-18.66%", rec: "82天", uw: "258天 (最长302天)", vol: "18.62%", sh: "1.24", cal: "1.34", freq: "11.3天 (~17自然日)", ord: "3.47 笔", hold: "3.40 只" },
       { cls: "", name: "⑥ 沪深300高股息 Top4 (Pro·税后)", cagr: "+25.78%", mdd: "-18.30%", rec: "127天", uw: "235天", vol: "18.58%", sh: "1.32", cal: "1.27", freq: "13.8天 (~21自然日)", ord: "3.86 笔", hold: "3.97 只" },
       { cls: "row-combo-alt", name: "⭐⑤ 原生双核 50/50 (60/40再平衡)", cagr: "+24.40%", mdd: "-10.49%", rec: "52天", uw: "96天 (最长236天)", vol: "14.00%", sh: "1.60", cal: "2.28", freq: "60/40 再平衡 3次", ord: "—", hold: "约 5.8 只" },
       { cls: "row-combo-hi", name: "🚀⑦ 双核 Pro 50/50 (60/40再平衡)", cagr: "+25.25%", mdd: "-11.48%", rec: "102天", uw: "111天 (最长136天)", vol: "14.13%", sh: "1.66", cal: "2.19", freq: "60/40 再平衡 2次", ord: "—", hold: "约 6.3 只" },
-      { cls: "row-combo-u8", name: "💎⑧ 双核 Ultra 中频错峰 50/50 (5%防碎单·无长债)", cagr: "+26.01%", mdd: "-11.34%", rec: "69天", uw: "113天 (最长134天)", vol: "13.93%", sh: "1.73", cal: "2.21", freq: "60/40 再平衡 2次 (周三五中频)", ord: "—", hold: "约 7.2 只" },
+      { cls: "row-combo-u8", name: "💎⑧ 双核 Ultra 中频错峰 50/50 (核周五+卫三五·6%防碎单)", cagr: "+26.23%", mdd: "-10.83%", rec: "70天", uw: "112天 (最长134天)", vol: "13.92%", sh: "1.75", cal: "2.31", freq: "60/40 再平衡 2次 (核周五卫三五)", ord: "—", hold: "约 7.0 只" },
       { cls: "", name: "基准 · 纳指 ETF (513100)", cagr: "+23.25%", mdd: "-28.57%", rec: "106天", uw: "130天 (最长379天)", vol: "24.11%", sh: "0.99", cal: "0.81", freq: "静态持有", ord: "—", hold: "1 只" },
       { cls: "", name: "基准 · 纳斯达克 IXIC (美元)", cagr: "+18.83%", mdd: "-36.40%", rec: "281天", uw: "551天", vol: "23.81%", sh: "0.84", cal: "0.52", freq: "静态持有", ord: "—", hold: "1 只" },
       { cls: "", name: "基准 · 沪深300指数", cagr: "+3.92%", mdd: "-45.60%", rec: "未收回", uw: "未解套 (最长1418天+)", vol: "18.99%", sh: "0.30", cal: "0.09", freq: "静态持有", ord: "—", hold: "1 只" },
@@ -2515,14 +2515,14 @@ const CORE_CMP_DATA = {
   },
   "12y": {
     label: "12.5 年真实场内统一同窗：2014-07-01 ~ 2026-12-21（覆盖 2015股灾 / 2016熔断 / 2018熊市 / 2020疫情 / 2022加息）",
-    note: "<b>升级亮点（均扣严格 FIFO 红利税 + 15bps · ②已启用周频锁仓2%防碎单）：</b>⑥ 单独把最大回撤从 ④ 的 -23.12% 压到 <b>-18.30%</b>、被套天数从 651 天砍到 <b>235 天</b>（最长水下 441 天）；<b>🚀⑦ 双核Pro 50/50</b> 达 <b>+25.22% / -12.74% / 被套 261 天（最长 363 天）/ 卡玛 1.93</b>；<b>💎⑧ 双核 Ultra 中频错峰（5%防碎单·无长债）</b>进一步达 <b>+25.45% / -11.70% / 修复 70 天 / 最长水下 276 天 / 夏普 1.72 / 卡玛 2.17</b>（注：💎⑧ 采用 2007-07 预热 5 偏移中位数口径；同口径 ⑧ vs ⑦ 差值见「💎 策略⑧」专页）。",
+    note: "<b>升级亮点（均扣严格 FIFO 红利税 + 15bps · ②已启用周频锁仓2%防碎单）：</b>⑥ 单独把最大回撤从 ④ 的 -23.12% 压到 <b>-18.30%</b>、被套天数从 651 天砍到 <b>235 天</b>（最长水下 441 天）；<b>🚀⑦ 双核Pro 50/50</b> 达 <b>+25.22% / -12.74% / 被套 261 天（最长 363 天）/ 卡玛 1.93</b>；<b>💎⑧ 双核 Ultra 中频错峰（核周五+卫三五·6%防碎单·无长债）</b>进一步达 <b>+25.65% / -11.74% / 修复 115 天 / 最长水下 276 天 / 夏普 1.73 / 卡玛 2.14</b>（注：💎⑧ 采用 2007-07 预热 5 偏移中位数口径；同口径 ⑧ vs ⑦ 差值见「💎 策略⑧」专页）。",
     rows: [
       { cls: "", name: "② 周频冠军 M4 (周频锁仓·2%防碎单)", cagr: "+22.32%", mdd: "-20.25%", rec: "229天", uw: "373天", vol: "16.44%", sh: "1.31", cal: "1.10", freq: "6.8天 (~10自然日)", ord: "2.77 笔", hold: "2.30 只" },
       { cls: "", name: "④ 原生高股息 Top4 (双护盾·税后)", cagr: "+24.10%", mdd: "-23.12%", rec: "137天", uw: "651天", vol: "17.92%", sh: "1.29", cal: "1.06", freq: "11.1天 (~17自然日)", ord: "3.40 笔", hold: "3.22 只" },
       { cls: "", name: "⑥ 沪深300高股息 Top4 (Pro·税后)", cagr: "+26.62%", mdd: "-18.30%", rec: "127天", uw: "235天 (最长441天)", vol: "17.72%", sh: "1.40", cal: "1.33", freq: "14.2天 (~21自然日)", ord: "3.88 笔", hold: "3.72 只" },
       { cls: "row-combo-alt", name: "⭐⑤ 原生双核 50/50 (60/40再平衡)", cagr: "+23.26%", mdd: "-13.09%", rec: "83天", uw: "280天", vol: "13.63%", sh: "1.60", cal: "1.86", freq: "60/40 再平衡 2次", ord: "—", hold: "约 5.5 只" },
       { cls: "row-combo-hi", name: "🚀⑦ 双核 Pro 50/50 (60/40再平衡)", cagr: "+25.22%", mdd: "-12.74%", rec: "201天", uw: "261天 (最长363天)", vol: "13.78%", sh: "1.69", cal: "1.93", freq: "60/40 再平衡 3次", ord: "—", hold: "约 6.0 只" },
-      { cls: "row-combo-u8", name: "💎⑧ 双核 Ultra 中频错峰 50/50 (5%防碎单·无长债)", cagr: "+25.45%", mdd: "-11.70%", rec: "70天", uw: "113天 (最长276天)", vol: "13.53%", sh: "1.72", cal: "2.17", freq: "60/40 再平衡 3次 (周三五中频)", ord: "—", hold: "约 6.9 只" },
+      { cls: "row-combo-u8", name: "💎⑧ 双核 Ultra 中频错峰 50/50 (核周五+卫三五·6%防碎单)", cagr: "+25.65%", mdd: "-11.74%", rec: "115天", uw: "137天 (最长276天)", vol: "13.60%", sh: "1.73", cal: "2.14", freq: "60/40 再平衡 3次 (核周五卫三五)", ord: "—", hold: "约 6.8 只" },
       { cls: "", name: "基准 · 纳指 ETF (513100)", cagr: "+20.85%", mdd: "-28.57%", rec: "106天", uw: "130天 (最长379天)", vol: "23.16%", sh: "0.93", cal: "0.73", freq: "静态持有", ord: "—", hold: "1 只" },
       { cls: "", name: "基准 · 纳斯达克 IXIC (美元)", cagr: "+15.41%", mdd: "-36.40%", rec: "281天", uw: "551天", vol: "21.38%", sh: "0.78", cal: "0.42", freq: "静态持有", ord: "—", hold: "1 只" },
       { cls: "", name: "基准 · 沪深300指数", cagr: "+5.21%", mdd: "-46.70%", rec: "1201天", uw: "1360天 (最长1418天+)", vol: "21.42%", sh: "0.34", cal: "0.11", freq: "静态持有", ord: "—", hold: "1 只" },
@@ -2530,14 +2530,14 @@ const CORE_CMP_DATA = {
   },
   "19y": {
     label: "19 年超长全周期：2008-01-02 ~ 2026-12-21（额外覆盖 2008 全球金融危机与 2011–2014 四年慢熊）",
-    note: "<b>口径透明披露（②已启用周频锁仓2%防碎单）：</b>2014-07 ~ 2026-12 为 100% 真实场内 ETF + 个股；2008-01 ~ 2014-06 段 ② 用人民币折算 QQQ/SPY/GLD 与宽基代理，⑥ 动态母池按历史沪深300名单半年度滚动，④ 为静态 20 龙头池。<b>🚀⑦ 双核Pro</b> 19 年最大回撤 <b>-12.66%</b>（最长水下 <b>363 天</b>），年化 <b>+19.10%</b>、夏普 <b>1.40</b>；<b>💎⑧ 双核 Ultra 中频错峰（5%防碎单·无长债）</b>达 <b>+18.98% / -11.80% / 最长水下 285 天 / 夏普 1.43 / 卡玛 1.57</b>（注：💎⑧ 采用 2007-07 预热 5 偏移中位数口径；同口径 ⑧ vs ⑦ 差值见「💎 策略⑧」专页，同口径下 ⑧ 19y 年化领先 ⑦ +0.51%、回撤更浅且水下少等 69 天）。",
+    note: "<b>口径透明披露（②已启用周频锁仓2%防碎单）：</b>2014-07 ~ 2026-12 为 100% 真实场内 ETF + 个股；2008-01 ~ 2014-06 段 ② 用人民币折算 QQQ/SPY/GLD 与宽基代理，⑥ 动态母池按历史沪深300名单半年度滚动，④ 为静态 20 龙头池。<b>🚀⑦ 双核Pro</b> 19 年最大回撤 <b>-12.66%</b>（最长水下 <b>363 天</b>），年化 <b>+19.10%</b>、夏普 <b>1.40</b>；<b>💎⑧ 双核 Ultra 中频错峰（核周五+卫三五·6%防碎单·无长债）</b>达 <b>+19.15% / -11.50% / 最长水下 282 天 / 夏普 1.44 / 卡玛 1.58</b>（注：💎⑧ 采用 2007-07 预热 5 偏移中位数口径；同口径 ⑧ vs ⑦ 差值见「💎 策略⑧」专页，同口径下 ⑧ 19y 年化领先 ⑦ +0.68%、回撤浅 0.50% 且水下少等 72 天）。",
     rows: [
       { cls: "", name: "② 周频冠军 M4 (周频锁仓·2%防碎单)", cagr: "+16.83%", mdd: "-22.68%", rec: "129天", uw: "334天 (最长373天)", vol: "16.34%", sh: "1.03", cal: "0.74", freq: "6.9天 (~10自然日)", ord: "2.63 笔", hold: "2.16 只" },
       { cls: "", name: "④ 原生高股息 Top4 (双护盾·税后)", cagr: "+17.37%", mdd: "-23.83%", rec: "136天", uw: "650天", vol: "16.26%", sh: "1.04", cal: "0.72", freq: "10.5天 (~16自然日)", ord: "3.25 笔", hold: "3.00 只" },
       { cls: "", name: "⑥ 沪深300高股息 Top4 (Pro·税后)", cagr: "+19.32%", mdd: "-20.66%", rec: "150天", uw: "503天", vol: "15.46%", sh: "1.18", cal: "0.94", freq: "13.8天 (~21自然日)", ord: "3.53 笔", hold: "3.29 只" },
       { cls: "row-combo-alt", name: "⭐⑤ 原生双核 50/50 (60/40再平衡)", cagr: "+16.97%", mdd: "-12.69%", rec: "117天", uw: "330天 (最长344天)", vol: "12.90%", sh: "1.28", cal: "1.25", freq: "60/40 再平衡 1次", ord: "—", hold: "约 5.2 只" },
       { cls: "row-combo-hi", name: "🚀⑦ 双核 Pro 50/50 (60/40再平衡)", cagr: "+19.10%", mdd: "-12.66%", rec: "91天", uw: "102天 (最长363天)", vol: "12.93%", sh: "1.40", cal: "1.48", freq: "60/40 再平衡 5次", ord: "—", hold: "约 5.5 只" },
-      { cls: "row-combo-u8", name: "💎⑧ 双核 Ultra 中频错峰 50/50 (5%防碎单·无长债)", cagr: "+18.98%", mdd: "-11.80%", rec: "91天", uw: "180天 (最长285天)", vol: "12.44%", sh: "1.43", cal: "1.57", freq: "60/40 再平衡 5次 (周三五中频)", ord: "—", hold: "约 6.5 只" },
+      { cls: "row-combo-u8", name: "💎⑧ 双核 Ultra 中频错峰 50/50 (核周五+卫三五·6%防碎单)", cagr: "+19.15%", mdd: "-11.50%", rec: "147天", uw: "250天 (最长282天)", vol: "12.45%", sh: "1.44", cal: "1.58", freq: "60/40 再平衡 5次 (核周五卫三五)", ord: "—", hold: "约 6.5 只" },
       { cls: "", name: "基准 · 纳指 (QQQ人民币+513100)", cagr: "+15.64%", mdd: "-52.48%", rec: "500天", uw: "715天", vol: "22.98%", sh: "0.75", cal: "0.30", freq: "静态持有", ord: "—", hold: "1 只" },
       { cls: "", name: "基准 · 纳斯达克 IXIC (美元)", cagr: "+13.15%", mdd: "-51.39%", rec: "429天", uw: "715天", vol: "22.67%", sh: "0.66", cal: "0.26", freq: "静态持有", ord: "—", hold: "1 只" },
       { cls: "", name: "基准 · 沪深300指数", cagr: "-1.63%", mdd: "-71.60%", rec: "2987天", uw: "3183天", vol: "24.42%", sh: "0.06", cal: "-0.02", freq: "静态持有", ord: "—", hold: "1 只" },
@@ -3070,10 +3070,10 @@ function renderGuideSection() {
     ],
     [
       "💎⑧ 双核 Ultra 中频错峰 50/50",
-      "最新主力旗舰（纯结构三核无长债 · 周三五中频错峰 + 5%防碎单 + 满额美金 + Score/vol60）",
+      "最新主力旗舰（纯结构三核无长债 · 核周五+卫三五 + 6%防碎单 + 满额美金 + Score/vol60）",
       "50% ⑧-ETF腿(M4-Ultra中频错峰) + 50% ⑧-股票腿(HS300-Ultra)",
-      "ETF腿周三+周五各看一次(5%防碎单·换手34.2x)；股票腿随⑥月频纯现金防守",
-      "<span style='white-space:nowrap;'>8年 +26.0%/-11.3% (Sh 1.73)</span><br/><span style='white-space:nowrap;'>12.5年 +25.5%/-11.7% (Sh 1.72)</span><br/><span style='white-space:nowrap;'>19年 +19.0%/-11.8% (Sh 1.43)</span>",
+      "ETF腿核心仅周五调、卫星周三五错峰(6%防碎单·换手34.3x)；股票腿随⑥月频纯现金防守",
+      "<span style='white-space:nowrap;'>8年 +26.2%/-10.8% (Sh 1.75)</span><br/><span style='white-space:nowrap;'>12.5年 +25.7%/-11.7% (Sh 1.73)</span><br/><span style='white-space:nowrap;'>19年 +19.2%/-11.5% (Sh 1.44)</span>",
       "无独立持仓（ETF腿1万起 · 无长债门槛）",
       `<a href="javascript:void(0)" onclick="switchTab('ultra8')" style="color:#5eead4;font-weight:700;text-decoration:none;">💎 查看大白话对比与19年专页 ↗</a>`,
     ],
@@ -3188,17 +3188,17 @@ function renderGuideSection() {
     },
     {
       cls: "g-ultra8",
-      title: "💎⑧ 双核 Ultra 中频错峰 50/50（最新主力旗舰 · 纯结构三核 · 5%防碎单）",
+      title: "💎⑧ 双核 Ultra 中频错峰 50/50（最新主力旗舰 · 核周五+卫三五 · 6%防碎单）",
       tag: "纯加权合成曲线 · 无511010长债",
-      plain: `在 <b>🚀⑦ 双核 Pro</b> 基础上，<b>不换股票池、不新增国债标的、不调魔法参数</b>，只保留经 5 项双向消融证实真正有效的 3 处结构升级：<b>周三/五中频错峰（5%防碎单） + 满额 35% 美股+黄金反波动核心 + 股票腿 Score/vol60</b>。ETF 腿防守用短融 <code>511360</code>/现金，股票腿防守用纯现金（零 <code>511010</code> 久期风险与 1.41 万单手门槛）。<a href="javascript:void(0)" onclick="switchTab('ultra8')" style="color:#5eead4;font-weight:700;text-decoration:none;">打开 💎 策略⑧ 专页查看大白话对比与 19 年曲线 ↗</a>`,
+      plain: `在 <b>🚀⑦ 双核 Pro</b> 基础上，<b>不换股票池、不新增国债标的、不调魔法参数</b>，只保留经 5 项双向消融与两轮反过拟合检验真正有效的结构升级：<b>核周五+卫三五中频错峰（6%防碎单） + 满额 35% 美股+黄金反波动核心 + 股票腿 Score/vol60</b>。ETF 腿防守用短融 <code>511360</code>/现金，股票腿防守用纯现金（零 <code>511010</code> 久期风险与 1.41 万单手门槛）。<a href="javascript:void(0)" onclick="switchTab('ultra8')" style="color:#5eead4;font-weight:700;text-decoration:none;">打开 💎 策略⑧ 专页查看大白话对比与 19 年曲线 ↗</a>`,
       rules: [
-        "<b>① ETF腿周三+周五 50/50 中频错峰 + 5%防碎单</b>：拆成两条半仓轨道合并成单一持仓清单，19年最长不创新高从 <b>354天 → 285天（少等69天）</b>，总换手降至 <code>34.2x</code>（低于⑦ <code>35.1x</code>）；反过拟合核验确认 <code>5%</code> 位于 <code>0%–6%</code> 平坦高原。",
-        "<b>② 满额 35% 美股+黄金反波动核心</b>：谁波动小谁多拿，两者一起打满 35% 底仓（单强也能拿满 35%），19年 <b>≥8% 深套率由 6.46% 压至 4.29%</b>，OOS ≥10% 极深套压至 <b>0.62%</b>。",
+        "<b>① ETF腿核周五+卫三五中频错峰 + 6%防碎单</b>：35% 美金核心锁周五减少无谓来回倒腾，65% 卫星周三/五错峰；19年最长不创新高从 <b>354天 → 282天（少等72天）</b>，ETF 下单再省 <code>29.2</code> 笔/年（<code>222.5 → 193.3</code>），总换手 <code>34.3x</code>（低于⑦ <code>35.1x</code>），<code>ΔCalmar WRC p=0.078</code>。",
+        "<b>② 满额 35% 美股+黄金反波动核心</b>：谁波动小谁多拿，两者一起打满 35% 底仓（单强也能拿满 35%），19年 <b>≥8% 深套率由 6.46% 压至 3.37%</b>，19年与 OOS ≥10% 极深套双双压至 <b>0.42%</b>。",
         "<b>③ 股票腿 Score/vol60 分钱</b>：选股池、Top4 名单、双纯现金盾、10% 防碎单全部与 ⑥ 一致，仅在 4 只股票间改为“综合评分高 + 波动小”联合加权。",
-        "<b>三周期验真（2007-07 预热 · 5 相位中位数）</b>：<b>近 8 年</b> +26.01% / -11.34% (Sh 1.73)；<b>12.5 年</b> +25.45% / -11.70% (Sh 1.72 / t2r 70天 / UW 276天)；<b>19 年</b> +18.98% / -11.80% (Sh 1.43 / UW 285天)。",
+        "<b>三周期验真（2007-07 预热 · 5 相位中位数）</b>：<b>近 8 年</b> +26.23% / -10.83% (Sh 1.75)；<b>12.5 年</b> +25.65% / -11.74% (Sh 1.73 / UW 276天)；<b>19 年</b> +19.15% / -11.50% (Sh 1.44 / UW 282天)。",
       ],
-      pros: "经 5 项双向消融去 <code>511010</code> 与频率/阻尼反过拟合核验（淘汰 <code>1×3d</code> 与 <code>AltWF</code>），<code>8y / 12.5y / 19y / OOS</code> 四窗口与双倍滑点+T+1 压测全面胜出 ⑦（<code>4/5</code> 时代 ≥ ⑦）。",
-      cons: "ETF 腿需每周三、周五尾盘各看盘 1 次（比 ⑦ 每周多看周三一次；周一/二/四严格锁仓不动）。若偏好每周只看周五一次，可直接跟 ⑦。",
+      pros: "经 5 项双向消融去 <code>511010</code> 与两轮反过拟合核验（淘汰 <code>1×3d</code>、<code>AltWF</code>、<code>EvClk</code>、<code>VolGate</code> 及小资金买不全的 <code>2×20d</code>），<code>8y / 12.5y / 19y / OOS</code> 四窗口与双倍滑点+T+1 压测全面稳压 ⑦（<code>4/5</code> 时代 ≥ ⑦）。",
+      cons: "ETF 腿需每周三、周五尾盘各看盘 1 次（核心仅周五动，卫星周三五错峰；周一/二/四严格锁仓不动）。若偏好每周只看周五一次，可直接跟 ⑦。",
     },
   ];
 
@@ -4080,7 +4080,7 @@ function renderU8MetricsTable() {
   const el = document.getElementById("u8-metrics-table");
   if (!el || !met.combo8_wf) return;
   const rows = [
-    ["💎⑧ 双核 Ultra 中频错峰 (周三+周五 · 5%阻尼 · 主力)", met.combo8_wf[u8Win], "background:rgba(20,184,166,0.12);font-weight:700;"],
+    ["💎⑧ 双核 Ultra 中频错峰 (核周五+卫三五 · 6%阻尼 · 主力)", met.combo8_wf[u8Win], "background:rgba(20,184,166,0.12);font-weight:700;"],
     ["⭐ ⑧-标准版 (仅周五 · 无错峰对照)", met.combo8_std[u8Win], "background:rgba(56,189,248,0.06);"],
     ["🚀⑦ 双核 Pro (现行基线 · 00_BASE)", met.combo7[u8Win], ""],
     ["⑧-ETF腿 M4-Ultra中频错峰 (单腿)", met.m4_ultra_wf[u8Win], "color:#cbd5e1;"],
@@ -4180,8 +4180,8 @@ function renderUltra8Section() {
   const kpiEl = document.getElementById("u8-kpis");
   if (kpiEl) {
     kpiEl.innerHTML = [
-      { l: "💎⑧ 双核 Ultra 中频错峰 50/50", v: started ? `${cuEq.toFixed(0)} 元` : "100,000 元 (待启)", s: started ? `累计 ${fmtPct(cuCum)} · 回撤 ${(cuDd*100).toFixed(2)}%` : "19y +18.98% / -11.80% / 最长水下285天", c: started ? clsColor(cuCum) : "", bd: "#14b8a6" },
-      { l: "⑧-ETF腿 M4-Ultra中频错峰", v: `${Number(aM4.equity).toFixed(0)} 元`, s: started ? `累计 ${fmtPct(aM4.cum_ret)} · 持仓 ${(aM4.positions||[]).length} 只` : "待下个交易日建仓（周三+周五 · 5%防碎单）", c: started ? clsColor(aM4.cum_ret) : "", bd: "#0ea5e9" },
+      { l: "💎⑧ 双核 Ultra 中频错峰 50/50", v: started ? `${cuEq.toFixed(0)} 元` : "100,000 元 (待启)", s: started ? `累计 ${fmtPct(cuCum)} · 回撤 ${(cuDd*100).toFixed(2)}%` : "19y +19.15% / -11.50% / 最长水下282天", c: started ? clsColor(cuCum) : "", bd: "#14b8a6" },
+      { l: "⑧-ETF腿 M4-Ultra中频错峰", v: `${Number(aM4.equity).toFixed(0)} 元`, s: started ? `累计 ${fmtPct(aM4.cum_ret)} · 持仓 ${(aM4.positions||[]).length} 只` : "待下个交易日建仓（核周五+卫三五 · 6%防碎单）", c: started ? clsColor(aM4.cum_ret) : "", bd: "#0ea5e9" },
       { l: "⑧-股票腿 HS300-Ultra", v: `${Number(aHs.equity).toFixed(0)} 元`, s: started ? `累计 ${fmtPct(aHs.cum_ret)} · 持仓 ${(aHs.positions||[]).length} 只` : "待下个交易日建仓（Score/vol60 · 纯现金）", c: started ? clsColor(aHs.cum_ret) : "", bd: "#0284c7" },
       { l: "🛡️ 防守与门槛 (经消融去长债)", v: "短融511360 / 纯现金", s: "零长债久期风险 · 无1.41万单手门槛", c: "pos", bd: "#0d9488" },
       { l: "双腿实时配比 (60/40再平衡)", v: `${wM.toFixed(1)} / ${(100-wM).toFixed(1)}`, s: Math.abs(wM - 50) >= 10 ? "⚖️ 触发60/40预警" : (Math.abs(wM - 50) >= 5 ? "💡 接近60/40" : "🟢 处于舒适平衡区"), c: "", bd: "#a855f7" },

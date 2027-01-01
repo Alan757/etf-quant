@@ -146,6 +146,26 @@ class TestStrategy8Ultra(unittest.TestCase):
         self.assertNotIn("sh511010", m4u_res["w_wed"])
         self.assertNotIn("sh511010", m4u_res["w_fri"])
         self.assertGreater(sum(m4u_res["weights"].values()), 0.50)
+        self.assertIn("核周五", m4u_res["reason"])
+        self.assertIn("6%防碎单", m4u_res["reason"])
+
+        # Core-Friday decoupling: force a sharp mid-week drop on Wed/Thu so Wed-core would flip,
+        # verify core_codes in merged signal stays anchored to Friday!
+        f_base = s8._prepare_ultra_factors(panel, {"ma_window": 30, "mom_window": 20})
+        _, _, _, wed_d = s8._run_m4_ultra_weekday(f_base, {"ma_window": 30, "mom_window": 20}, weekday_target=2, return_components=True)
+        _, _, _, fri_d = s8._run_m4_ultra_weekday(f_base, {"ma_window": 30, "mom_window": 20}, weekday_target=4, return_components=True)
+        # Drop gold steeply only after last Friday (on Mon-Wed tail)
+        last_fri_pos = max(i for i, d in enumerate(idx) if d.weekday() == 4)
+        panel_mid = {k: v.copy() for k, v in panel.items()}
+        for i in range(last_fri_pos + 1, len(idx)):
+            panel_mid["close"].iloc[i, cols.index("sh518880")] *= 0.70
+            panel_mid["high"].iloc[i, cols.index("sh518880")] *= 0.70
+            panel_mid["low"].iloc[i, cols.index("sh518880")] *= 0.70
+        res_mid = s8.generate_m4_ultra_wedfri_signal(panel_mid, {"ma_window": 30, "mom_window": 20})
+        self.assertEqual(res_mid["fri_diag"]["core_codes"], fri_d["core_codes"])
+        self.assertIn("sh518880", res_mid["fri_diag"]["core_codes"])
+        self.assertNotIn("sh518880", res_mid["wed_diag"]["core_codes"])
+        self.assertIn("sh518880", res_mid["w_wed"])  # Core stays anchored to Friday even on Wednesday!
 
         # Stock leg: Score/vol60 tilts higher-score stock; defensive remainder stays pure cash (no 511010)
         hs_res = {
@@ -198,9 +218,9 @@ class TestStrategy8Ultra(unittest.TestCase):
             self.assertNotIn("sh511010", trig.get("stale_etfs", []))
 
     def test_04_m4_ultra_wedfri_lock_and_high_lot_etf_damper(self) -> None:
-        """ETF leg enforces 5.0% / 2000 RMB damper (m4_weekly stays 2.0%), high-lot guard & weekday lock."""
+        """ETF leg enforces 6.0% / 2000 RMB damper (m4_weekly stays 2.0%), high-lot guard & weekday lock."""
         self.assertEqual(pt.M4_MICRO_REBAL_MIN_RATIO, 0.02)
-        self.assertEqual(pt.M4_ULTRA_MICRO_REBAL_MIN_RATIO, 0.05)
+        self.assertEqual(pt.M4_ULTRA_MICRO_REBAL_MIN_RATIO, 0.06)
         self.assertEqual(pt.M4_ULTRA_MICRO_REBAL_MIN_RMB, 2000.0)
 
         quotes = {
@@ -216,12 +236,12 @@ class TestStrategy8Ultra(unittest.TestCase):
         }
         acct["cash"] = 100000.0 - (20000 * 1.80 + 6000 * 6.00 + 100 * 114.30)
 
-        # 3.5% drift on sh513100/sh518880 + tiny drift on high-lot sh511360 must ALL be suppressed by 5% damper
-        tw_35 = {"sh513100": 0.395, "sh518880": 0.325, "sh511360": 0.114}
+        # 4.5% drift on sh513100/sh518880 + tiny drift on high-lot sh511360 must ALL be suppressed by 6% damper
+        tw_45 = {"sh513100": 0.405, "sh518880": 0.315, "sh511360": 0.114}
         tr_tiny, _, _, _, _ = pt._rebalance_account(
-            acct, tw_35, quotes,
+            acct, tw_45, quotes,
             sid="m4_ultra_wf", sname="⑧-ETF腿 M4-Ultra中频错峰",
-            trade_date="2027-01-06", time_bjt="14:44:00", reason="5% damper test",
+            trade_date="2027-01-06", time_bjt="14:44:00", reason="6% damper test",
             is_stock=False, allow_trade=True, greedy_fill=False,
             micro_rebal_min_rmb=pt.M4_ULTRA_MICRO_REBAL_MIN_RMB,
             micro_rebal_ratio=pt.M4_ULTRA_MICRO_REBAL_MIN_RATIO,
@@ -240,12 +260,12 @@ class TestStrategy8Ultra(unittest.TestCase):
         )
         self.assertEqual(tr_locked, [])
 
-        # 6.5% drift on decision day passes 5% damper cleanly
-        tw_65 = {"sh513100": 0.425, "sh518880": 0.295, "sh511360": 0.114}
+        # 7.5% drift on decision day passes 6% damper cleanly
+        tw_75 = {"sh513100": 0.435, "sh518880": 0.285, "sh511360": 0.114}
         tr_move, _, _, _, _ = pt._rebalance_account(
-            acct, tw_65, quotes,
+            acct, tw_75, quotes,
             sid="m4_ultra_wf", sname="⑧-ETF腿 M4-Ultra中频错峰",
-            trade_date="2027-01-08", time_bjt="14:44:00", reason=">5% move test",
+            trade_date="2027-01-08", time_bjt="14:44:00", reason=">6% move test",
             is_stock=False, allow_trade=True, greedy_fill=False,
             micro_rebal_min_rmb=pt.M4_ULTRA_MICRO_REBAL_MIN_RMB,
             micro_rebal_ratio=pt.M4_ULTRA_MICRO_REBAL_MIN_RATIO,
@@ -363,22 +383,25 @@ class TestStrategy8Ultra(unittest.TestCase):
             'id="u8-live-svg"',
             'id="u8l-btn-etf"',
             'id="u8l-btn-stock"',
-            "纯结构三核 · 中频错峰 · 5%防碎单 · 无长债",
+            "纯结构三核 · 核周五+卫三五 · 6%防碎单 · 无长债",
             "大白话看懂：策略⑧ 和 策略⑦ 到底哪里不一样？",
             "关键数据正面对比：🚀⑦ 双核Pro vs 💎⑧ 中频错峰Ultra",
             "中频错峰",
-            "5%防碎单",
-            "18.98%",
-            "26.01%",
-            "25.45%",
+            "6%防碎单",
+            "核周五",
+            "19.15%",
+            "26.23%",
+            "25.65%",
+            "193.3",
             "row-combo-u8",
             "g-ultra8",
             "imbuBanner",
             "对照 / 旧版 19y (年化/MDD/Sh)",
         ):
             self.assertIn(needle, html_txt)
-        for stale in ("七大策略", "七策略", "四策略", "五策略", "(N5)", "18.96%", "25.98%", "25.36%", "34.6x", "239.4笔", "82.0天", "82.0 天", "82.0次"):
-            self.assertNotIn(stale, html_txt)
+        html_ui_only = re.sub(r"const DATA = .*?;\r?\n", "", html_txt, count=1, flags=re.S)
+        for stale in ("七大策略", "七策略", "四策略", "五策略", "(N5)", "5%防碎单", "5%阻尼", "222.5笔", "78.9天", "78.9 天", "34.2x"):
+            self.assertNotIn(stale, html_ui_only)
 
         # Ensure sh511010 does NOT leak into live holdings/positions or universe metadata
         m_js = re.search(r"<script>\s*(.*)\s*</script>", html_txt, flags=re.S)
@@ -469,7 +492,9 @@ class TestStrategy8Ultra(unittest.TestCase):
         self.assertIn("⑧", html_b)
         self.assertIn("#ultra8", html_b)
         self.assertIn("中频错峰", html_b)
-        self.assertIn("5%防碎单", html_b)
+        self.assertIn("6%防碎单", html_b)
+        self.assertIn("核周五+卫三五", html_b)
+        self.assertNotIn("5%防碎单", html_b)
         self.assertIn("⑧-ETF腿当前持仓", html_b)
         self.assertIn("⑧-股票腿当前持仓", html_b)
         self.assertIn("成都银行", html_b)

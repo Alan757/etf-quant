@@ -8,7 +8,7 @@ Tracks 7 live trading accounts (100,000 RMB each) + 3 pure weighted composite cu
   5. combo_m4_ah    - ⭐ 原生双核组合 50/50 (50% ②M4 + 50% ④原生高股息, 60/40再平衡)
   6. hs300_div20    - 沪深300高股息 Top4(Pro: 1/5月动态20池 + P1回撤刹车 + 22/16%急杀熔断)
   7. combo_m4_hs300 - 🚀 双核组合 Pro 50/50 (50% ②M4 + 50% ⑥沪深300高股息Pro, 60/40再平衡)
-  8. combo_ultra    - 💎 双核 Ultra 中频错峰 50/50 (纯结构三核无长债·5%防碎单: 50% m4_ultra_wf + 50% hs300_ultra, 60/40再平衡)
+  8. combo_ultra    - 💎 双核 Ultra 中频错峰 50/50 (核周五+卫三五·6%防碎单·无长债: 50% m4_ultra_wf + 50% hs300_ultra, 60/40再平衡)
 
 Benchmarks normalized to 100,000 RMB on Day 1:
   bench_513100 (纳指ETF 513100), bench_ixic (纳斯达克综指 IXIC),
@@ -80,7 +80,7 @@ FLEX_ONE_LOT_MAX_RATIO = 1.45     # Allow rounding 0 -> 1 lot when lot_cost <= 1
 M4_MICRO_REBAL_MIN_RMB = 2000.0   # Strategy 2 (M4) micro-rebalance floor (RMB) on same-ETF holds
 M4_MICRO_REBAL_MIN_RATIO = 0.02   # Strategy 2 (M4) micro-rebalance band (2.0% of account equity)
 M4_ULTRA_MICRO_REBAL_MIN_RMB = 2000.0   # Strategy 8 ETF leg micro-rebalance floor (RMB) on same-ETF holds
-M4_ULTRA_MICRO_REBAL_MIN_RATIO = 0.05   # Strategy 8 ETF leg 5.0% plateau damper (anti-overfit verified)
+M4_ULTRA_MICRO_REBAL_MIN_RATIO = 0.06   # Strategy 8 ETF leg 6.0% damper (core-Fri + sat-WedFri, WRC dCalmar p=0.078)
 HS300_MICRO_REBAL_MIN_RMB = 2000.0   # Strategy 6 (HS300-Pro) micro-rebalance floor (RMB) on kept stocks
 HS300_MICRO_REBAL_MIN_RATIO = 0.10   # Strategy 6 (HS300-Pro) 10% drift deadband on kept stocks (ordinary rebalances)
 
@@ -108,7 +108,7 @@ COMBO_V2_SPEC: tuple[str, str, str] = (
 COMBO_ULTRA_SPEC: tuple[str, str, str] = (
     "combo_ultra",
     "双核 Ultra 中频错峰 50/50",
-    "50% ⑧-ETF腿(周三五中频错峰·5%防碎单) + 50% ⑧-股票腿(HS300-Ultra)",
+    "50% ⑧-ETF腿(核周五+卫三五·6%防碎单) + 50% ⑧-股票腿(HS300-Ultra)",
 )
 COMBO_REBAL_NEAR_BAND = 0.05   # Soft top-banner hint on existing emails when >= 55/45 (< 60/40); no subject change, no extra email
 COMBO_REBAL_BAND = 0.10        # Alert when |w_m4 - 0.50| >= 10% (i.e. >= 60/40 or <= 40/60)
@@ -1222,7 +1222,7 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
         hs_allow_trade = False
         hs_reason = f"沪深300高股息Pro数据异常已隔离(维持原仓位估值): {str(hs_exc)[:80]}"
 
-    # Fault-isolated 8th strategy: 💎 双核 Ultra 中频错峰 50/50 (纯结构三核 · 无长债 · 5%防碎单)
+    # Fault-isolated 8th strategy: 💎 双核 Ultra 中频错峰 50/50 (核周五+卫三五 · 6%防碎单 · 无长债)
     m4u_acct = state["accounts"].setdefault("m4_ultra_wf", _init_account(INITIAL_PAPER_CAPITAL))
     hsu_acct = state["accounts"].setdefault("hs300_ultra", _init_account(INITIAL_PAPER_CAPITAL))
     w_m4u: dict[str, float] = dict(m4u_acct.get("last_target_weights") or {})
@@ -2358,7 +2358,7 @@ def build_notification_email(
     s8_hsu_cmp = list(s8_hsu.get("comparison") or [])
 
     if smap.get("m4_ultra_wf"):
-        t_lines.append(f"\n💎 ⑧-ETF 中频错峰当前持仓(5%防碎单·纯短融511360防守): {smap['m4_ultra_wf'].get('actual_detail', smap['m4_ultra_wf'].get('actual_holding', '-'))}")
+        t_lines.append(f"\n💎 ⑧-ETF 中频错峰当前持仓(核周五+卫三五·6%防碎单·短融511360防守): {smap['m4_ultra_wf'].get('actual_detail', smap['m4_ultra_wf'].get('actual_holding', '-'))}")
         if s8_m4u.get("weights"):
             t_lines.append(
                 f"  周三/周五合并目标: 周三[{_fmt_w_brief(s8_m4u.get('w_wed'))}] · "
@@ -2592,7 +2592,7 @@ def build_notification_email(
                 f'</td>'
             )
         focus_ultra_html = (
-            '<div style="font-size:12px;font-weight:700;color:#0f766e;margin:2px 0 4px 0;">💎 新主力策略⑧：双核 Ultra 中频错峰 50/50（周三五错峰 + 5%防碎单 + 满额美金双核 + 评分/波动 · 纯短融/现金无长债）</div>'
+            '<div style="font-size:12px;font-weight:700;color:#0f766e;margin:2px 0 4px 0;">💎 新主力策略⑧：双核 Ultra 中频错峰 50/50（核周五+卫三五 + 6%防碎单 + 满额美金双核 + 评分/波动 · 纯短融/现金无长债）</div>'
             '<table class="m-kpi-table" style="width:100%;border-collapse:separate;border-spacing:6px 0;margin:0 -6px 10px -6px;">'
             f'<tr>{"".join(u_cells)}</tr></table>'
         )
@@ -2811,7 +2811,7 @@ def build_notification_email(
                 )
             u8_parts.append(
                 f'<div style="font-size:12px;color:#134e4a;">'
-                f'<b>💎 ⑧-ETF腿当前持仓（周三+周五中频错峰 · 5%防碎单 · 短融511360防守）：</b>'
+                f'<b>💎 ⑧-ETF腿当前持仓（核周五+卫三五中频错峰 · 6%防碎单 · 短融511360防守）：</b>'
                 f'{html.escape(str(m4u_si.get("actual_detail", m4u_si.get("actual_holding", "-"))))}'
                 f'{u8_wf_line}</div>'
             )

@@ -1,11 +1,12 @@
-"""Production Strategy 8 Engine: 💎 双核 Ultra 中频错峰 50/50 (纯结构三核 · 无长债 · 5%防碎单).
+"""Production Strategy 8 Engine: 💎 双核 Ultra 中频错峰 50/50 (核周五+卫三五 · 6%防碎单 · 无长债).
 
-Ablation-verified flagship composite pairing 3 clean structural upgrades (zero 511010 long-bond leg),
-strictly Pareto-dominating Strategy 7 across 8y, 12.5y, 19y, OOS, 25-path anti-luck,
+Ablation- & anti-overfit-verified flagship composite pairing clean structural upgrades (zero 511010 long-bond leg),
+Pareto-dominating Strategy 7 across 8y, 12.5y, 19y, OOS, 25-path anti-luck,
 10% same-stock damper, and 2x friction + T+1:
   1. ETF Leg (`m4_ultra_wf`, 50%):
-       - Single-account merged 50% Wednesday + 50% Friday staggered cadence
-       - Same 10-ETF offensive pool & Momentum/RSRS/QDII-substitution engine as M4_V2
+       - Core/Satellite cadence decoupling: 35% US+Gold dual core updates strictly on Friday;
+         65% Momentum/RSRS satellite merges 50% Wednesday + 50% Friday staggered cadence
+       - Live 6.0% / 2000 RMB micro-rebalance damper (cuts ~32.6 orders/yr vs 2x5d d=5%, WRC ΔCalmar p=0.078)
        - Full-budget 35% inverse-downside-vol US + Gold dual core (fixes legacy 25% dead-cash cap)
        - Defensive parking uses `sh511360` (short-term bond ETF) / pure cash (zero 511010 duration risk)
   2. Stock Leg (`hs300_ultra`, 50%):
@@ -116,6 +117,8 @@ def _run_m4_ultra_weekday(
     f: dict[str, Any],
     base_params: dict[str, Any],
     weekday_target: int,
+    *,
+    return_components: bool = False,
 ) -> tuple[dict[str, float], bool, str, dict[str, Any]]:
     """Run pure M4-Ultra signal (full-budget 35% US+Gold inv-dvol core + sh511360/cash defense) on one weekday."""
     dates = f["dates"]
@@ -152,6 +155,8 @@ def _run_m4_ultra_weekday(
     prev_holdings: list[str] = []
     hold_days: dict[str, int] = {}
     cur_w: dict[str, float] = {}
+    cur_core_w: dict[str, float] = {}
+    cur_sat_w: dict[str, float] = {}
     last_core: list[str] = []
     last_sat: list[str] = []
 
@@ -170,7 +175,8 @@ def _run_m4_ultra_weekday(
                     hold_days.pop(h, None)
 
         if wk_mask[i] or i == 0:
-            rw: dict[str, float] = {}
+            core_rw: dict[str, float] = {}
+            sat_rw: dict[str, float] = {}
             sat_budget = 1.0 - core_w
             pr_nq, pr_sp = float(pr_arr[i, j_nq]), float(pr_arr[i, j_sp])
             nq_up = (
@@ -200,15 +206,13 @@ def _run_m4_ultra_weekday(
             if gd_up:
                 cands.append(GOLD_CODE)
             if len(cands) == 1:
-                rw[cands[0]] = rw.get(cands[0], 0.0) + core_w
+                core_rw[cands[0]] = core_rw.get(cands[0], 0.0) + core_w
             elif len(cands) == 2:
                 inv0 = 1.0 / max(float(dvol_arr[i, c2i[cands[0]]]), 0.06)
                 inv1 = 1.0 / max(float(dvol_arr[i, c2i[cands[1]]]), 0.06)
                 w0 = core_w * inv0 / (inv0 + inv1)
-                rw[cands[0]] = rw.get(cands[0], 0.0) + w0
-                rw[cands[1]] = rw.get(cands[1], 0.0) + (core_w - w0)
-            else:
-                _park_def(rw, i, core_w)
+                core_rw[cands[0]] = core_rw.get(cands[0], 0.0) + w0
+                core_rw[cands[1]] = core_rw.get(cands[1], 0.0) + (core_w - w0)
             last_core = list(cands)
 
             # Satellite Top 2 selection (exact M4 parity)
@@ -272,57 +276,89 @@ def _run_m4_ultra_weekday(
                     avg_v = target_vol
                 sat_off = sat_budget * float(np.clip(target_vol / max(avg_v, 0.06), 0.45, 1.0))
                 if len(mapped) == 2 and mapped[0] != mapped[1]:
-                    rw[mapped[0]] = rw.get(mapped[0], 0.0) + 0.60 * sat_off
-                    rw[mapped[1]] = rw.get(mapped[1], 0.0) + 0.40 * sat_off
+                    sat_rw[mapped[0]] = sat_rw.get(mapped[0], 0.0) + 0.60 * sat_off
+                    sat_rw[mapped[1]] = sat_rw.get(mapped[1], 0.0) + 0.40 * sat_off
                 else:
                     per_w = sat_off / len(mapped)
                     for m_c in mapped:
-                        rw[m_c] = rw.get(m_c, 0.0) + per_w
+                        sat_rw[m_c] = sat_rw.get(m_c, 0.0) + per_w
             last_sat = list(mapped)
 
+            rw: dict[str, float] = {}
+            for k in set(core_rw) | set(sat_rw):
+                rw[k] = core_rw.get(k, 0.0) + sat_rw.get(k, 0.0)
             rem = max(0.0, 1.0 - float(sum(rw.values())))
             if rem > 0.05:
                 _park_def(rw, i, rem)
 
+            cur_core_w = {k: float(v) for k, v in core_rw.items() if float(v) > 1e-9}
+            cur_sat_w = {k: float(v) for k, v in sat_rw.items() if float(v) > 1e-9}
             cur_w = {k: round(float(v), 6) for k, v in rw.items() if float(v) >= 0.005}
             prev_holdings = selected
 
     off_sum = sum(v for k, v in cur_w.items() if k in OFFENSIVE_CODES)
     def_sum = float(cur_w.get(SAFE_DEF_CODE, 0.0))
     regime = "HEAVY" if off_sum >= 0.72 else ("BASE" if off_sum >= 0.30 else ("BOND" if def_sum >= 0.30 else "CASH"))
-    return cur_w, bool(wk_mask[-1]), regime, {"core_codes": last_core, "sat_codes": last_sat}
+    diag: dict[str, Any] = {"core_codes": last_core, "sat_codes": last_sat}
+    if return_components:
+        diag["core_w"] = cur_core_w
+        diag["sat_w"] = cur_sat_w
+    return cur_w, bool(wk_mask[-1]), regime, diag
+
+
+def _finalize_ultra_weights(
+    core_w: dict[str, float],
+    sat_w: dict[str, float],
+    bond_ok_last: bool,
+) -> dict[str, float]:
+    rw: dict[str, float] = {}
+    for k in set(core_w) | set(sat_w):
+        val = float(core_w.get(k, 0.0)) + float(sat_w.get(k, 0.0))
+        if val > 1e-9:
+            rw[k] = val
+    rem = max(0.0, 1.0 - float(sum(rw.values())))
+    if rem > 0.05 and bond_ok_last:
+        rw[SAFE_DEF_CODE] = rw.get(SAFE_DEF_CODE, 0.0) + rem
+    return {k: round(float(v), 4) for k, v in sorted(rw.items()) if float(v) >= 0.005}
 
 
 def generate_m4_ultra_wedfri_signal(
     panel: dict[str, pd.DataFrame],
     base_params: dict[str, Any],
 ) -> dict[str, Any]:
-    """Generate merged single-account Strategy 8 ETF-leg target (50% Wed + 50% Fri, zero 511010)."""
+    """Generate merged single-account Strategy 8 ETF-leg target (core Fri + sat 50% Wed / 50% Fri, zero 511010)."""
     f = _prepare_ultra_factors(panel, base_params)
-    w_wed, wed_hit, _, wed_diag = _run_m4_ultra_weekday(f, base_params, weekday_target=2)
-    w_fri, fri_hit, _, fri_diag = _run_m4_ultra_weekday(f, base_params, weekday_target=4)
+    _, wed_hit, _, wed_diag = _run_m4_ultra_weekday(f, base_params, weekday_target=2, return_components=True)
+    _, fri_hit, _, fri_diag = _run_m4_ultra_weekday(f, base_params, weekday_target=4, return_components=True)
 
-    all_keys = sorted(set(w_wed) | set(w_fri))
-    w_merged: dict[str, float] = {}
-    for k in all_keys:
-        val = 0.5 * float(w_wed.get(k, 0.0)) + 0.5 * float(w_fri.get(k, 0.0))
-        if val >= 0.005:
-            w_merged[k] = round(val, 4)
+    bond_ok_last = bool(f["bond_ok"][-1]) if len(f["bond_ok"]) else False
+    core_fri = dict(fri_diag.pop("core_w", {}))
+    sat_fri = dict(fri_diag.pop("sat_w", {}))
+    _ = wed_diag.pop("core_w", {})
+    sat_wed = dict(wed_diag.pop("sat_w", {}))
+
+    sat_merged: dict[str, float] = {}
+    for k in set(sat_wed) | set(sat_fri):
+        sat_merged[k] = 0.5 * float(sat_wed.get(k, 0.0)) + 0.5 * float(sat_fri.get(k, 0.0))
+
+    w_merged = _finalize_ultra_weights(core_fri, sat_merged, bond_ok_last)
+    w_wed = _finalize_ultra_weights(core_fri, sat_wed, bond_ok_last)
+    w_fri = _finalize_ultra_weights(core_fri, sat_fri, bond_ok_last)
 
     off_sum = sum(v for k, v in w_merged.items() if k in OFFENSIVE_CODES)
     def_sum = float(w_merged.get(SAFE_DEF_CODE, 0.0))
     regime = "HEAVY" if off_sum >= 0.72 else ("BASE" if off_sum >= 0.30 else ("BOND" if def_sum >= 0.30 else "CASH"))
     is_dec_day = bool(wed_hit or fri_hit)
     day_tag = "周三+周五" if (wed_hit and fri_hit) else ("周三" if wed_hit else ("周五" if fri_hit else "非调仓日"))
-    core_txt = "+".join(c[2:] for c in (fri_diag["core_codes"] or wed_diag["core_codes"])) or "511360"
+    core_txt = "+".join(c[2:] for c in fri_diag["core_codes"]) or "511360"
     sat_w = "+".join(c[2:] for c in wed_diag["sat_codes"]) or "防守"
     sat_f = "+".join(c[2:] for c in fri_diag["sat_codes"]) or "防守"
-    reason = f"M4-Ultra中频错峰[{day_tag}] 满额美金逆波核({core_txt}) | 周三:{sat_w} · 周五:{sat_f} | 5%防碎单 · 防守:511360/现金"
+    reason = f"M4-Ultra中频错峰[{day_tag}] 核周五({core_txt}) + 卫三五(周三:{sat_w}·周五:{sat_f}) | 6%防碎单 · 防守:511360/现金"
 
     return {
         "weights": w_merged,
-        "w_wed": {k: round(float(v), 4) for k, v in w_wed.items() if float(v) >= 0.005},
-        "w_fri": {k: round(float(v), 4) for k, v in w_fri.items() if float(v) >= 0.005},
+        "w_wed": w_wed,
+        "w_fri": w_fri,
         "is_decision_day": is_dec_day,
         "is_wed_day": bool(wed_hit),
         "is_fri_day": bool(fri_hit),
