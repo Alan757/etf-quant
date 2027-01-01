@@ -377,7 +377,9 @@ class TestStrategy8Ultra(unittest.TestCase):
         html_txt = expected_path.read_text(encoding="utf-8")
         for needle in (
             'id="tab-ultra8"',
+            'id="u8-freq-tradeoff-box"',
             'id="u8-vs7-delta-table"',
+            "操作频率",
             'id="mp-view-etf"',
             'id="mp-view-stock"',
             'id="u8-live-svg"',
@@ -400,7 +402,7 @@ class TestStrategy8Ultra(unittest.TestCase):
         ):
             self.assertIn(needle, html_txt)
         html_ui_only = re.sub(r"const DATA = .*?;\r?\n", "", html_txt, count=1, flags=re.S)
-        for stale in ("七大策略", "七策略", "四策略", "五策略", "(N5)", "5%阻尼", "222.5笔", "78.9天", "78.9 天", "34.2x"):
+        for stale in ("七大策略", "七策略", "四策略", "五策略", "(N5)", "5%阻尼", "5%阻", "💎⑧ 错峰 Ultra", "💎⑧ 方案2", "222.5笔", "78.9天", "78.9 天", "34.2x"):
             self.assertNotIn(stale, html_ui_only)
         for stale_full in ("5%防碎单", "M4-Ultra错峰", "周三+周五错峰"):
             self.assertNotIn(stale_full, html_txt)

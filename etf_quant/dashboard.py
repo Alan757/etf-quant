@@ -735,7 +735,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
           <label style="font-size:0.8rem;color:var(--muted);margin-right:6px;">筛选策略:</label>
           <select id="mp-hold-filter" onchange="renderMpHoldings()" style="background:var(--card-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:0.82rem;">
             <option value="all">全部 7 个交易账户</option>
-            <option value="u8_both">💎 策略⑧ 双腿 (ETF+股票)</option>
+            <option value="u8_both">💎 策略⑧ 中频错峰双腿 (ETF+股票)</option>
             <option value="m4_ultra_wf">💎 ⑧-ETF腿 M4-Ultra中频错峰</option>
             <option value="hs300_ultra">💎 ⑧-股票腿 HS300-Ultra</option>
             <option value="m1_daily">① 日频冠军 M1</option>
@@ -760,7 +760,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
           </select>
           <select id="mp-trade-filter" onchange="mpTradePage=1;renderMpTrades()" style="background:var(--card-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:0.82rem;">
             <option value="all">全部 7 个交易账户</option>
-            <option value="u8_both">💎 策略⑧ 双腿 (ETF+股票)</option>
+            <option value="u8_both">💎 策略⑧ 中频错峰双腿 (ETF+股票)</option>
             <option value="m4_ultra_wf">💎 ⑧-ETF腿 M4-Ultra中频错峰</option>
             <option value="hs300_ultra">💎 ⑧-股票腿 HS300-Ultra</option>
             <option value="m1_daily">① 日频冠军 M1</option>
@@ -787,7 +787,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
           <label class="chk-pill"><input type="checkbox" id="mp-dec-rebal-only" onchange="mpDecPage=1;renderMpDecisions()"> 仅看调仓日</label>
           <select id="mp-dec-filter" onchange="mpDecPage=1;renderMpDecisions()" style="background:var(--card-2);color:var(--text);border:1px solid var(--border);border-radius:6px;padding:3px 8px;font-size:0.82rem;">
             <option value="all">全部 7 个交易账户</option>
-            <option value="u8_both">💎 策略⑧ 双腿 (ETF+股票)</option>
+            <option value="u8_both">💎 策略⑧ 中频错峰双腿 (ETF+股票)</option>
             <option value="m4_ultra_wf">💎 ⑧-ETF腿 M4-Ultra中频错峰</option>
             <option value="hs300_ultra">💎 ⑧-股票腿 HS300-Ultra</option>
             <option value="m1_daily">① 日频冠军 M1</option>
@@ -877,6 +877,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
         <div class="card-title">⚖️ 关键数据正面对比：🚀⑦ 双核Pro vs 💎⑧ 中频错峰Ultra（差值 Δ 一目了然）</div>
         <span style="font-size:0.75rem;color:#94a3b8;">5 调仓相位中位数 · 与 Tab 2 同口径</span>
       </div>
+      <div id="u8-freq-tradeoff-box" style="margin-bottom:12px;"></div>
       <div class="table-wrap" id="u8-vs7-delta-table"></div>
     </div>
 
@@ -939,7 +940,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
 
     <div class="card">
       <div class="card-head">
-        <div class="card-title">三、19 年回测净值与动态回撤曲线（💎⑧ 错峰 Ultra vs 🚀⑦ 双核 Pro · 月度序列）</div>
+        <div class="card-title">三、19 年回测净值与动态回撤曲线（💎⑧ 中频错峰 Ultra vs 🚀⑦ 双核 Pro · 月度序列）</div>
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <div class="win-tabs">
             <button type="button" class="win-btn" id="u8c-btn-nav" onclick="setU8ChartMode('nav')">净值对比(对数)</button>
@@ -1637,7 +1638,7 @@ function renderHeaderAndKpis() {
       `<span class="bench-item">纳指IXIC <b>${Number(eqLast.bench_ixic||100000).toFixed(0)}</b></span>` +
       `</div>` +
       `<div class="bench-links">` +
-      `<a href="javascript:void(0)" onclick="switchTab('ultra8')" class="bench-link" style="color:#5eead4;font-weight:700;">💎 策略⑧专属页 →</a>` +
+      `<a href="javascript:void(0)" onclick="switchTab('ultra8')" class="bench-link" style="color:#5eead4;font-weight:700;">💎 策略⑧中频错峰专页 →</a>` +
       `<a href="javascript:void(0)" onclick="switchTab('guide')" class="bench-link" style="color:#60a5fa;">📖 白话详解 →</a>` +
       `<a href="javascript:void(0)" onclick="switchTab('ah')" class="bench-link" style="color:#fbbf24;">🌏 策略④排位 →</a>` +
       `<a href="javascript:void(0)" onclick="switchTab('hs300')" class="bench-link" style="color:#67e8f9;">🚀 策略⑥专属Tab →</a>` +
@@ -3638,7 +3639,7 @@ function renderEntryIdxLiveCard() {
   const histMini = (h250.win_rate !== undefined && lt)
     ? `<div style="display:flex;flex-direction:column;gap:5px;font-size:0.78rem;margin-top:8px;padding:8px 10px;background:rgba(15,23,42,0.55);border-radius:6px;border:1px solid var(--border);">
         <div style="font-size:0.73rem;color:#94a3b8;font-weight:600;">当前档位 18 年满仓实测（一分双表 · ⑧ vs ⑦）：</div>
-        ${(s8h250.win_rate !== undefined && s8lt) ? _fmtMiniRow('<span style="display:inline-block;min-width:74px;color:#5eead4;font-weight:700;">💎⑧ Ultra</span>', s8h250, s8lt) : ""}
+        ${(s8h250.win_rate !== undefined && s8lt) ? _fmtMiniRow('<span style="display:inline-block;min-width:96px;color:#5eead4;font-weight:700;">💎⑧ 中频Ultra</span>', s8h250, s8lt) : ""}
         ${_fmtMiniRow('<span style="display:inline-block;min-width:74px;color:#c4b5fd;font-weight:700;">🚀⑦ Pro</span>', h250, lt)}
       </div>`
     : ((h250.win_rate !== undefined && h120.mean_dd !== undefined)
@@ -4231,10 +4232,47 @@ function renderUltra8Section() {
       : `<b>尚未经历首个交易日运行（预计下个交易日尾盘 14:44 BJT 自动建仓启动，各腿 100,000 元独立账本）</b>。下方全部回测数据均为严格因果 19 年验真结果（<code>reports/strategy8_ultra_19y.json</code>）。`;
   }
 
+  const ftEl = document.getElementById("u8-freq-tradeoff-box");
   const vs7El = document.getElementById("u8-vs7-delta-table");
   const metAll = rep.metrics || {};
   const heAll = rep.holding_exp || {};
   const opsAll = rep.ops_8y || {};
+  if (ftEl && metAll.combo7 && metAll.combo8_std && metAll.combo8_wf && heAll.combo7 && heAll.combo8_std && heAll.combo8_wf && opsAll.etf_leg && opsAll.stock_leg) {
+    const m7 = metAll.combo7, ms = metAll.combo8_std, m8 = metAll.combo8_wf;
+    const h7 = heAll.combo7["19y"], hs = heAll.combo8_std["19y"], h8 = heAll.combo8_wf["19y"];
+    const e7 = opsAll.etf_leg.s7, es = opsAll.etf_leg.s8_std, e8 = opsAll.etf_leg.s8_wf;
+    const sk7 = opsAll.stock_leg.s7, sk8 = opsAll.stock_leg.s8;
+    const ds = (v, unit = "%", digits = 2) => `${v >= 0 ? "+" : ""}${Number(v).toFixed(digits)}${unit}`;
+    ftEl.innerHTML = `<div style="padding:10px 12px;border-radius:10px;background:rgba(20,184,166,0.06);border:1px solid rgba(20,184,166,0.28);">
+      <div style="font-size:0.84rem;font-weight:700;color:#5eead4;margin-bottom:8px;">⚡ 一眼看懂：多出的操作频率，到底换回了多少相对 ⑦ 的增额？（全部动态取自回测 JSON）</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px;font-size:0.78rem;line-height:1.6;">
+        <div style="background:rgba(15,23,42,0.55);border:1px solid var(--border);border-radius:8px;padding:9px 11px;">
+          <div style="font-weight:700;color:#fcd34d;margin-bottom:4px;">⏱️ 付出的频率代价（⑧ 相对 ⑦）</div>
+          <div>• ETF腿看盘：<b>${e7.check_days} → ${e8.check_days} 天/年</b>（${ds(e8.check_days - e7.check_days, "天", 1)}，多看周三）</div>
+          <div>• ETF腿动仓：<b>${e7.trade_days} → ${e8.trade_days} 天/年</b>（${ds(e8.trade_days - e7.trade_days, "天", 1)}，<b>${(e8.trade_days / e7.trade_days).toFixed(2)}x</b>）</div>
+          <div>• ETF年成交：<b>${e7.orders_yr} → ${e8.orders_yr} 笔/年</b>（${ds(e8.orders_yr - e7.orders_yr, "笔", 1)}，<b>${(e8.orders_yr / e7.orders_yr).toFixed(2)}x</b>）</div>
+          <div>• 股票腿动仓：${sk7.trade_days} → ${sk8.trade_days} 天/年（几乎不变）</div>
+          <div>• 双边总换手：<b>${e7.turnover_x}x → ${e8.turnover_x}x</b>（<span class="pos"><b>${ds(e8.turnover_x - e7.turnover_x, "x", 1)}，拆半不乱炒</b></span>）</div>
+        </div>
+        <div style="background:rgba(15,23,42,0.55);border:1px solid var(--border);border-radius:8px;padding:9px 11px;">
+          <div style="font-weight:700;color:#86efac;margin-bottom:4px;">📈 换回的相对 ⑦ 总增额（全部 3 项升级）</div>
+          <div>• 年化增额：19y <b class="pos">${ds(m8["19y"].cagr - m7["19y"].cagr, "%/年")}</b> · 8y <b class="pos">${ds(m8["8y"].cagr - m7["8y"].cagr, "%/年")}</b> · 12.5y <b class="pos">${ds(m8["12.5y"].cagr - m7["12.5y"].cagr, "%/年")}</b> · OOS <b class="pos">${ds(m8.OOS.cagr - m7.OOS.cagr, "%/年")}</b></div>
+          <div>• 回撤改善：19y 浅 <b class="pos">${ds(m8["19y"].mdd - m7["19y"].mdd)}</b>（最差 <b class="pos">${ds(m8["19y"].worst_mdd - m7["19y"].worst_mdd)}</b>）· OOS 浅 <b class="pos">${ds(m8.OOS.mdd - m7.OOS.mdd)}</b></div>
+          <div>• 最长水下：19y <b>${m7["19y"].max_uw} → ${m8["19y"].max_uw} 天</b>（<span class="pos"><b>少熬 ${m7["19y"].max_uw - m8["19y"].max_uw} 天</b></span>）</div>
+          <div>• 深度浮亏：19y ≥8% <b>${h7.loss_gt8}% → ${h8.loss_gt8}%</b>（<span class="pos">${ds(h8.loss_gt8 - h7.loss_gt8)}</span>）· ≥10% <b>${h7.loss_gt10}% → ${h8.loss_gt10}%</b></div>
+          <div>• 被套回本：若被套均回本 <b>${h7.trap_rec} → ${h8.trap_rec} 天</b>（<span class="pos">快 ${(h7.trap_rec - h8.trap_rec).toFixed(1)} 天</span>）</div>
+        </div>
+        <div style="background:rgba(15,23,42,0.55);border:1px solid var(--border);border-radius:8px;padding:9px 11px;">
+          <div style="font-weight:700;color:#93c5fd;margin-bottom:4px;">🔬 拆账：纯「中频错峰」单独值多少？（⑧中频 vs ⑧仅周五）</div>
+          <div style="color:#cbd5e1;">① 零增频（美金双核+评分/波动，仅周五）已赚到：19y ${ds(ms["19y"].cagr - m7["19y"].cagr, "%/年")} · 8y ${ds(ms["8y"].cagr - m7["8y"].cagr, "%/年")} · OOS ${ds(ms.OOS.cagr - m7.OOS.cagr, "%/年")} · ≥8% ${ds(hs.loss_gt8 - h7.loss_gt8)}，但最长水下 <b>${ms["19y"].max_uw} 天未降</b>。</div>
+          <div style="margin-top:4px;">② <b>额外多看周三</b>（动仓 ${ds(e8.trade_days - es.trade_days, "天/年", 1)}、成交 ${ds(e8.orders_yr - es.orders_yr, "笔/年", 1)}、换手 <span class="pos">${ds(e8.turnover_x - es.turnover_x, "x", 1)}</span>）单独换回：</div>
+          <div>• 19y 年化 <b class="pos">${ds(m8["19y"].cagr - ms["19y"].cagr, "%/年")}</b> · 12.5y <b class="pos">${ds(m8["12.5y"].cagr - ms["12.5y"].cagr, "%/年")}</b></div>
+          <div>• 19y 最长水下 <b class="pos">猛砍 ${ms["19y"].max_uw - m8["19y"].max_uw} 天</b>（${ms["19y"].max_uw} → ${m8["19y"].max_uw}天）· 最差回撤浅 <b class="pos">${ds(m8["19y"].worst_mdd - ms["19y"].worst_mdd)}</b></div>
+          <div>• OOS 回撤浅 <b class="pos">${ds(m8.OOS.mdd - ms.OOS.mdd)}</b> · ≥8%再降 <b class="pos">${ds(h8.loss_gt8 - hs.loss_gt8)}</b> · ≥10%腰斩（${hs.loss_gt10}%→${h8.loss_gt10}%）· 快回本 ${(hs.trap_rec - h8.trap_rec).toFixed(1)} 天</div>
+        </div>
+      </div>
+    </div>`;
+  }
   if (vs7El && metAll.combo7 && metAll.combo8_wf && heAll.combo7 && heAll.combo8_wf && opsAll.etf_leg) {
     const m7 = metAll.combo7, m8 = metAll.combo8_wf;
     const h7 = heAll.combo7["19y"], h8 = heAll.combo8_wf["19y"];
@@ -4246,13 +4284,13 @@ function renderUltra8Section() {
       ["19年最长水下（不创新高）", `${m7["19y"].max_uw}天`, `${m8["19y"].max_uw}天`, `少等 ${m7["19y"].max_uw - m8["19y"].max_uw} 天`, "pos", "解套快近 3 个月，拿得更住"],
       ["19年夏普 / 卡玛比率", `${m7["19y"].sharpe.toFixed(2)} / ${m7["19y"].calmar.toFixed(2)}`, `${m8["19y"].sharpe.toFixed(2)} / ${m8["19y"].calmar.toFixed(2)}`, `${dSign(m8["19y"].sharpe - m7["19y"].sharpe, "")} / ${dSign(m8["19y"].calmar - m7["19y"].calmar, "")}`, "pos", "每承受一份波动和回撤，赚得更多"],
       ["近8年 (2019–2026) 年化 / 回撤 / 夏普", `+${m7["8y"].cagr.toFixed(2)}% / ${m7["8y"].mdd.toFixed(2)}% / ${m7["8y"].sharpe.toFixed(2)}`, `+${m8["8y"].cagr.toFixed(2)}% / ${m8["8y"].mdd.toFixed(2)}% / ${m8["8y"].sharpe.toFixed(2)}`, `年化 ${dSign(m8["8y"].cagr - m7["8y"].cagr)} · 少跌 ${dSign(m8["8y"].mdd - m7["8y"].mdd)}`, "pos", "去掉长债后近8年年化/回撤/夏普三项全赢"],
-      ["近12.5年 年化 / 回撤 / 最长水下", `+${m7["12.5y"].cagr.toFixed(2)}% / ${m7["12.5y"].mdd.toFixed(2)}% / ${m7["12.5y"].max_uw}天`, `+${m8["12.5y"].cagr.toFixed(2)}% / ${m8["12.5y"].mdd.toFixed(2)}% / ${m8["12.5y"].max_uw}天`, `少跌 ${dSign(m8["12.5y"].mdd - m7["12.5y"].mdd)} · 少等 ${m7["12.5y"].max_uw - m8["12.5y"].max_uw} 天`, "pos", "A股几轮牛熊里少跌超1个点、修复快131天且少熬78天"],
+      ["近12.5年 年化 / 回撤 / 最长水下", `+${m7["12.5y"].cagr.toFixed(2)}% / ${m7["12.5y"].mdd.toFixed(2)}% / ${m7["12.5y"].max_uw}天`, `+${m8["12.5y"].cagr.toFixed(2)}% / ${m8["12.5y"].mdd.toFixed(2)}% / ${m8["12.5y"].max_uw}天`, `少跌 ${dSign(m8["12.5y"].mdd - m7["12.5y"].mdd)} · 少等 ${m7["12.5y"].max_uw - m8["12.5y"].max_uw} 天`, "pos", `A股几轮牛熊里少跌超1个点、修复快${m7["12.5y"].t2r - m8["12.5y"].t2r}天（总被套快${m7["12.5y"].p2r - m8["12.5y"].p2r}天）且少熬${m7["12.5y"].max_uw - m8["12.5y"].max_uw}天`],
       ["样本外 OOS (2018–2026) 年化 / 回撤 / 夏普", `+${m7.OOS.cagr.toFixed(2)}% / ${m7.OOS.mdd.toFixed(2)}% / ${m7.OOS.sharpe.toFixed(2)}`, `+${m8.OOS.cagr.toFixed(2)}% / ${m8.OOS.mdd.toFixed(2)}% / ${m8.OOS.sharpe.toFixed(2)}`, `年化 ${dSign(m8.OOS.cagr - m7.OOS.cagr)} · 少跌 ${dSign(m8.OOS.mdd - m7.OOS.mdd)}`, "pos", "未调参的后半段样本外全面胜出"],
       ["19年任意日买入 1年胜率", `${h7.win_1y}%`, `${h8.win_1y}%`, dSign(h8.win_1y - h7.win_1y, "%", 1), "pos", "闭眼任意一天买满1年，赚钱概率更高"],
       ["19年平均最大浮亏", `${h7.mean_loss}%`, `${h8.mean_loss}%`, `浮亏浅 ${dSign(h8.mean_loss - h7.mean_loss)}`, "pos", "平常拿在手里的账面浮亏更温和"],
-      ["19年 ≥8% 深套率 / ≥10% 极深套率", `${h7.loss_gt8}% / ${h7.loss_gt10}%`, `${h8.loss_gt8}% / ${h8.loss_gt10}%`, `≥8%降 ${dSign(h8.loss_gt8 - h7.loss_gt8)}`, "pos", "大亏超8%的概率直接砍掉三分之一以上"],
+      ["19年 ≥8% 深套率 / ≥10% 极深套率", `${h7.loss_gt8}% / ${h7.loss_gt10}%`, `${h8.loss_gt8}% / ${h8.loss_gt10}%`, `≥8%降 ${dSign(h8.loss_gt8 - h7.loss_gt8)}`, "pos", "大亏超8%的概率直接砍掉近一半"],
       ["19年被套率(&gt;20天) / 若被套均回本", `${h7.trap_pct}% / ${h7.trap_rec}天`, `${h8.trap_pct}% / ${h8.trap_rec}天`, `少套 ${dSign(h8.trap_pct - h7.trap_pct, "%", 1)} · 快回本 ${(h7.trap_rec - h8.trap_rec).toFixed(1)}天`, "pos", "更不容易被套，套住了也更快爬出来"],
-      ["ETF腿 年看盘 / 实际动仓 / 双边换手", `${e7.check_days}天 / ${e7.trade_days}天 / ${e7.turnover_x}x`, `${e8.check_days}天 / ${e8.trade_days}天 / ${e8.turnover_x}x`, `多看周三 · 换手 ${dSign(e8.turnover_x - e7.turnover_x, "x", 1)}`, "pos", "唯一代价是周三多看一次盘，佣金还略降"],
+      ["ETF腿 看盘 / 动仓 / 笔数 / 换手", `${e7.check_days}天 / ${e7.trade_days}天 / ${e7.orders_yr}笔 / ${e7.turnover_x}x`, `${e8.check_days}天 / ${e8.trade_days}天 / ${e8.orders_yr}笔 / ${e8.turnover_x}x`, `多${(e8.orders_yr - e7.orders_yr).toFixed(1)}笔/年 · 换手${dSign(e8.turnover_x - e7.turnover_x, "x", 1)}`, "pos", "唯一代价是周三多看一次盘、拆半多下些单，佣金还略降"],
     ];
     vs7El.innerHTML = `<table style="font-size:0.8rem;"><thead><tr><th>关键指标</th><th class="num">🚀⑦ 双核Pro</th><th class="num">💎⑧ 中频错峰Ultra</th><th class="num">差值 Δ (⑧ vs ⑦)</th><th>一句话白话解读</th></tr></thead><tbody>` +
       vRows.map(([k, s7v, s8v, dv, dc, note]) => `<tr>
@@ -4320,7 +4358,7 @@ function renderUltra8Section() {
   const ops = rep.ops_8y || {};
   if (opsEl && ops.etf_leg) {
     const e = ops.etf_leg, sk = ops.stock_leg;
-    opsEl.innerHTML = `<table><thead><tr><th>腿别 / 指标</th><th class="num">现行⑦</th><th class="num">⑧-标准(周五)</th><th class="num">💎⑧-中频错峰(5%阻)</th></tr></thead><tbody>
+    opsEl.innerHTML = `<table><thead><tr><th>腿别 / 指标</th><th class="num">现行⑦</th><th class="num">⑧-标准(周五)</th><th class="num">💎⑧-中频错峰(6%阻)</th></tr></thead><tbody>
       <tr><td>ETF腿 需看盘天数/年</td><td class="num">${e.s7.check_days}天</td><td class="num">${e.s8_std.check_days}天</td><td class="num"><b>${e.s8_wf.check_days}天</b></td></tr>
       <tr><td>ETF腿 实际动仓天数/年</td><td class="num">${e.s7.trade_days}天</td><td class="num">${e.s8_std.trade_days}天</td><td class="num"><b>${e.s8_wf.trade_days}天</b></td></tr>
       <tr><td>ETF腿 平均调仓间隔</td><td class="num">${e.s7.avg_gap_td}交易日</td><td class="num">${e.s8_std.avg_gap_td}交易日</td><td class="num">${e.s8_wf.avg_gap_td}交易日</td></tr>
@@ -4334,7 +4372,7 @@ function renderUltra8Section() {
   const stEl = document.getElementById("u8-stress-table");
   const sts = rep.stress_tests || [];
   if (stEl && sts.length) {
-    stEl.innerHTML = `<table style="font-size:0.78rem;"><thead><tr><th>压测场景</th><th class="num">对照 / 旧版 19y (年化/MDD/Sh)</th><th class="num">💎⑧ 方案2 19y (年化/MDD/Sh)</th><th class="num">💎⑧ 方案2 OOS</th></tr></thead><tbody>` +
+    stEl.innerHTML = `<table style="font-size:0.78rem;"><thead><tr><th>压测场景</th><th class="num">对照 / 旧版 19y (年化/MDD/Sh)</th><th class="num">💎⑧ 中频错峰 19y (年化/MDD/Sh)</th><th class="num">💎⑧ 中频错峰 OOS</th></tr></thead><tbody>` +
       sts.map(s => `<tr><td><b>${s.name}</b><div style="font-size:0.7rem;color:#94a3b8;">${s.note}</div></td><td class="num">${s.s7_19y}</td><td class="num pos"><b>${s.s8_19y}</b></td><td class="num">${s.s8_oos}</td></tr>`).join("") +
       `</tbody></table>`;
   }
@@ -4343,7 +4381,7 @@ function renderUltra8Section() {
   const an = rep.annual_19y || {};
   if (yrEl && an.combo8_wf) {
     const yrs = Object.keys(an.combo8_wf).sort();
-    yrEl.innerHTML = `<table><thead><tr><th>年份</th><th class="num">🚀⑦ 收益 (年内MDD)</th><th class="num">💎⑧ 错峰收益 (年内MDD)</th><th class="num">收益差 (⑧−⑦)</th><th class="num">回撤改善</th></tr></thead><tbody>` +
+    yrEl.innerHTML = `<table><thead><tr><th>年份</th><th class="num">🚀⑦ 收益 (年内MDD)</th><th class="num">💎⑧ 中频错峰收益 (年内MDD)</th><th class="num">收益差 (⑧−⑦)</th><th class="num">回撤改善</th></tr></thead><tbody>` +
       yrs.map(y => {
         const a7 = an.combo7[y], a8 = an.combo8_wf[y];
         const dr = a8.ret - a7.ret, dm = a8.mdd - a7.mdd;

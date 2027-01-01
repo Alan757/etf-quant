@@ -270,7 +270,7 @@ def _build_plain_explanations(
 
     method = (
         "说明：0–100分采用「双核⑦/⑧通用温度计」（复用⑦双锚混合配方：⑥股息利差50%+②年线降温25%+⑦整体年线降温25%，EMA3），"
-        "经18年与近8年OOS实测其预测力同时优于纯⑧打分，一分双表同时对应 ⑧Ultra 与 ⑦Pro 持股体验成绩单。"
+        "经18年与近8年OOS实测其预测力同时优于纯⑧打分，一分双表同时对应 ⑧中频Ultra 与 ⑦Pro 持股体验成绩单。"
         "按满仓原则直接跟策略⑦/⑧，现金完全跟随策略自身风控；18年回测显示偏热区持币等高分在1年/2年维度几乎全部跑输直接满仓。"
     )
     return reason, hist, method
@@ -513,7 +513,7 @@ def update_and_evaluate_entry_index(
         s8_tr_med = float(s8_lt.get("trapped20_rec_med_td", s8_lt.get("hit_rec_med_td", 0.0)))
         s8_p_tr20 = float(s8_lt.get("p_trapped_20d", 0.0))
         s8_history_summary = (
-            f"💎⑧ 同档18年满仓实测：持有1年胜率 {s8_h250['win_rate']:.1f}%（平均 {s8_h250['mean_ret']:+.1f}%{s8_recent_tail}），"
+            f"💎⑧中频Ultra 同档18年满仓实测：持有1年胜率 {s8_h250['win_rate']:.1f}%（平均 {s8_h250['mean_ret']:+.1f}%{s8_recent_tail}），"
             f"总体均浮亏 {s8_lt['mean_loss']:.2f}%，浮亏8%以上概率 {s8_lt['p_loss_le8']:.1f}%，"
             f"被套概率 {s8_p_tr20:.1f}%（连续20天不回本是被套），若被套回本平均 {s8_tr_mean:.0f} 天（中位 {s8_tr_med:.0f} 天）。"
         )

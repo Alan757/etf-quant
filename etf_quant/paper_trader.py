@@ -2147,7 +2147,7 @@ def build_notification_email(
     elif is_heartbeat:
         c8_ret_str = _fmt_pct_signed(float(combo_ultra_sum["cum_ret"])) if combo_ultra_sum else ""
         c7_ret_str = _fmt_pct_signed(float(combo_v2_sum["cum_ret"])) if combo_v2_sum else ""
-        subject = f"[八策略周报·主力不动] {trade_date} | ⑧Ultra {c8_ret_str} · ⑦Pro {c7_ret_str}".replace("  ", " ")
+        subject = f"[八策略周报·主力不动] {trade_date} | ⑧中频Ultra {c8_ret_str} · ⑦Pro {c7_ret_str}".replace("  ", " ")
     elif inact_warn:
         subject = f"[⏰GitHub 60天续期提醒] {trade_date} | 距停用仅剩 {inact_left} 天，请登录提交一次"
     elif pat_warn:
@@ -2288,7 +2288,7 @@ def build_notification_email(
             else (" ｜ ④观察池有事件（见分界线下方）" if ah_has_real_action else "")
         )
         t_delay = " · 定时略延迟，今日无主力指令无需补单" if delayed else ""
-        t_lines.append(f"✅ 今日主力无需动手（⑧ Ultra / ⑦ Pro 稳态持有 · ⑧配比 {imbu_w_m4:.0f}/{imbu_w_hs:.0f} · ⑦配比 {imb2_w_m4:.0f}/{imb2_w_hs:.0f}{t_days}{t_delay}）{t_other}")
+        t_lines.append(f"✅ 今日主力无需动手（⑧ 中频Ultra / ⑦ Pro 稳态持有 · ⑧配比 {imbu_w_m4:.0f}/{imbu_w_hs:.0f} · ⑦配比 {imb2_w_m4:.0f}/{imb2_w_hs:.0f}{t_days}{t_delay}）{t_other}")
 
     for sid in focus_sids:
         si = smap.get(sid)
@@ -2525,7 +2525,7 @@ def build_notification_email(
     if dash_url:
         d_base = dash_url.rstrip("/")
         btn_html = (
-            f'<a href="{html.escape(d_base)}/#ultra8" style="display:inline-block;background:#0d9488;color:#ffffff;text-decoration:none;padding:6px 12px;border-radius:6px;font-size:11.5px;font-weight:700;white-space:nowrap;">💎策略⑧详情 ↗</a>'
+            f'<a href="{html.escape(d_base)}/#ultra8" style="display:inline-block;background:#0d9488;color:#ffffff;text-decoration:none;padding:6px 12px;border-radius:6px;font-size:11.5px;font-weight:700;white-space:nowrap;">💎策略⑧中频错峰 ↗</a>'
             f'<a href="{html.escape(d_base)}/" style="display:inline-block;background:#2563eb;color:#ffffff;text-decoration:none;padding:6px 10px;border-radius:6px;font-size:11.5px;font-weight:700;margin-left:6px;white-space:nowrap;">总览看板</a>'
             f'<a href="{html.escape(d_base)}/#guide" style="display:inline-block;background:rgba(255,255,255,0.12);color:#e2e8f0;border:1px solid rgba(255,255,255,0.28);text-decoration:none;padding:5px 9px;border-radius:6px;font-size:11.5px;font-weight:600;margin-left:6px;white-space:nowrap;">白话详解</a>'
         )
@@ -2661,7 +2661,7 @@ def build_notification_email(
             rows_dual = ""
             if ei_s8_h250 and ei_s8_lt:
                 rows_dual += _ei_metrics_row(
-                    '<span style="display:inline-block;min-width:68px;font-weight:700;color:#0f766e;">💎⑧ Ultra</span> ',
+                    '<span style="display:inline-block;min-width:90px;font-weight:700;color:#0f766e;">💎⑧ 中频Ultra</span> ',
                     ei_s8_h250,
                     ei_s8_lt,
                 )
@@ -2816,7 +2816,7 @@ def build_notification_email(
         delay_hint = " · 定时略延迟，今日无主力指令无需补单" if delayed else ""
         focus_verdict_html = (
             f'<div style="background:#ecfdf5;border:1px solid #bbf7d0;border-left:4px solid #16a34a;border-radius:6px;padding:8px 12px;margin-bottom:10px;font-size:12.5px;color:#166534;">'
-            f'<b>✅ 今日主力无需动手</b>（⑧ Ultra / ⑦ Pro 稳态持有 · ⑧配比 {imbu_w_m4:.0f}/{imbu_w_hs:.0f} · ⑦配比 {imb2_w_m4:.0f}/{imb2_w_hs:.0f}{days_str}{delay_hint}）{other_hint}'
+            f'<b>✅ 今日主力无需动手</b>（⑧ 中频Ultra / ⑦ Pro 稳态持有 · ⑧配比 {imbu_w_m4:.0f}/{imbu_w_hs:.0f} · ⑦配比 {imb2_w_m4:.0f}/{imb2_w_hs:.0f}{days_str}{delay_hint}）{other_hint}'
             f'</div>'
         )
         focus_trades_html = ""
