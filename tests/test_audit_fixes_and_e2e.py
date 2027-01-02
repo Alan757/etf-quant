@@ -28,6 +28,7 @@ class TestAuditFixesAndE2E(unittest.TestCase):
             "positions": {
                 "sh510880": {"shares": 10000, "name": "红利ETF"},
                 "sh510300": {"shares": 5000, "name": "沪深300ETF"},
+                "sh513100": {"shares": 10000, "name": "纳指ETF"},
             },
         }
         etf_dfs = {
@@ -47,16 +48,25 @@ class TestAuditFixesAndE2E(unittest.TestCase):
                     "close": [10.00, 10.00],
                 }
             ),
+            # Ex-dividend +5% intraday rally: prev_raw=3.00, dps=0.06 => (3.00-0.06)*1.05=3.087, hfq 10.00->10.50
+            "sh513100": pd.DataFrame(
+                {
+                    "date": ["2026-12-30", "2026-12-31"],
+                    "raw_close": [3.00, 3.087],
+                    "close": [10.00, 10.50],
+                }
+            ),
         }
         notes1 = pt._credit_etf_dividends(acct, "2026-12-31", "2026-12-30", etf_dfs)
-        self.assertEqual(len(notes1), 1)
-        self.assertIn("红利ETF现金分红+600.00元", notes1[0])
-        self.assertAlmostEqual(acct["cash"], 1600.0, places=2)
+        self.assertEqual(len(notes1), 2)
+        self.assertTrue(any("红利ETF现金分红+600.00元" in n for n in notes1))
+        self.assertTrue(any("纳指ETF现金分红+600.00元" in n for n in notes1))
+        self.assertAlmostEqual(acct["cash"], 2200.0, places=2)
 
         # Idempotent on repeated call
         notes2 = pt._credit_etf_dividends(acct, "2026-12-31", "2026-12-30", etf_dfs)
         self.assertEqual(notes2, [])
-        self.assertAlmostEqual(acct["cash"], 1600.0, places=2)
+        self.assertAlmostEqual(acct["cash"], 2200.0, places=2)
 
     def test_02_strategy8_bond_ok_frozen_on_non_decision_days(self) -> None:
         # 2026-12-28 (Mon) is a non-decision day; Wed=12-23, Fri=12-25

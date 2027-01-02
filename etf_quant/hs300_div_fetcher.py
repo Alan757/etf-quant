@@ -62,6 +62,7 @@ from etf_quant.data_fetcher import (
     fetch_eastmoney_stock_kline,
     fetch_yahoo_stock_kline,
     merge_kline_with_hfq_seam,
+    safe_read_csv,
 )
 from etf_quant.data_health import clear_data_issue, list_failed_item_keys, record_data_issue
 

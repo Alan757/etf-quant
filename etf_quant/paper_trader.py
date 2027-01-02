@@ -284,7 +284,7 @@ def _credit_etf_dividends(
                 continue
             hfq_ret = cur_hfq / prev_hfq - 1.0
             raw_ret = cur_raw / prev_raw - 1.0
-            dps = prev_raw * (cur_hfq / prev_hfq) - cur_raw
+            dps = prev_raw - cur_raw * (prev_hfq / cur_hfq)
             key = f"etf_div:{code}:{trade_date}"
             if 0.005 <= dps <= 0.15 * prev_raw and abs(hfq_ret - raw_ret) >= 0.003 and key not in credited_keys:
                 amt = round(shares * dps, 2)
@@ -1017,7 +1017,7 @@ def run_multi_paper_trade(force: bool = False, reset: bool = False) -> dict[str,
 
     dw_cfg = aw_cfg["daily_winner"]
     ww_cfg = aw_cfg["weekly_winner"]
-    aw_cache = _aw_prepare_factors(panel)
+    aw_cache = _aw_prepare_factors(panel) if (isinstance(panel, dict) and "turnover" in panel) else None
     res_m1 = generate_all_weather_strategy(dw_cfg["family"], panel, dw_cfg["params"], cadence="daily", _cache=aw_cache)
     res_m4 = generate_all_weather_strategy(ww_cfg["family"], panel, ww_cfg["params"], cadence="weekly", _cache=aw_cache)
 
