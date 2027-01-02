@@ -372,69 +372,28 @@ def _fetch_sina_plus_eastmoney_history(code: str, symbol: str | None = None) -> 
     return out
 
 
-_ATOMIC_REPLACE_LOCK = threading.Lock()
-_ETF_CB_LOCK = threading.Lock()
-_ETF_CB_FAILS: dict[str, int] = {}
-_ETF_CB_UNTIL: dict[str, float] = {}
-_ETF_CB_THRESHOLD = 3
-_ETF_CB_COOLDOWN_SEC = 45.0
+from etf_quant.io_utils import HostCircuitBreaker, atomic_to_csv  # noqa: F401
+
+_ETF_CB = HostCircuitBreaker("etf", threshold=3, cooldown_sec=45.0)
+_ETF_CB_THRESHOLD = _ETF_CB.threshold
+_ETF_CB_COOLDOWN_SEC = _ETF_CB.cooldown_sec
 
 
 def reset_etf_circuit_breakers() -> None:
     """Clear ETF kline per-source circuit breaker counters and cooldowns."""
-    with _ETF_CB_LOCK:
-        _ETF_CB_FAILS.clear()
-        _ETF_CB_UNTIL.clear()
+    _ETF_CB.reset()
 
 
 def _etf_cb_open(host: str) -> bool:
-    with _ETF_CB_LOCK:
-        if _ETF_CB_FAILS.get(host, 0) < _ETF_CB_THRESHOLD:
-            return False
-        cd = _ETF_CB_UNTIL.get(host, 0.0)
-        if cd > 0.0 and time.time() >= cd:
-            _ETF_CB_FAILS[host] = 0
-            _ETF_CB_UNTIL.pop(host, None)
-            return False
-        return True
+    return _ETF_CB.is_open(host)
 
 
 def _etf_cb_ok(host: str) -> None:
-    with _ETF_CB_LOCK:
-        _ETF_CB_FAILS[host] = 0
-        _ETF_CB_UNTIL.pop(host, None)
+    _ETF_CB.record_ok(host)
 
 
 def _etf_cb_fail(host: str) -> None:
-    with _ETF_CB_LOCK:
-        cnt = _ETF_CB_FAILS.get(host, 0) + 1
-        _ETF_CB_FAILS[host] = cnt
-        if cnt == _ETF_CB_THRESHOLD:
-            _ETF_CB_UNTIL[host] = time.time() + _ETF_CB_COOLDOWN_SEC
-            print(f"Warning: [etf] circuit breaker OPENED for '{host}' after {_ETF_CB_THRESHOLD} failures (cooldown {_ETF_CB_COOLDOWN_SEC:.0f}s).")
-
-
-def atomic_to_csv(df: pd.DataFrame, path: Path) -> None:
-    """Atomically write DataFrame to CSV via thread/pid-unique temp file + os.replace."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    try:
-        df.to_csv(tmp_path, index=False)
-        with _ATOMIC_REPLACE_LOCK:
-            for attempt in range(3):
-                try:
-                    os.replace(tmp_path, path)
-                    return
-                except PermissionError:
-                    if attempt == 2:
-                        raise
-                    time.sleep(0.02)
-    except Exception:
-        try:
-            tmp_path.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise
+    _ETF_CB.record_fail(host)
 
 
 def safe_read_csv(path: Path) -> pd.DataFrame | None:

@@ -40,7 +40,6 @@ import requests
 from etf_quant.ah_data_fetcher import (
     AH_CACHE_DIR,
     AssetSpec,
-    EM_F10_HEADERS,
     EM_HEADERS,
     SINA_HEADERS,
     TX_HEADERS,
@@ -50,7 +49,6 @@ from etf_quant.ah_data_fetcher import (
     _fetch_a_financials_em_f10,
     _fetch_a_financials_sina,
     _safe_float,
-    _symbol_to_em_secucode,
     fetch_bond_yields,
     reset_circuit_breakers as reset_ah_circuit_breakers,
 )
@@ -381,12 +379,20 @@ def _is_fund_cache_fresh(
 
 
 def _seed_from_ah_cache_if_missing(filename: str) -> Path:
-    """Copy existing AH cache file into HS300 cache dir if missing locally."""
+    """Copy existing AH cache file into HS300 cache dir if missing locally or older than AH."""
     dst = HS300_DIV_CACHE_DIR / filename
-    if dst.exists() and dst.stat().st_size > 20:
-        return dst
     src = AH_CACHE_DIR / filename
-    if src.exists() and src.stat().st_size > 20:
+    src_valid = src.exists() and src.stat().st_size > 20
+    dst_valid = dst.exists() and dst.stat().st_size > 20
+    if dst_valid:
+        if src_valid:
+            try:
+                if src.stat().st_mtime > dst.stat().st_mtime + 1.0:
+                    shutil.copy2(src, dst)
+            except Exception:
+                pass
+        return dst
+    if src_valid:
         try:
             shutil.copy2(src, dst)
         except Exception:
@@ -1109,14 +1115,11 @@ def fetch_hs300_dividends(
     cols = ["report_date", "notice_date", "ex_date", "dps_rmb"]
     cached_df: pd.DataFrame | None = None
     if src_path.exists() and src_path.stat().st_size > 20:
-        try:
-            tmp = pd.read_csv(src_path)
-            if not tmp.empty and "ex_date" in tmp.columns:
-                cached_df = tmp
-                if use_cache and _is_fund_cache_fresh(meta_key, max_age_days=7, stagger_bucket=stagger_bucket):
-                    return cached_df
-        except Exception:
-            cached_df = None
+        tmp = safe_read_csv(src_path)
+        if tmp is not None and not tmp.empty and "ex_date" in tmp.columns:
+            cached_df = tmp
+            if use_cache and _is_fund_cache_fresh(meta_key, max_age_days=7, stagger_bucket=stagger_bucket):
+                return cached_df
 
     df_new: pd.DataFrame | None = None
     preserve_rep = False

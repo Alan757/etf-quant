@@ -43,6 +43,7 @@ from etf_quant.config import (
     REPORTS_DIR,
     ensure_dirs,
 )
+from etf_quant.io_utils import atomic_write_json
 from etf_quant.indicators import (
     calc_downside_vol,
     calc_moving_average,
@@ -159,6 +160,7 @@ def _run_m4_ultra_weekday(
     cur_sat_w: dict[str, float] = {}
     last_core: list[str] = []
     last_sat: list[str] = []
+    last_dec_idx = -1
 
     def _park_def(rw: dict[str, float], i: int, amt: float) -> None:
         if amt > 1e-6 and bool(bond_ok[i]):
@@ -175,6 +177,7 @@ def _run_m4_ultra_weekday(
                     hold_days.pop(h, None)
 
         if wk_mask[i] or i == 0:
+            last_dec_idx = i
             core_rw: dict[str, float] = {}
             sat_rw: dict[str, float] = {}
             sat_budget = 1.0 - core_w
@@ -299,7 +302,7 @@ def _run_m4_ultra_weekday(
     off_sum = sum(v for k, v in cur_w.items() if k in OFFENSIVE_CODES)
     def_sum = float(cur_w.get(SAFE_DEF_CODE, 0.0))
     regime = "HEAVY" if off_sum >= 0.72 else ("BASE" if off_sum >= 0.30 else ("BOND" if def_sum >= 0.30 else "CASH"))
-    diag: dict[str, Any] = {"core_codes": last_core, "sat_codes": last_sat}
+    diag: dict[str, Any] = {"core_codes": last_core, "sat_codes": last_sat, "last_dec_idx": last_dec_idx}
     if return_components:
         diag["core_w"] = cur_core_w
         diag["sat_w"] = cur_sat_w
@@ -331,7 +334,10 @@ def generate_m4_ultra_wedfri_signal(
     _, wed_hit, _, wed_diag = _run_m4_ultra_weekday(f, base_params, weekday_target=2, return_components=True)
     _, fri_hit, _, fri_diag = _run_m4_ultra_weekday(f, base_params, weekday_target=4, return_components=True)
 
-    bond_ok_last = bool(f["bond_ok"][-1]) if len(f["bond_ok"]) else False
+    wed_last_idx = int(wed_diag.pop("last_dec_idx", -1))
+    fri_last_idx = int(fri_diag.pop("last_dec_idx", -1))
+    dec_idx = max(wed_last_idx, fri_last_idx)
+    bond_ok_last = bool(f["bond_ok"][dec_idx]) if (len(f["bond_ok"]) and dec_idx >= 0) else (bool(f["bond_ok"][-1]) if len(f["bond_ok"]) else False)
     core_fri = dict(fri_diag.pop("core_w", {}))
     sat_fri = dict(fri_diag.pop("sat_w", {}))
     _ = wed_diag.pop("core_w", {})
@@ -478,6 +484,26 @@ def derive_hs300_ultra_signal(
         f"距调仓{live.get('days_to_next_rebal', '-')}天"
     )
 
+    mb_fb_raw = live.get("mainboard_fallback") or {"has_star_chinext_in_top4": False, "blocked_stocks": [], "alt_top4": []}
+    mb_fb = dict(mb_fb_raw)
+    if mb_fb.get("has_star_chinext_in_top4") and mb_fb.get("alt_top4"):
+        alt_list = list(mb_fb["alt_top4"])
+        alt_raw = []
+        for a in alt_list:
+            code_a = str(a.get("code", ""))
+            src_a = by_code.get(code_a, a)
+            sc_a = max(float(src_a.get("pool_score", a.get("pool_score", 0.5))), 0.10)
+            vl_a = max(float(src_a.get("vol60_pct", a.get("vol60_pct", 20.0))) / 100.0, 0.10)
+            alt_raw.append(sc_a / vl_a)
+        alt_arr = np.array(alt_raw, dtype=np.float64)
+        alt_arr = alt_arr / max(float(alt_arr.sum()), 1e-12)
+        alt_arr = np.minimum(alt_arr, max_single_weight)
+        alt_arr = alt_arr / max(float(alt_arr.sum()), 1e-12)
+        mb_fb["alt_top4"] = [
+            dict(a, target_weight=round(float(alt_arr[idx]) * eq_scale, 4))
+            for idx, a in enumerate(alt_list)
+        ]
+
     return {
         "ok": True,
         "weights": weights,
@@ -494,16 +520,14 @@ def derive_hs300_ultra_signal(
         "dvol_breaker_active": brk_on,
         "days_to_next_rebal": live.get("days_to_next_rebal", "-"),
         "exclude_star_chinext": bool(live.get("exclude_star_chinext", False)),
-        "mainboard_fallback": live.get("mainboard_fallback") or {"has_star_chinext_in_top4": False, "blocked_stocks": [], "alt_top4": []},
+        "mainboard_fallback": mb_fb,
     }
 
 
 def save_strategy8_state(payload: dict[str, Any]) -> None:
     """Atomically persist Strategy 8 live diagnostic snapshot."""
     ensure_dirs()
-    tmp = STRATEGY8_STATE_PATH.with_name(f".{STRATEGY8_STATE_PATH.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, STRATEGY8_STATE_PATH)
+    atomic_write_json(STRATEGY8_STATE_PATH, payload, indent=2, ensure_ascii=False)
 
 
 def load_strategy8_state() -> dict[str, Any]:

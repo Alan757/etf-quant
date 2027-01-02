@@ -353,8 +353,8 @@ class TestStrategy8Ultra(unittest.TestCase):
                     reason=f"stress-{trial}", is_stock=is_stk,
                     allow_trade=(rng.random() < 0.85), greedy_fill=is_stk,
                     default_buy_date=td_s,
-                    micro_rebal_min_rmb=pt.HS300_MICRO_REBAL_MIN_RMB if is_stk else pt.M4_MICRO_REBAL_MIN_RMB,
-                    micro_rebal_ratio=pt.HS300_MICRO_REBAL_MIN_RATIO if is_stk else pt.M4_MICRO_REBAL_MIN_RATIO,
+                    micro_rebal_min_rmb=pt.HS300_MICRO_REBAL_MIN_RMB if is_stk else pt.M4_ULTRA_MICRO_REBAL_MIN_RMB,
+                    micro_rebal_ratio=pt.HS300_MICRO_REBAL_MIN_RATIO if is_stk else pt.M4_ULTRA_MICRO_REBAL_MIN_RATIO,
                 )
 
                 sold = {t["code"] for t in trades if t["action"] == "SELL"}

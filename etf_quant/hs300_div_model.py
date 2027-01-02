@@ -19,10 +19,9 @@ Exact production parity with the validated research winner:
 
 from __future__ import annotations
 
-import html
 import json
 import os
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -31,7 +30,8 @@ import pandas as pd
 
 from etf_quant.ah_data_fetcher import AssetSpec
 from etf_quant.ah_signal_model import DEFAULT_DIV_PARAMS, build_stock_features
-from etf_quant.config import DOCS_DIR, PAPER_DIR, ensure_dirs
+from etf_quant.config import BJT, DOCS_DIR, PAPER_DIR, ensure_dirs
+from etf_quant.io_utils import atomic_to_csv, atomic_write_json
 from etf_quant.data_health import record_data_issue
 from etf_quant.hs300_div_fetcher import (
     HS300_POOL_STATE_PATH,
@@ -43,8 +43,6 @@ from etf_quant.hs300_div_fetcher import (
     prune_inactive_hs300_caches,
     save_active_pool_specs,
 )
-
-BJT = timezone(timedelta(hours=8))
 
 MODEL_ID = "hs300_pro_p1q2_dvol22_16"
 MODEL_DISPLAY_NAME = "HS300-Pro · Top4/Buf12/Cap2 + P1回撤刹车 + 22/16%急杀熔断 (20交易日)"
@@ -944,169 +942,6 @@ def evaluate_hs300_live_signals(
     }
 
 
-def render_hs300_html_page(live_payload: dict[str, Any]) -> Path:
-    """Render standalone lightweight HTML view at docs/hs300_div_signals.html."""
-    ensure_dirs()
-    macro = live_payload.get("macro") or {"bond_date": "-", "cn10y": 0.0}
-    sigs = live_payload.get("signals") or []
-    top_h = [s for s in sigs if float(s.get("target_weight", 0.0)) >= 0.01]
-    avg_dy = float(np.mean([s["dy_pct"] for s in top_h])) if top_h else 0.0
-    n_sec = len({s["sector"] for s in top_h})
-    dd_pct = float(live_payload.get("dd_250_pct", 0.0))
-    dd_on = bool(live_payload.get("dd_brake_active", False))
-    dv_pct = float(live_payload.get("pool_dvol20_pct", 0.0))
-    dv_on = bool(live_payload.get("dvol_breaker_active", False))
-    dd_badge = "🛡️半仓刹车(50%)" if dd_on else "🟢正常满仓"
-    dv_badge = "🚨熔断清仓(0%)" if dv_on else "🟢波动正常"
-    board_badge = " · 🔒仅主板下单模式" if live_payload.get("exclude_star_chinext") else ""
-    mb_fb = live_payload.get("mainboard_fallback") or {}
-    fb_html = ""
-    if mb_fb.get("has_star_chinext_in_top4"):
-        blk_names = "、".join(f"{html.escape(b['name'])}({html.escape(b['symbol'])}·{html.escape(b['board'])})" for b in (mb_fb.get("blocked_stocks") or []))
-        alt_rows = "".join(
-            f"<tr><td class='center'>#{a['rank']}</td><td><b>{html.escape(a['name'])}</b> ({html.escape(a['symbol'])}) · {html.escape(a['sector'])}</td>"
-            f"<td class='num'><b>{float(a['target_weight'])*100:.1f}%</b></td><td class='num'>{a['price']:.2f}</td><td class='num'>{a['dy_pct']:.2f}%</td></tr>"
-            for a in (mb_fb.get("alt_top4") or [])
-        )
-        fb_html = (
-            f"<section class='card' style='border-left:4px solid #d97706;background:#fffbeb;'>"
-            f"<h2 style='border-left-color:#d97706;'>⚠️ 无双创板权限 · 纯主板替代 Top4 方案</h2>"
-            f"<div class='small' style='margin-bottom:8px;'>本期 Top4 含双创板：<b>{blk_names}</b>。若无权限，可按下方纯主板顺延方案跟单（20股池打分标尺不变）；或在 GitHub Variables 设置 <code>HS300_EXCLUDE_STAR_CHINEXT=true</code> 切换仅主板模式。</div>"
-            f"<div class='table-wrap'><table><thead><tr><th class='center'>排名</th><th>替代标的</th><th class='num'>权重</th><th class='num'>现价</th><th class='num'>股息率</th></tr></thead><tbody>{alt_rows}</tbody></table></div>"
-            f"</section>"
-        )
-
-    rows_html = []
-    for s in sigs:
-        bg = "background:#f0f9ff;" if float(s["target_weight"]) >= 0.01 else ("background:#fef2f2;" if not s["fund_ok"] else "")
-        rows_html.append(
-            f"<tr style='{bg}'>"
-            f"<td class='center'><b>{s['rank']}</b></td>"
-            f"<td><b>{html.escape(s['name'])}</b> <span class='muted'>({html.escape(s['symbol'])}) · {html.escape(s['sector'])}</span></td>"
-            f"<td class='num'>{s['price']:.2f}<br><span class='muted'>{s['chg_pct']:+.2f}%</span></td>"
-            f"<td class='center'><span class='pill' style='background:{s['color']};'>{html.escape(s['tier_cn'])}</span></td>"
-            f"<td class='num'><b>{s['target_weight']*100:.1f}%</b></td>"
-            f"<td class='num'>{s['dy_pct']:.2f}%<br><span class='muted'>分位 {s['dy_pct_rank_3y_pct']}%</span></td>"
-            f"<td class='num'>{s['ret90_pct']:+.1f}%</td>"
-            f"<td class='center'>{s['p_value_pct']} / {s['p_qual_pct']} / {s['p_trend_pct']}</td>"
-            f"<td class='small'>{html.escape(s['reason'])}</td>"
-            f"</tr>"
-        )
-
-    cmp_rows = []
-    for k in ("8y", "12.5y", "19y"):
-        st_k = HS300_VERIFIED_STATS[k]
-        s6 = st_k["solo"]
-        c7 = st_k["combo7"]
-        cmp_rows.append(
-            f"<tr><td><b>{st_k['label']}</b></td>"
-            f"<td class='num'><b>{s6['cagr']}</b></td><td class='num'>{s6['mdd']}</td>"
-            f"<td class='num'>{s6['t2r']}天</td><td class='num'>{s6['p2r']}天" + (f" (最长{s6['uw']}天)" if s6['uw'] > s6['p2r'] else "") + "</td>"
-            f"<td class='num'>{s6['sharpe']} / {s6['calmar']}</td>"
-            f"<td class='num'><b>{c7['cagr']}</b></td><td class='num'>{c7['mdd']}</td>"
-            f"<td class='num'>{c7['t2r']}天</td><td class='num'>{c7['p2r']}天" + (f" (最长{c7['uw']}天)" if c7['uw'] > c7['p2r'] else "") + "</td>"
-            f"<td class='num'>{c7['sharpe']} / {c7['calmar']}</td></tr>"
-        )
-
-    attrib_rows = []
-    for k in ("8y", "12.5y", "19y"):
-        ha = HS300_HOLD_ATTRIBUTION[k]
-        h, a = ha["holding"], ha["attribution"]
-        bar = (
-            f'<div style="display:flex;height:14px;width:180px;border-radius:4px;overflow:hidden;background:#e2e8f0;">'
-            f'<div style="width:{a["share_price_pct"]}%;background:#0284c7;" title="波动价差 {a["share_price_pct"]}%"></div>'
-            f'<div style="width:{a["share_div_pct"]}%;background:#d97706;" title="税后红利 {a["share_div_pct"]}%"></div>'
-            f'<div style="width:{a["share_cash_pct"]}%;background:#64748b;" title="纯现金 {a["share_cash_pct"]}%"></div>'
-            f'</div>'
-        )
-        attrib_rows.append(
-            f"<tr><td><b>{ha['label']}</b></td>"
-            f"<td class='num'><b>{h['avg_hold_td']:.1f}天 (~{h['avg_hold_months']:.1f}月)</b></td>"
-            f"<td class='num'>{h['median_hold_td']}天 / {h['max_hold_td']}天</td>"
-            f"<td class='num'>{h['pct_over_1y']:.1f}%</td>"
-            f"<td class='center'>{bar}</td>"
-            f"<td class='num'><b>{a['share_price_pct']:.1f}%</b> ({a['price_net_cagr']:+.2f}%)</td>"
-            f"<td class='num'><b>{a['share_div_pct']:.1f}%</b> ({a['div_net_cagr']:+.2f}%)</td>"
-            f"<td class='num'>{a['share_cash_pct']:.1f}% ({a['cash_cagr']:+.2f}%)</td>"
-            f"<td class='num'>{a['stock_only_price_pct']:.1f}% / {a['stock_only_div_pct']:.1f}%</td></tr>"
-        )
-
-    page = f"""<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>策略⑥ 沪深300高股息 Top4(Pro) 实时看板</title>
-<style>
-  body {{ margin:0; padding:20px; background:#f1f5f9; color:#0f172a; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif; }}
-  .wrap {{ max-width:1240px; margin:0 auto; }}
-  .top {{ display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:16px; }}
-  h1 {{ margin:0; font-size:21px; }}
-  .sub {{ font-size:13px; color:#475569; margin-top:4px; }}
-  .btn {{ display:inline-block; padding:7px 14px; background:#0284c7; color:#fff; text-decoration:none; border-radius:6px; font-size:13px; font-weight:600; }}
-  .kpis {{ display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; margin-bottom:16px; }}
-  .kpi {{ background:#fff; border:1px solid #cbd5e1; border-radius:8px; padding:12px 14px; }}
-  .kpi-lbl {{ font-size:12px; color:#64748b; }}
-  .kpi-val {{ font-size:19px; font-weight:700; margin-top:4px; }}
-  .card {{ background:#fff; border:1px solid #cbd5e1; border-radius:10px; padding:16px 18px; margin-bottom:16px; }}
-  h2 {{ margin:0 0 10px 0; font-size:16px; border-left:4px solid #0284c7; padding-left:8px; }}
-  .table-wrap {{ overflow-x:auto; }}
-  table {{ width:100%; border-collapse:collapse; font-size:12.5px; }}
-  th, td {{ padding:8px 10px; border-bottom:1px solid #e2e8f0; vertical-align:middle; }}
-  th {{ background:#0f172a; color:#fff; text-align:left; white-space:nowrap; }}
-  .num {{ text-align:right; white-space:nowrap; }}
-  .center {{ text-align:center; white-space:nowrap; }}
-  .small {{ font-size:11.5px; color:#334155; }}
-  .muted {{ font-size:11px; color:#64748b; }}
-  .pill {{ display:inline-block; padding:3px 8px; border-radius:999px; color:#fff; font-weight:700; font-size:11.5px; }}
-</style>
-</head>
-<body>
-<div class="wrap">
-  <div class="top">
-    <div>
-      <h1>策略⑥ 沪深300动态20 高股息 Top4 (Pro · 纯现金双盾)</h1>
-      <div class="sub">信号日: {html.escape(live_payload['signal_date'])} · 动态池期次: {html.escape(live_payload['pool_reset_tag'])} (下次换血: {html.escape(live_payload['next_reset_hint'])}) · 更新: {html.escape(live_payload['generated_at_bjt'])} BJT{board_badge}</div>
-    </div>
-    <a class="btn" href="index.html">← 返回 八策略总览看板</a>
-  </div>
-  <div class="kpis">
-    <div class="kpi"><div class="kpi-lbl">10年期国债 ({html.escape(macro['bond_date'])})</div><div class="kpi-val">{macro['cn10y']:.2f}%</div></div>
-    <div class="kpi"><div class="kpi-lbl">Top{len(top_h)} 平均股息率</div><div class="kpi-val">{avg_dy:.2f}% <span class="muted">(覆盖 {n_sec} 行业)</span></div></div>
-    <div class="kpi"><div class="kpi-lbl">P1 250日回撤刹车 (-12%/-6%)</div><div class="kpi-val">{dd_pct:+.2f}% <span class="muted">· {dd_badge}</span></div></div>
-    <div class="kpi"><div class="kpi-lbl">F2 20日下行波动熔断 (22%/16%)</div><div class="kpi-val">{dv_pct:.2f}% <span class="muted">· {dv_badge}</span></div></div>
-    <div class="kpi"><div class="kpi-lbl">月度调仓倒计时 (上次 {html.escape(live_payload['last_rebal_date'])})</div><div class="kpi-val">距下次 {live_payload['days_to_next_rebal']} 天</div></div>
-  </div>
-  {fb_html}
-  <section class="card">
-    <h2>一、当期沪深300高股息 Top20 动态池完整排位（Top4 / Buf12 / Cap2 / 90日≥20%不追高）</h2>
-    <div class="table-wrap"><table>
-      <thead><tr><th class="center">排名</th><th>标的 &amp; 行业</th><th class="num">现价</th><th class="center">状态</th><th class="num">目标权重</th><th class="num">股息/分位</th><th class="num">90日</th><th class="center">价/质/趋</th><th>因子拆解 &amp; 排雷</th></tr></thead>
-      <tbody>{''.join(rows_html)}</tbody>
-    </table></div>
-  </section>
-  <section class="card">
-    <h2>二、多周期严格税后回测（5偏移中位数 · 严格FIFO红利税 + 15bps成本 · 纯现金无债）</h2>
-    <div class="table-wrap"><table>
-      <thead><tr><th>周期</th><th class="num">⑥年化</th><th class="num">⑥回撤</th><th class="num">⑥回撤修复</th><th class="num">⑥被套天数</th><th class="num">⑥夏普/卡玛</th><th class="num">⑦双核Pro年化</th><th class="num">⑦回撤</th><th class="num">⑦回撤修复</th><th class="num">⑦被套天数</th><th class="num">⑦夏普/卡玛</th></tr></thead>
-      <tbody>{''.join(cmp_rows)}</tbody>
-    </table></div>
-  </section>
-  <section class="card">
-    <h2>三、平均持股时间与历史收益拆解（波动价差 vs 税后红利 vs 纯现金 · 5偏移中位数）</h2>
-    <div class="table-wrap"><table>
-      <thead><tr><th>周期</th><th class="num">平均持股时间</th><th class="num">中位 / 最长</th><th class="num">≥1年免税段</th><th class="center">收益来源构成</th><th class="num">股价波动(净)</th><th class="num">税后红利</th><th class="num">纯现金息</th><th class="num">纯股票 波动/红利</th></tr></thead>
-      <tbody>{''.join(attrib_rows)}</tbody>
-    </table></div>
-    <div class="muted" style="margin-top:6px;">说明：蓝=股票价格波动（已扣15bps交易成本），橙=税后现金红利（已扣FIFO红利税），灰=防守空仓期纯现金2.2%计息；三项按 Carino 对数连接严格相加=100%。</div>
-  </section>
-</div>
-</body>
-</html>"""
-    HS300_DASHBOARD_PATH.write_text(page, encoding="utf-8")
-    return HS300_DASHBOARD_PATH
-
-
 def _expected_semi_annual_reset_tag(ref_date_str: str) -> str:
     yr, mo = ref_date_str[:4], int(ref_date_str[5:7])
     return f"{yr}-05" if mo >= 5 else f"{yr}-01"
@@ -1264,7 +1099,7 @@ def run_hs300_div_cycle(
             "last_triggered_count": len(live["events"]["triggered"]),
             "signals": live["signals"],
         }
-        HS300_STATE_PATH.write_text(json.dumps(state_out, ensure_ascii=False, indent=2), encoding="utf-8")
+        atomic_write_json(HS300_STATE_PATH, state_out, indent=2, ensure_ascii=False)
 
         # Append idempotently to hs300_div_history.csv
         hist_rows = [
@@ -1297,7 +1132,11 @@ def run_hs300_div_cycle(
             comb = new_df
         if "symbol" in comb.columns:
             comb["symbol"] = comb["symbol"].astype(str).str.strip().str.zfill(6)
-        comb.to_csv(HS300_HISTORY_PATH, index=False)
+        # Retain latest 250 trading days (5,000 rows for 20-stock pool) to prevent unbounded growth
+        if "date" in comb.columns and len(comb) > 5000:
+            keep_dates = set(sorted(comb["date"].astype(str).unique())[-250:])
+            comb = comb[comb["date"].astype(str).isin(keep_dates)].reset_index(drop=True)
+        atomic_to_csv(comb, HS300_HISTORY_PATH)
 
     return {
         "status": "EXECUTED",

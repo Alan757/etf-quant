@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import timedelta, timezone
 from pathlib import Path
 
 
+BJT = timezone(timedelta(hours=8))
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_CACHE_DIR = BASE_DIR / "data" / "cache"
 CONFIG_DIR = BASE_DIR / "configs"

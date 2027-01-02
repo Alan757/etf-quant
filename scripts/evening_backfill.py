@@ -42,9 +42,10 @@ import etf_quant.data_fetcher as dfet
 import etf_quant.data_health as dh
 import etf_quant.hs300_div_fetcher as hsf
 import etf_quant.hs300_div_model as hsm
+from etf_quant.io_utils import atomic_write_json
 from etf_quant.paper_trader import MULTI_STATE_PATH, send_error_alert, send_smtp_email
 
-BJT = timezone(timedelta(hours=8))
+BJT = cfg.BJT
 
 
 def _csv_last_date(path: Path) -> str:
@@ -134,6 +135,17 @@ def inspect_evening_triggers(
     else:
         eff_date_s = today_s
         eff_dt = today_dt
+
+    # Post-holiday guard: prefer actual previous trading date recorded in multi_equity_curve.csv
+    eq_hist_path = MULTI_STATE_PATH.parent / "multi_equity_curve.csv"
+    if eq_hist_path.exists() and eq_hist_path.stat().st_size > 20:
+        try:
+            _eq_d = pd.read_csv(eq_hist_path, usecols=["date"])
+            _uniq_d = sorted(d for d in _eq_d["date"].astype(str).str[:10].unique() if d < eff_date_s)
+            if _uniq_d:
+                expected_hist = _uniq_d[-1]
+        except Exception:
+            pass
 
     prev_health = state.get("last_data_health") or {}
     health_unhealthy = (
@@ -515,9 +527,7 @@ def run_evening_backfill(
 
     # ONLY update last_data_health; NEVER mutate accounts/positions/cash/trades/equity
     state["last_data_health"] = health_record
-    _tmp_state = MULTI_STATE_PATH.with_name(f".{MULTI_STATE_PATH.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    _tmp_state.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(_tmp_state, MULTI_STATE_PATH)
+    atomic_write_json(MULTI_STATE_PATH, state, indent=2, ensure_ascii=False)
 
     email_sent = False
     if send_email:

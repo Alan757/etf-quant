@@ -25,7 +25,6 @@ from etf_quant.ah_signal_model import (
     build_ah_signal_email,
     detect_signal_events,
     evaluate_live_ah_signals,
-    generate_ah_signals_html,
     run_ah_signal_cycle,
     run_validation_suite,
 )
@@ -38,7 +37,7 @@ def _print_summary(live: dict) -> None:
         f"Date={live['signal_date']} | CN10Y={macro['cn10y']:.2f}% | "
         f"Last Rebal={live['last_rebal_date']} (next monthly in {live['days_to_next_rebal']} trading days)"
     )
-    print("  --- A股高股息 20 龙头排位 (V5+鳄鱼两精华 · 月度20日 · Top6/缓冲Top9/单行业≤2只) ---")
+    print("  --- A股高股息 20 龙头排位 (V5+鳄鱼两精华 · 月度20日 · Top4/缓冲Top7/单行业≤2只) ---")
     for s in live["signals"]:
         print(
             f"  #{s['rank']:2d} {s['name']:6s}({s['symbol']}) [{s['sector']:4s}] "
@@ -65,8 +64,9 @@ def main() -> None:
         if args.dry_run:
             prev_state = json.loads(AH_STATE_PATH.read_text(encoding="utf-8")) if AH_STATE_PATH.exists() else None
             live = evaluate_live_ah_signals(use_cache=not args.no_cache)
-            val = run_validation_suite(use_cache=True) if (args.validate or not AH_VALIDATION_JSON_PATH.exists()) else None
-            dash = generate_ah_signals_html(live, validation=val)
+            if args.validate or not AH_VALIDATION_JSON_PATH.exists():
+                run_validation_suite(use_cache=True)
+            dash = "docs/index.html#ah"
             events = detect_signal_events(live, prev_state)
             subject, _, html_b = build_ah_signal_email(live, events, is_test=True)
             if args.preview_html:

@@ -1,4 +1,4 @@
-"""Daily 14:45 BJT 4-strategy (3 ETF + 1 AH monthly high-dividend) live runner with unified SMTP alerts."""
+"""Daily 14:44 BJT 8-strategy dual-flagship (7x100k + 3x 50/50 combos) live runner with unified SMTP alerts."""
 
 from __future__ import annotations
 
@@ -18,9 +18,11 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from etf_quant.ah_signal_model import AH_STATE_PATH
+from etf_quant.config import BJT
 from etf_quant.dashboard import generate_dashboard
 from etf_quant.data_fetcher import fetch_realtime_quotes
 from etf_quant.hs300_div_model import HS300_STATE_PATH, MODEL_DISPLAY_NAME as HS300_MODEL_NAME
+from etf_quant.io_utils import atomic_write_json
 from etf_quant.paper_trader import (
     BENCH_SPECS,
     COMBO_SPEC,
@@ -32,13 +34,12 @@ from etf_quant.paper_trader import (
     MULTI_TRADES_PATH,
     STRATEGY_SPECS,
     build_notification_email,
+    compute_combo_balance,
     run_daily_paper_trade,
     send_error_alert,
     send_smtp_email,
     send_trade_notification,
 )
-
-BJT = timezone(timedelta(hours=8))
 
 
 def _is_today_trading_day() -> tuple[bool, str]:
@@ -164,6 +165,39 @@ def _build_replay_result_for_test() -> dict:
     except Exception as exc:
         print(f"Warning: failed to load Strategy 7 entry index replay: {exc}")
 
+    s8_replay = None
+    try:
+        from etf_quant.strategy8_ultra import load_strategy8_state
+
+        s8_st = load_strategy8_state()
+        if s8_st:
+            s8_replay = {
+                "status": str(s8_st.get("status", "EXECUTED")),
+                "signal_date": str(s8_st.get("signal_date", last_date)),
+                "live": {
+                    "m4_ultra": s8_st.get("m4_ultra") or {},
+                    "hs300_ultra": s8_st.get("hs300_ultra") or {},
+                },
+            }
+    except Exception as exc:
+        print(f"Warning: failed to load Strategy 8 replay state: {exc}")
+
+    # Inject virtual-leg combo balances so --test-email mirrors actual 50/50 drift
+    c5_st = state.get("combo_state") or {}
+    if c5_st:
+        combo_summary["balance"] = compute_combo_balance(float(c5_st.get("leg_m4", 50000.0)), float(c5_st.get("leg_ah", 50000.0)))
+    c7_st = state.get("combo_v2_state") or {}
+    if c7_st:
+        combo_v2_summary["balance"] = compute_combo_balance(float(c7_st.get("leg_m4", 50000.0)), float(c7_st.get("leg_hs300", 50000.0)), light_label="⑥ 沪深300高股息 Top4(Pro)")
+    c8_st = state.get("combo_ultra_state") or {}
+    if c8_st:
+        combo_ultra_summary["balance"] = compute_combo_balance(
+            float(c8_st.get("leg_m4", 50000.0)),
+            float(c8_st.get("leg_hs300", 50000.0)),
+            m4_label="⑧-ETF腿 M4-Ultra中频错峰",
+            light_label="⑧-股票腿 HS300-Ultra",
+        )
+
     return {
         "status": "EXECUTED",
         "trade_date": last_date,
@@ -175,6 +209,7 @@ def _build_replay_result_for_test() -> dict:
         "combo_summary": combo_summary,
         "combo_v2_summary": combo_v2_summary,
         "combo_ultra_summary": combo_ultra_summary,
+        "strategy8_result": s8_replay,
         "bench_summary": bmap,
         "prem_513100": float(d_sub["prem_513100"].iloc[0]),
         "prem_513500": float(d_sub["prem_513500"].iloc[0]),
@@ -274,18 +309,33 @@ def _load_hs300_replay_for_test() -> dict | None:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run daily 7-strategy (3 ETF + 2 high-div + 2 combos) tail-session paper trading.")
+    parser = argparse.ArgumentParser(description="Run daily 8-strategy dual-flagship (7x100k + 3x 50/50 combos) tail-session paper trading.")
     parser.add_argument("--wait-until", type=str, default="", help="Beijing time HH:MM (e.g. 14:45) to wait for.")
     parser.add_argument("--force", action="store_true", help="Force execution even if today != quote date.")
     parser.add_argument("--reset", action="store_true", help="Reset ledgers to 100,000 RMB/strategy before running.")
     parser.add_argument("--test-email", action="store_true", help="Build test email from latest ledger without modifying records.")
     parser.add_argument("--simulate-delayed", action="store_true", help="With --test-email, preview the post-15:00 delayed banner.")
     parser.add_argument("--preview-html", type=str, default="", help="Optional path to save rendered email HTML preview.")
+    parser.add_argument("--defer-email", type=str, default="", help="Save rendered notification email JSON here instead of sending immediately (for push-before-email workflows).")
+    parser.add_argument("--send-deferred-email", type=str, default="", help="Send a previously deferred email JSON saved by --defer-email.")
     parser.add_argument("--exclude-star-chinext", action="store_true", help="Strategy 6 mainboard-only mode (skip ChiNext/STAR 300/301/688/689 at Top4 layer).")
     args = parser.parse_args()
 
     if args.exclude_star_chinext:
         os.environ["HS300_EXCLUDE_STAR_CHINEXT"] = "true"
+
+    if args.send_deferred_email:
+        dp = Path(args.send_deferred_email)
+        if not dp.exists():
+            print(f"[DEFERRED_EMAIL] No pending email file at {dp}; skipping.")
+            return
+        payload = json.loads(dp.read_text(encoding="utf-8"))
+        if not payload.get("should_send"):
+            print(f"[DEFERRED_EMAIL] Skipped (reason={payload.get('reason', 'none')}).")
+            return
+        ok = send_smtp_email(payload["subject"], payload["text_body"], payload["html_body"])
+        print(f"[DEFERRED_EMAIL] sent={ok} | subject={payload['subject']}")
+        return
 
     if args.test_email:
         replay = _build_replay_result_for_test()
@@ -297,6 +347,9 @@ def main() -> None:
             is_heartbeat=True,
             ah_result=ah_replay,
             hs300_result=hs_replay,
+            combo_balance=(replay.get("combo_summary") or {}).get("balance"),
+            combo_v2_balance=(replay.get("combo_v2_summary") or {}).get("balance"),
+            combo_ultra_balance=(replay.get("combo_ultra_summary") or {}).get("balance"),
         )
         print(f"TEST SUBJECT: {subject}")
         if args.preview_html:
@@ -309,21 +362,25 @@ def main() -> None:
         return
 
     try:
-        if args.wait_until and not args.force:
+        # Unconditional pre-network fast-exit when today's ledger is already recorded (protects 14:52/15:24 fallback crons)
+        if not args.force and not args.reset:
             today_bjt = datetime.now(BJT).strftime("%Y-%m-%d")
             if MULTI_STATE_PATH.exists():
                 try:
                     st_chk = json.loads(MULTI_STATE_PATH.read_text(encoding="utf-8"))
                     if st_chk.get("last_run_date") == today_bjt:
-                        print(f"[SKIPPED_ALREADY_RECORDED] 今日 ({today_bjt}) 已完成模拟盘记账，预热前快速退出。")
+                        print(f"[SKIPPED_ALREADY_RECORDED] 今日 ({today_bjt}) 已完成模拟盘记账，预检快速退出（零网络请求）。")
+                        if args.defer_email:
+                            atomic_write_json(Path(args.defer_email), {"should_send": False, "reason": "already_recorded"})
                         return
                 except Exception:
                     pass
-            is_td, qd = _is_today_trading_day()
-            if not is_td:
-                print(f"[SKIPPED_NON_TRADING_DAY] 法定节假日/非交易日快速退出 (北京日期={today_bjt}, 最新行情={qd})")
-                return
-            _wait_until_bjt(args.wait_until)
+            if args.wait_until:
+                is_td, qd = _is_today_trading_day()
+                if not is_td:
+                    print(f"[SKIPPED_NON_TRADING_DAY] 法定节假日/非交易日快速退出 (北京日期={today_bjt}, 最新行情={qd})")
+                    return
+                _wait_until_bjt(args.wait_until)
 
         res = run_daily_paper_trade(force=args.force, reset=args.reset)
         status = res["status"]
@@ -372,11 +429,29 @@ def main() -> None:
             )
 
         if status == "EXECUTED":
-            dash_path = generate_dashboard()
+            dash_path = generate_dashboard(entry_index=res.get("entry_index"))
             print(f"Dashboard updated: {dash_path}")
 
-            notify_res = send_trade_notification(res, ah_result=ah_res, hs300_result=hs_res)
-            print(f"Notification status: {notify_res}")
+            if args.defer_email:
+                captured_mail: dict[str, str] = {}
+                import unittest.mock as _mock
+                with _mock.patch("etf_quant.paper_trader.send_smtp_email", side_effect=lambda s, t, h: (captured_mail.update(subject=s, text_body=t, html_body=h) or True)):
+                    notify_res = send_trade_notification(res, ah_result=ah_res, hs300_result=hs_res)
+                if captured_mail:
+                    atomic_write_json(
+                        Path(args.defer_email),
+                        {"should_send": True, **captured_mail},
+                    )
+                    print(f"[DEFERRED_EMAIL] Saved pending email to {args.defer_email} (subject={captured_mail['subject']})")
+                else:
+                    atomic_write_json(
+                        Path(args.defer_email),
+                        {"should_send": False, "reason": notify_res.get("reason", "skipped")},
+                    )
+                    print(f"[DEFERRED_EMAIL] No email needed ({notify_res.get('reason')}).")
+            else:
+                notify_res = send_trade_notification(res, ah_result=ah_res, hs300_result=hs_res)
+                print(f"Notification status: {notify_res}")
     except Exception:
         tb = traceback.format_exc()
         print(tb, file=sys.stderr)

@@ -45,11 +45,10 @@ from etf_quant.ah_data_fetcher import (
     fetch_ah_live_quotes,
     load_all_ah_datasets,
 )
-from etf_quant.config import DOCS_DIR, PAPER_DIR, REPORTS_DIR, ensure_dirs
+from etf_quant.config import BJT, DOCS_DIR, PAPER_DIR, REPORTS_DIR, ensure_dirs
+from etf_quant.io_utils import atomic_to_csv, atomic_write_json
 from etf_quant.csi_dividend import load_csi_dividend_dataset
 from etf_quant.paper_trader import send_smtp_email
-
-BJT = timezone(timedelta(hours=8))
 
 AH_STATE_PATH = PAPER_DIR / "ah_signal_state.json"
 AH_HISTORY_PATH = PAPER_DIR / "ah_signal_history.csv"
@@ -1460,7 +1459,7 @@ def persist_ah_signal_state(live_payload: dict[str, Any], events: dict[str, Any]
             for s in live_payload["signals"]
         },
     }
-    AH_STATE_PATH.write_text(json.dumps(state_obj, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_json(AH_STATE_PATH, state_obj, indent=2, ensure_ascii=False)
 
     rows = [
         {
@@ -1500,7 +1499,11 @@ def persist_ah_signal_state(live_payload: dict[str, Any], events: dict[str, Any]
         combined = new_df
     if "symbol" in combined.columns:
         combined["symbol"] = combined["symbol"].astype(str).str.strip().str.zfill(6)
-    combined.to_csv(AH_HISTORY_PATH, index=False, encoding="utf-8-sig")
+    # Retain latest 250 trading days (5,000 rows for 20-stock pool) to prevent unbounded growth
+    if "signal_date" in combined.columns and len(combined) > 5000:
+        keep_dates = set(sorted(combined["signal_date"].astype(str).unique())[-250:])
+        combined = combined[combined["signal_date"].astype(str).isin(keep_dates)].reset_index(drop=True)
+    atomic_to_csv(combined, AH_HISTORY_PATH)
 
 
 def build_ah_signal_email(
@@ -1509,7 +1512,7 @@ def build_ah_signal_email(
     *,
     is_test: bool = False,
 ) -> tuple[str, str, str]:
-    """Build standalone SMTP email for A-share High-Dividend 20-Leader Top-6 rotation alerts."""
+    """Build standalone SMTP email for A-share High-Dividend 20-Leader Top-4 rotation alerts."""
     sig_date = live_payload["signal_date"]
     macro = live_payload["macro"]
     triggered = events["triggered"]
@@ -1679,196 +1682,6 @@ def build_ah_signal_email(
 </body>
 </html>"""
     return subject, text_body, html_body
-
-
-def generate_ah_signals_html(
-    live_payload: dict[str, Any],
-    validation: dict[str, Any] | None = None,
-) -> Path:
-    """Write standalone zero-dependency HTML board at docs/ah_signals.html."""
-    ensure_dirs()
-    val = validation
-    if val is None and AH_VALIDATION_JSON_PATH.exists():
-        val = json.loads(AH_VALIDATION_JSON_PATH.read_text(encoding="utf-8"))
-
-    macro = live_payload["macro"]
-    top_holds = [s for s in live_payload["signals"] if s["target_weight"] >= 0.01]
-    avg_dy = float(np.mean([s["dy_pct"] for s in top_holds])) if top_holds else 0.0
-    n_sectors = len(set(s["sector"] for s in top_holds))
-    breadth_pct = float(live_payload.get("breadth_pct", 100.0))
-    breadth_cnt = int(live_payload.get("breadth_above_count", 20))
-    shield_on = bool(live_payload.get("shield_active", False))
-    shield_badge = "🛡️ 防御半仓 (50%)" if shield_on else "🟢 满仓进攻 (100%)"
-    dvol_pct = float(live_payload.get("pool_dvol20_pct", 0.0))
-    breaker_on = bool(live_payload.get("dvol_breaker_active", False))
-    breaker_badge = "🚨 急杀熔断 (0%)" if breaker_on else "🟢 正常"
-
-    rows_html = []
-    for s in live_payload["signals"]:
-        row_bg = "#fef2f2" if s["target_weight"] >= 0.01 else ("#fff1f2" if not s["fund_ok"] else "#ffffff")
-        rows_html.append(
-            f"<tr style='background:{row_bg};'>"
-            f"<td class='center'><b>#{s['rank']}</b></td>"
-            f"<td><b>{html.escape(s['name'])}</b> <span class='muted'>({html.escape(s['symbol'])}) · {html.escape(s['sector'])}</span></td>"
-            f"<td class='num'>{s['price']:.2f}<br><span class='muted'>{s['chg_pct']:+.2f}%</span></td>"
-            f"<td class='center'><span class='pill' style='background:{s['color']};'>{html.escape(s['tier_cn'])}</span></td>"
-            f"<td class='num'><b>{s['target_weight']*100:.1f}%</b></td>"
-            f"<td class='num'>{s['dy_pct']:.2f}%<br><span class='muted'>分位 {s.get('dy_pct_rank_3y_pct', 50)}%</span></td>"
-            f"<td class='num'>{s.get('ret90_pct', 0.0):+.1f}%</td>"
-            f"<td class='center'>{s['p_value_pct']} / {s['p_qual_pct']} / {s['p_trend_pct']}</td>"
-            f"<td class='small'>{html.escape(s['reason'])}</td>"
-            f"</tr>"
-        )
-
-    val_section = ""
-    if val and val.get("portfolio"):
-        p = val["portfolio"]
-        pt = val.get("portfolio_true_tr") or {}
-        csi = val.get("csi_dividend_bench") or {}
-        p_rows = []
-        for seg, slabel in (("full", "全样本 2019-2026"), ("early", "前半段 2019-2022"), ("oos", "样本外 2023-2026")):
-            ms, mb = p[f"{seg}_strategy"], p[f"{seg}_buy_hold"]
-            mts = pt.get(f"{seg}_strategy", {})
-            mc = csi.get(seg, {})
-            t_cagr = f"{mts['cagr']*100:+.2f}%" if mts else "-"
-            t_dd = f"{mts['max_dd']*100:.2f}%" if mts else "-"
-            p_rows.append(
-                f"<tr><td>{slabel}</td>"
-                f"<td class='num'><b>{t_cagr}</b></td><td class='num'>{t_dd}</td>"
-                f"<td class='num'><b>{ms['cagr']*100:+.2f}%</b></td><td class='num'>{mb['cagr']*100:+.2f}%</td><td class='num'>{mc.get('cagr',0)*100:+.2f}%</td>"
-                f"<td class='num'><b>{ms['sharpe']:.2f}</b></td><td class='num'>{mc.get('sharpe',0):.2f}</td>"
-                f"<td class='num'><b>{ms['max_dd']*100:.2f}%</b></td></tr>"
-            )
-        st_rows = "".join(
-            f"<tr><td>{html.escape(r['scenario'])}</td>"
-            f"<td class='num'><b>{r.get('true_cagr', r['cagr'])*100:+.2f}%</b></td><td class='num'>{r.get('true_max_dd', r['max_dd'])*100:.2f}%</td>"
-            f"<td class='num'>{r['cagr']*100:+.2f}%</td><td class='num'>{r['sharpe']:.2f}</td>"
-            f"<td class='num'>{r['turnover_yr']:.1f}x</td><td class='num'>{r.get('true_oos_cagr', r['oos_cagr'])*100:+.2f}%</td></tr>"
-            for r in val.get("stress_tests", [])
-        )
-        jk_rows = "".join(
-            f"<tr><td>剔除 {html.escape(x['dropped_sector'])}</td><td class='num'><b>{x['strat_cagr']*100:+.2f}%</b></td>"
-            f"<td class='num'>{x['bh_cagr']*100:+.2f}%</td><td class='num'>{x['strat_sharpe']:.2f}</td><td class='num'>{x['bh_sharpe']:.2f}</td></tr>"
-            for x in val.get("sector_jackknife", [])
-        )
-        offs = val.get("rebal_offsets", [])
-        off_txt = " · ".join(
-            f"+{x['offset']}日: 含息{x.get('true_cagr', x['cagr'])*100:+.2f}% / hfq {x['cagr']*100:+.2f}%"
-            for x in offs
-        )
-        yrs = (pt or p).get("years") or {}
-        hfq_yrs = p.get("years") or {}
-        csi_yrs = csi.get("years") or {}
-        yr_strip = ""
-        if yrs:
-            yr_cols = "".join(f"<th class='num'>{y}</th>" for y in sorted(yrs))
-            yr_t = "".join(f"<td class='num'><b>{yrs[y]*100:+.1f}%</b></td>" for y in sorted(yrs))
-            yr_h = "".join(f"<td class='num'>{hfq_yrs[y]*100:+.1f}%</td>" if y in hfq_yrs else "<td class='num'>-</td>" for y in sorted(yrs))
-            yr_c = "".join(f"<td class='num'>{csi_yrs[y]*100:+.1f}%</td>" if y in csi_yrs else "<td class='num'>-</td>" for y in sorted(yrs))
-            yr_strip = f"""
-            <div style="margin-top:12px;">
-              <h3 style="font-size:13.5px;margin:0 0 6px 0;">分年度收益率（2019–2026，5 偏移均值）</h3>
-              <div class="table-wrap"><table><thead><tr><th>标的</th>{yr_cols}</tr></thead><tbody>
-                <tr><td><b>Top4+双护盾(真实含息·税后)</b></td>{yr_t}</tr>
-                <tr><td>Top4+双护盾(保守hfq)</td>{yr_h}</tr>
-                <tr><td>中证红利(H00922)</td>{yr_c}</tr>
-              </tbody></table></div>
-            </div>"""
-        val_section = f"""
-        <section class="card">
-          <h2>二、严格因果回测 &amp; 双口径反过拟合审计 (2019–2026 · 5偏移均值 · T+1执行 · 15bps成本 · 含严格FIFO红利税)</h2>
-          <div class="table-wrap">
-            <table>
-              <thead><tr><th>区间</th><th class="num">真实含息税后年化</th><th class="num">税后回撤</th><th class="num">保守hfq年化</th><th class="num">20股hfq</th><th class="num">中证红利</th><th class="num">hfq夏普</th><th class="num">红利夏普</th><th class="num">hfq回撤</th></tr></thead>
-              <tbody>{''.join(p_rows)}</tbody>
-            </table>
-          </div>
-          {yr_strip}
-          <div style="margin-top:10px;padding:8px 12px;background:#f8fafc;border-radius:6px;font-size:12px;color:#334155;">
-            <b>防日历运气测试（月度调仓起始日偏移 0/4/8/12/16 交易日）：</b>{html.escape(off_txt)}
-          </div>
-          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(440px,1fr));gap:14px;margin-top:14px;">
-            <div>
-              <h3 style="font-size:13.5px;margin:0 0 6px 0;">消融 + ±20% 参数扰动 + 双倍成本(30bps)压力测试</h3>
-              <table>
-                <thead><tr><th>场景</th><th class="num">真实含息</th><th class="num">含息回撤</th><th class="num">hfq年化</th><th class="num">hfq夏普</th><th class="num">换手</th><th class="num">23-26含息</th></tr></thead>
-                <tbody>{st_rows}</tbody>
-              </table>
-            </div>
-            <div>
-              <h3 style="font-size:13.5px;margin:0 0 6px 0;">留一行业（Leave-One-Sector-Out）泛化审计</h3>
-              <table>
-                <thead><tr><th>测试场景</th><th class="num">策略年化</th><th class="num">剩余B&amp;H</th><th class="num">策略夏普</th><th class="num">剩余夏普</th></tr></thead>
-                <tbody>{jk_rows}</tbody>
-              </table>
-            </div>
-          </div>
-        </section>"""
-
-    page_html = f"""<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>A股高股息 20 龙头精细化选股看板 (V5)</title>
-<style>
-  body {{ margin:0; padding:20px; background:#f1f5f9; color:#0f172a; font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','Microsoft YaHei',sans-serif; }}
-  .wrap {{ max-width:1220px; margin:0 auto; }}
-  .top {{ display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:16px; }}
-  h1 {{ margin:0; font-size:22px; }}
-  .sub {{ font-size:13px; color:#475569; margin-top:4px; }}
-  .btn {{ display:inline-block; padding:7px 14px; background:#2563eb; color:#fff; text-decoration:none; border-radius:6px; font-size:13px; font-weight:600; }}
-  .kpis {{ display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; margin-bottom:16px; }}
-  .kpi {{ background:#fff; border:1px solid #cbd5e1; border-radius:8px; padding:12px 14px; }}
-  .kpi-lbl {{ font-size:12px; color:#64748b; }}
-  .kpi-val {{ font-size:20px; font-weight:700; margin-top:4px; }}
-  .card {{ background:#fff; border:1px solid #cbd5e1; border-radius:10px; padding:16px 18px; margin-bottom:16px; }}
-  h2 {{ margin:0 0 10px 0; font-size:16px; border-left:4px solid #0f172a; padding-left:8px; }}
-  .table-wrap {{ overflow-x:auto; }}
-  table {{ width:100%; border-collapse:collapse; font-size:12.5px; }}
-  th, td {{ padding:8px 10px; border-bottom:1px solid #e2e8f0; vertical-align:middle; }}
-  th {{ background:#0f172a; color:#fff; text-align:left; white-space:nowrap; }}
-  .num {{ text-align:right; white-space:nowrap; }}
-  .center {{ text-align:center; white-space:nowrap; }}
-  .small {{ font-size:11.5px; color:#334155; }}
-  .muted {{ font-size:11px; color:#64748b; }}
-  .pill {{ display:inline-block; padding:3px 8px; border-radius:999px; color:#fff; font-weight:700; font-size:11.5px; }}
-</style>
-</head>
-<body>
-<div class="wrap">
-  <div class="top">
-    <div>
-      <h1>A股高股息 20 龙头月度选股看板 ({html.escape(MODEL_DISPLAY_NAME)})</h1>
-      <div class="sub">信号日期: {html.escape(live_payload['signal_date'])} · 更新时间: {html.escape(live_payload['generated_at_bjt'])} BJT · 1/3价值(含3年股息分位) + 1/3分红质量 + 1/3平滑趋势 · 超涨减半轮换 · Top4/缓冲Top7/单行业≤2只 + 双护盾(MA120广度+20股池下行波动熔断)</div>
-    </div>
-    <a class="btn" href="index.html">← 返回 八策略总览看板</a>
-  </div>
-
-  <div class="kpis">
-    <div class="kpi"><div class="kpi-lbl">10年期中国国债收益率 ({html.escape(macro['bond_date'])})</div><div class="kpi-val">{macro['cn10y']:.2f}%</div></div>
-    <div class="kpi"><div class="kpi-lbl">当前 Top4 组合平均股息率</div><div class="kpi-val">{avg_dy:.2f}% <span class="muted">(利差 +{avg_dy - macro['cn10y']:.2f}%)</span></div></div>
-    <div class="kpi"><div class="kpi-lbl">MA120 慢熊广度护盾 (&lt;35%→半仓)</div><div class="kpi-val">{breadth_pct:.0f}% <span class="muted">({breadth_cnt}/20) · {shield_badge}</span></div></div>
-    <div class="kpi"><div class="kpi-lbl">20股池下行波动熔断 (&gt;24%清仓/&lt;18%恢复)</div><div class="kpi-val">{dvol_pct:.2f}% <span class="muted">· {breaker_badge}</span></div></div>
-    <div class="kpi"><div class="kpi-lbl">行业分散度 / 月度倒计时 (上次 {html.escape(live_payload['last_rebal_date'])})</div><div class="kpi-val">{n_sectors}/7 行业 · 距下次 {live_payload['days_to_next_rebal']} 天</div></div>
-  </div>
-
-  <section class="card">
-    <h2>一、A股高股息 20 龙头三支柱精细排位表（含3年股息分位 &amp; 超涨减半防追高）</h2>
-    <div class="table-wrap">
-      <table>
-        <thead><tr><th class="center">排名</th><th>标的 &amp; 行业</th><th class="num">现价</th><th class="center">信号状态</th><th class="num">目标权重</th><th class="num">股息/3年分位</th><th class="num">90日涨跌</th><th class="center">价/质/趋分位</th><th>三支柱拆解 &amp; 排雷体检</th></tr></thead>
-        <tbody>{''.join(rows_html)}</tbody>
-      </table>
-    </div>
-  </section>
-
-  {val_section}
-</div>
-</body>
-</html>"""
-    AH_DASHBOARD_PATH.write_text(page_html, encoding="utf-8")
-    return AH_DASHBOARD_PATH
 
 
 def run_ah_signal_cycle(

@@ -1,48 +1,41 @@
-"""Generate zero-dependency self-contained HTML dashboard (docs/index.html) for 7-strategy (5 live accounts + 2x 50/50 composites)."""
+"""Generate zero-dependency self-contained HTML dashboard (docs/index.html) for the 8-strategy dual-flagship system."""
 
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from typing import Any
 
 import pandas as pd
 
 from etf_quant.ah_signal_model import AH_STATE_PATH, AH_VALIDATION_JSON_PATH
-from etf_quant.hs300_div_model import (
-    HS300_HOLD_ATTRIBUTION,
-    HS300_STATE_PATH,
-    HS300_VERIFIED_STATS,
-    HS300_VERIFIED_YEARS,
-)
-from etf_quant.entry_index import load_entry_index_public_ref, update_and_evaluate_entry_index
 from etf_quant.config import (
-    BACKTEST_RESULTS_PATH,
-    BEST_STRATEGY_PATH,
+    BJT,
     DOCS_DIR,
     ETF_UNIVERSE,
     INITIAL_PAPER_CAPITAL,
     REPORTS_DIR,
     ensure_dirs,
 )
-from etf_quant.data_fetcher import align_benchmark_nav, fetch_nasdaq_index_history
+from etf_quant.entry_index import load_entry_index_public_ref, update_and_evaluate_entry_index
+from etf_quant.hs300_div_model import (
+    HS300_HOLD_ATTRIBUTION,
+    HS300_STATE_PATH,
+    HS300_VERIFIED_STATS,
+    HS300_VERIFIED_YEARS,
+)
 from etf_quant.paper_trader import (
     COMBO_SPEC,
     COMBO_ULTRA_SPEC,
     COMBO_V2_SPEC,
-    EQUITY_PATH,
     MULTI_DECISIONS_PATH,
     MULTI_EQUITY_PATH,
     MULTI_STATE_PATH,
     MULTI_TRADES_PATH,
     SNAPSHOTS_PATH,
-    STATE_PATH,
     STRATEGY_SPECS,
-    TRADES_PATH,
 )
 from etf_quant.strategy8_ultra import STRATEGY8_REPORT_PATH, load_strategy8_state
-
-BJT = timezone(timedelta(hours=8))
 
 
 def _safe_read_csv(path) -> pd.DataFrame:
@@ -100,23 +93,10 @@ def _calc_nav_uw_info(nav_vals: list[float], dates: list[str] | None = None, sta
     return {"p2t": p2t, "t2r": t2r, "p2r": p2r, "max_uw": max_uw, "recovered": rec_i is not None}
 
 
-def generate_dashboard() -> str:
+def generate_dashboard(entry_index: dict[str, Any] | None = None) -> str:
     """Build self-contained interactive equity dashboard at docs/index.html."""
     ensure_dirs()
 
-    best_cfg = (
-        json.loads(BEST_STRATEGY_PATH.read_text(encoding="utf-8"))
-        if BEST_STRATEGY_PATH.exists()
-        else {}
-    )
-    bt_data = (
-        json.loads(BACKTEST_RESULTS_PATH.read_text(encoding="utf-8"))
-        if BACKTEST_RESULTS_PATH.exists()
-        else {}
-    )
-    if bt_data and bt_data.get("dates"):
-        nq_hist = fetch_nasdaq_index_history(start_date="2014-01-01", use_cache=True)
-        bt_data["nasdaq_nav"] = align_benchmark_nav(nq_hist, bt_data["dates"])
     div_path = REPORTS_DIR / "csi_dividend_results.json"
     div_data = (
         json.loads(div_path.read_text(encoding="utf-8"))
@@ -157,20 +137,6 @@ def generate_dashboard() -> str:
         if STRATEGY8_REPORT_PATH.exists()
         else {}
     )
-    state = (
-        json.loads(STATE_PATH.read_text(encoding="utf-8"))
-        if STATE_PATH.exists()
-        else {
-            "initial_capital": INITIAL_PAPER_CAPITAL,
-            "cash": INITIAL_PAPER_CAPITAL,
-            "positions": {},
-            "last_run_date": "",
-            "strategy_version": best_cfg.get("winner_version", "v1"),
-        }
-    )
-
-    eq_df = _safe_read_csv(EQUITY_PATH)
-    tr_df = _safe_read_csv(TRADES_PATH)
     sn_df = _safe_read_csv(SNAPSHOTS_PATH)
 
     latest_snaps: list[dict[str, Any]] = []
@@ -179,34 +145,6 @@ def generate_dashboard() -> str:
         sub = sn_df[sn_df["date"] == last_d]
         latest_snaps = sub.to_dict(orient="records")
 
-    paper_dates = eq_df["date"].astype(str).tolist() if not eq_df.empty else []
-    paper_equity = eq_df["total_equity"].astype(float).tolist() if not eq_df.empty else []
-    paper_bench = (
-        (INITIAL_PAPER_CAPITAL * (1.0 + eq_df["csi300_cum_ret"].astype(float))).round(2).tolist()
-        if not eq_df.empty
-        else []
-    )
-    paper_dd = (eq_df["drawdown"].astype(float) * 100.0).round(2).tolist() if not eq_df.empty else []
-    paper_regime = eq_df["regime"].astype(str).tolist() if not eq_df.empty else []
-
-    latest_eq = (
-        eq_df.iloc[-1].to_dict()
-        if not eq_df.empty
-        else {
-            "date": "待启动",
-            "total_equity": INITIAL_PAPER_CAPITAL,
-            "cash": INITIAL_PAPER_CAPITAL,
-            "market_value": 0.0,
-            "daily_ret": 0.0,
-            "cum_ret": 0.0,
-            "drawdown": 0.0,
-            "regime": "CASH",
-            "target_exposure": 0.0,
-            "signal_note": "等待首个交易日 14:45 记录",
-            "nt_support_active": False,
-        }
-    )
-
     price_map = {r["code"]: float(r["price"]) for r in latest_snaps}
     for s in (ah_state.get("signals") or []):
         if float(s.get("price", 0.0)) > 0:
@@ -214,30 +152,6 @@ def generate_dashboard() -> str:
     for s in (hs300_state.get("signals") or []):
         if float(s.get("price", 0.0)) > 0:
             price_map[s["code"]] = float(s["price"])
-    holdings_rows = []
-    for code, pos in state.get("positions", {}).items():
-        shares = int(pos["shares"])
-        avg_cost = float(pos["avg_cost"])
-        curr_p = price_map.get(code, avg_cost)
-        mv = shares * curr_p
-        pnl = (curr_p - avg_cost) * shares
-        pnl_pct = (curr_p / avg_cost - 1.0) * 100.0 if avg_cost > 0 else 0.0
-        holdings_rows.append(
-            {
-                "code": code,
-                "name": pos["name"],
-                "shares": shares,
-                "avg_cost": round(avg_cost, 4),
-                "price": round(curr_p, 4),
-                "market_value": round(mv, 2),
-                "pnl": round(pnl, 2),
-                "pnl_pct": round(pnl_pct, 2),
-            }
-        )
-
-    recent_trades = (
-        tr_df.iloc[::-1].head(50).to_dict(orient="records") if not tr_df.empty else []
-    )
 
     # Load 100,000 RMB multi-strategy live paper trading ledgers
     m_state = (
@@ -249,12 +163,23 @@ def generate_dashboard() -> str:
     m_dec_df = _safe_read_csv(MULTI_DECISIONS_PATH)
     m_tr_df = _safe_read_csv(MULTI_TRADES_PATH)
     if not m_eq_df.empty:
-        # Preserve None (JSON null) for pre-launch Strategy 8 columns so charts never drop to 0
+        # Preserve None (JSON null) for pre-launch Strategy 8 columns and drop unused non-last cols
         s8_prefixes = ("m4_ultra_wf_", "hs300_ultra_", "combo_ultra_")
+        keep_eq_cols = {
+            "date",
+            "m1_daily_equity", "m4_weekly_equity", "s15_dividend_equity",
+            "ah_div20_equity", "hs300_div20_equity", "m4_ultra_wf_equity", "hs300_ultra_equity",
+            "combo_m4_ah_equity", "combo_m4_hs300_equity", "combo_ultra_equity",
+            "bench_513100", "bench_513500", "bench_515180", "bench_510300", "bench_ixic",
+        }
+        all_eq_rows = m_eq_df.to_dict(orient="records")
         m_eq_records = []
-        for raw_r in m_eq_df.to_dict(orient="records"):
+        last_i = len(all_eq_rows) - 1
+        for ri, raw_r in enumerate(all_eq_rows):
             clean_r: dict[str, Any] = {}
             for rk, rv in raw_r.items():
+                if ri < last_i and rk not in keep_eq_cols:
+                    continue
                 is_na = rv is None or (isinstance(rv, float) and rv != rv)
                 if str(rk).startswith(s8_prefixes):
                     clean_r[rk] = None if is_na else rv
@@ -263,8 +188,23 @@ def generate_dashboard() -> str:
             m_eq_records.append(clean_r)
     else:
         m_eq_records = []
-    m_dec_records = m_dec_df.fillna("").iloc[::-1].head(1000).to_dict(orient="records") if not m_dec_df.empty else []
-    m_tr_records = m_tr_df.fillna("").iloc[::-1].head(1000).to_dict(orient="records") if not m_tr_df.empty else []
+    _drop_dec_cols = {"target_holding", "daily_ret", "skipped_limits", "s15_crowd", "s15_pe", "regime"}
+    m_dec_records = (
+        [
+            {k: v for k, v in r.items() if k not in _drop_dec_cols}
+            for r in m_dec_df.fillna("").iloc[::-1].head(210).to_dict(orient="records")
+        ]
+        if not m_dec_df.empty
+        else []
+    )
+    m_tr_records = (
+        [
+            {k: v for k, v in r.items() if k != "timestamp_bjt"}
+            for r in m_tr_df.fillna("").iloc[::-1].head(500).to_dict(orient="records")
+        ]
+        if not m_tr_df.empty
+        else []
+    )
 
     m_accounts: dict[str, Any] = {}
     for sid, sname in STRATEGY_SPECS:
@@ -347,16 +287,17 @@ def generate_dashboard() -> str:
         if ww_fam and nc.get("weekly_winner"):
             aw_uw["weekly_" + ww_fam] = _calc_nav_uw_info(nc["weekly_winner"], nc["dates"])
 
-    entry_index_live = None
-    try:
-        entry_index_live = update_and_evaluate_entry_index(
-            trade_date=m_state.get("last_run_date") or None,
-            eq_df=m_eq_df if not m_eq_df.empty else None,
-            hs_live=hs300_state if hs300_state else None,
-            persist=False,
-        )
-    except Exception:
-        entry_index_live = None
+    entry_index_live = entry_index
+    if entry_index_live is None:
+        try:
+            entry_index_live = update_and_evaluate_entry_index(
+                trade_date=m_state.get("last_run_date") or None,
+                eq_df=m_eq_df if not m_eq_df.empty else None,
+                hs_live=hs300_state if hs300_state else None,
+                persist=False,
+            )
+        except Exception:
+            entry_index_live = None
 
     def _round_num_list(arr: Any, ndigits: int = 4) -> Any:
         if not isinstance(arr, list):
@@ -369,7 +310,15 @@ def generate_dashboard() -> str:
                 out.append(x)
         return out
 
-    # Lossless payload slimming: drop dead research arrays unused by any JS chart/table
+    def _downsample_idx(n: int, step: int) -> list[int]:
+        if n <= 2 or step <= 1:
+            return list(range(n))
+        idxs = list(range(0, n, step))
+        if idxs[-1] != n - 1:
+            idxs.append(n - 1)
+        return idxs
+
+    # Lossless + visually lossless payload slimming for observer tabs
     div_slim: dict[str, Any] | None = None
     if isinstance(div_data, dict):
         drop_div_keys = {
@@ -384,22 +333,74 @@ def generate_dashboard() -> str:
             "div_yield_pct",
         }
         div_slim = {k: v for k, v in div_data.items() if k not in drop_div_keys}
+        if isinstance(div_slim.get("strategies"), dict):
+            s_slim: dict[str, Any] = {}
+            for sk, sv in div_slim["strategies"].items():
+                if not isinstance(sv, dict):
+                    s_slim[sk] = sv
+                    continue
+                mc = sv.get("metrics_close") or {}
+                mo = sv.get("metrics_next_open") or {}
+                s_slim[sk] = {
+                    "name": sv.get("name", ""),
+                    "beats_s0": sv.get("beats_s0", False),
+                    "metrics_close": {k: mc[k] for k in ("full", "oos") if k in mc},
+                    "metrics_next_open": {"oos": mo["oos"]} if "oos" in mo else {},
+                }
+            div_slim["strategies"] = s_slim
+        div_dates = div_slim.get("dates") or []
+        d_idxs = _downsample_idx(len(div_dates), 5)
+        if div_dates:
+            div_slim["dates"] = [div_dates[i] for i in d_idxs]
         for rk in ("s_best_nav", "s0_nav", "runner_up_nav", "hs300_nav", "nasdaq_nav", "pe_pct", "crowd_pct"):
-            if rk in div_slim:
-                div_slim[rk] = _round_num_list(div_slim[rk], 4)
+            arr = div_slim.get(rk)
+            if isinstance(arr, list) and len(arr) == len(div_dates):
+                div_slim[rk] = _round_num_list([arr[i] for i in d_idxs], 4)
         if isinstance(div_slim.get("s_best_weights"), dict):
             div_slim["s_best_weights"] = {
-                wk: _round_num_list(wv, 4) for wk, wv in div_slim["s_best_weights"].items()
+                wk: _round_num_list([wv[i] for i in d_idxs], 4) if len(wv) == len(div_dates) else _round_num_list(wv, 4)
+                for wk, wv in div_slim["s_best_weights"].items()
             }
 
     aw_slim: dict[str, Any] | None = None
     if isinstance(aw_data, dict):
         aw_slim = {k: v for k, v in aw_data.items() if k != "monthly_buckets"}
+        aw_winners = aw_slim.get("winners") or {}
+        win_pairs = {
+            ("daily", str((aw_winners.get("daily") or {}).get("family", ""))),
+            ("weekly", str((aw_winners.get("weekly") or {}).get("family", ""))),
+        }
+        if isinstance(aw_slim.get("models"), dict):
+            m_slim: dict[str, Any] = {}
+            for cad_k, fam_map in aw_slim["models"].items():
+                if not isinstance(fam_map, dict):
+                    continue
+                m_slim[cad_k] = {}
+                for fam_k, mv in fam_map.items():
+                    if not isinstance(mv, dict):
+                        continue
+                    drop_mk = {"next_open_full", "slippage_2x_oos", "gate_checks", "desc", "latest_reason"}
+                    if (cad_k, fam_k) not in win_pairs:
+                        drop_mk.add("regimes")
+                    m_slim[cad_k][fam_k] = {mk: mval for mk, mval in mv.items() if mk not in drop_mk}
+            aw_slim["models"] = m_slim
         if isinstance(aw_slim.get("nav_chart"), dict):
+            nc_orig = aw_slim["nav_chart"]
+            nc_dates = nc_orig.get("dates") or []
+            n_idxs = _downsample_idx(len(nc_dates), 3)
             nc_slim: dict[str, Any] = {}
-            for nk, nv in aw_slim["nav_chart"].items():
-                nc_slim[nk] = nv if nk == "dates" else _round_num_list(nv, 4)
+            for nk, nv in nc_orig.items():
+                if isinstance(nv, list) and len(nv) == len(nc_dates):
+                    sub_v = [nv[i] for i in n_idxs]
+                    nc_slim[nk] = sub_v if nk == "dates" else _round_num_list(sub_v, 4)
+                else:
+                    nc_slim[nk] = nv if nk == "dates" else _round_num_list(nv, 4)
             aw_slim["nav_chart"] = nc_slim
+
+    struct_slim: dict[str, Any] = {}
+    if isinstance(structure_19y, dict):
+        drop_st_top = {"metrics", "hs300_hold_attribution", "annual_returns", "m4_v2_rule", "generated_at"}
+        struct_slim = {k: v for k, v in structure_19y.items() if k not in drop_st_top}
 
     hs300_state_slim = (
         {k: v for k, v in hs300_state.items() if k not in ("pool_index_history", "pool_ret_history")}
@@ -411,11 +412,22 @@ def generate_dashboard() -> str:
         if isinstance(ah_state, dict)
         else ah_state
     )
+    entry_index_live_slim = (
+        {
+            k: v
+            for k, v in entry_index_live.items()
+            if k not in ("tier_stats_recent", "s8_tier_stats_recent", "history_summary", "s8_history_summary")
+        }
+        if isinstance(entry_index_live, dict)
+        else {}
+    )
     entry_index_ref_slim: dict[str, Any] | None = None
     if isinstance(entry_index_ref, dict):
-        entry_index_ref_slim = dict(entry_index_ref)
-        if entry_index_ref_slim.get("history_monthly_19y"):
-            entry_index_ref_slim.pop("history_monthly_18y", None)
+        entry_index_ref_slim = {
+            k: v
+            for k, v in entry_index_ref.items()
+            if k not in ("history_monthly_18y", "tier_defs", "sub_scores_def")
+        }
         if isinstance(entry_index_ref_slim.get("scorecard"), dict):
             sc_slim = {k: v for k, v in entry_index_ref_slim["scorecard"].items() if k != "offset_stability"}
             entry_index_ref_slim["scorecard"] = sc_slim
@@ -455,8 +467,8 @@ def generate_dashboard() -> str:
             "verified_years": HS300_VERIFIED_YEARS,
             "hold_attribution": HS300_HOLD_ATTRIBUTION,
         },
-        "structure_19y": structure_19y,
-        "entry_index": entry_index_live or {},
+        "structure_19y": struct_slim,
+        "entry_index": entry_index_live_slim,
         "entry_index_ref": entry_index_ref_slim,
         "strategy8": {
             "live": s8_live_state,
@@ -492,6 +504,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       --red: #ef4444;
       --amber: #f59e0b;
       --blue: #3b82f6;
+      --accent: #3b82f6;
       --cyan: #06b6d4;
       --purple: #a855f7;
     }
@@ -513,10 +526,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     .badge {
       display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 0.8rem; font-weight: 600;
     }
-    .badge-cash { background: rgba(142,160,191,0.16); color: #cbd5e1; border: 1px solid #475569; }
     .badge-bond { background: rgba(6,182,212,0.16); color: #67e8f9; border: 1px solid #06b6d4; }
-    .badge-base { background: rgba(59,130,246,0.18); color: #93c5fd; border: 1px solid #3b82f6; }
-    .badge-heavy { background: rgba(239,68,68,0.18); color: #fca5a5; border: 1px solid #ef4444; }
     .tabs { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
     .tab-btn {
       background: var(--card); color: var(--muted); border: 1px solid var(--border);
@@ -534,6 +544,10 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     .kpi-grid-4 {
       display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
       gap: 10px; margin-bottom: 14px;
+    }
+    .kpi-grid-3 {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 12px; margin-bottom: 12px;
     }
     .hero-compare-grid {
       display: grid; grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -601,6 +615,12 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       font-size: 0.78rem; color: var(--text); display: none; z-index: 10; white-space: nowrap;
     }
     .table-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+    .table-wrap th:first-child, .table-wrap td:first-child { position: sticky; left: 0; z-index: 2; }
+    .table-wrap th:first-child { background: var(--card-2); }
+    .table-wrap td:first-child { background: var(--card); }
+    .table-wrap tr.row-combo-hi td:first-child { background: #26201a; }
+    .table-wrap tr.row-combo-alt td:first-child { background: #162238; }
+    .table-wrap tr.row-combo-u8 td:first-child { background: #12282b; }
     .filter-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
     .chk-pill { display: inline-flex; align-items: center; gap: 4px; font-size: 0.8rem; color: var(--muted); cursor: pointer; user-select: none; background: var(--card-2); border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; }
     .chk-pill input { accent-color: var(--accent); cursor: pointer; }
@@ -637,7 +657,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     .hidden { display: none; }
     .empty-msg { color: var(--muted); font-size: 0.88rem; padding: 18px 0; text-align: center; }
     .two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
-    .guide-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 16px; margin-bottom: 16px; }
+    .guide-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(460px, 100%), 1fr)); gap: 16px; margin-bottom: 16px; }
     .guide-card { background: var(--card); border: 1px solid var(--border); border-top: 3px solid var(--blue); border-radius: 12px; padding: 16px 18px; }
     .guide-card.g-m1 { border-top-color: #ef4444; }
     .guide-card.g-m4 { border-top-color: #0ea5e9; }
@@ -647,9 +667,6 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     .guide-card.g-combo { border-top-color: #ec4899; grid-column: 1 / -1; }
     .guide-card.g-combo2 { border-top-color: #a855f7; grid-column: 1 / -1; }
     .guide-card.g-ultra8 { border-top-color: #14b8a6; grid-column: 1 / -1; }
-    .div-switch { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
-    .div-sw-btn { background: var(--card); color: var(--muted); border: 1px solid var(--border); padding: 7px 14px; border-radius: 8px; cursor: pointer; font-size: 0.85rem; font-weight: 600; }
-    .div-sw-btn.active { background: #0284c7; color: #fff; border-color: #0284c7; }
     .picker-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-bottom: 16px; }
     .picker-box { background: var(--card); border: 1px solid var(--border); border-left: 3px solid var(--blue); border-radius: 10px; padding: 10px 13px; font-size: 0.82rem; }
     .picker-box.pk-combo { border-left-color: #ec4899; background: rgba(236,72,153,0.06); }
@@ -686,9 +703,9 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       .title { font-size: 1.12rem; }
       .tab-btn { padding: 6px 11px; font-size: 0.8rem; }
       .kpi-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
-      .kpi-grid-2, .kpi-grid-4, .hero-compare-grid { grid-template-columns: 1fr; }
+      .kpi-grid-2, .kpi-grid-3, .kpi-grid-4, .hero-compare-grid { grid-template-columns: 1fr; }
       .guide-grid { grid-template-columns: 1fr; }
-      .guide-card.g-combo { grid-column: auto; }
+      .guide-card.g-combo, .guide-card.g-combo2, .guide-card.g-ultra8 { grid-column: auto; }
       .guide-proscons { grid-template-columns: 1fr; }
       .two-col { grid-template-columns: 1fr; }
       .card { padding: 12px; }
@@ -859,7 +876,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     </div>
 
     <details class="card drawer-card">
-      <summary>📡 辅助行情：14 只监控 ETF 最新尾盘盘面快照</summary>
+      <summary>📡 辅助行情：全部监控 ETF 最新尾盘盘面快照</summary>
       <div class="drawer-body">
         <div style="font-size:0.86rem;font-weight:600;margin-bottom:8px;color:#e2e8f0;">全部监控 ETF 最新尾盘盘面快照（含买一 / 卖一 / 溢价率）</div>
         <div class="table-wrap" id="snapshots-table"></div>
@@ -878,7 +895,8 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
         <div style="font-size:0.81rem;color:#cbd5e1;line-height:1.6;">
           • <b>构成</b>：50% ② 周频冠军 M4（2%防碎单） + 50% ⑥ HS300-Pro（纯现金无债）<br/>
           • <b>适合谁</b>：上班没空盯盘、追求极简操作、一周只看周五尾盘一次的投资者<br/>
-          • <b>19年参考</b>：年化 <b>+19.10%</b> · 最大回撤 <b>-12.66%</b> · 夏普 <b>1.40</b> · 最长水下 <b>363 天</b>
+          • <b>19年参考（同口径 2007-07 预热）</b>：年化 <b>+18.47%</b> · 最大回撤 <b>-12.00%</b> · 夏普 <b>1.38</b> · 最长水下 <b>354 天</b><br/>
+          <span style="font-size:0.73rem;color:#94a3b8;">注：无预热结构图口径为 +19.10% / -12.66% / 363 天；下表统一采用同口径 5 相位中位数对比。</span>
         </div>
       </div>
       <div class="hero-cmp-card s8">
@@ -1134,7 +1152,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
     </div>
 
     <details class="card drawer-card">
-      <summary>📊 二·附：双核 ⑦/⑧ 通用推荐入市指数 · 持股体验分档成绩单与防踏空实测</summary>
+      <summary>📊 四、双核 ⑦/⑧ 通用推荐入市指数 · 持股体验分档成绩单与防踏空实测</summary>
       <div class="drawer-body">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
@@ -1166,16 +1184,16 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       <div class="drawer-body">
         <div class="two-col">
           <div class="card" style="margin-bottom:12px;">
-            <div class="card-head"><div class="card-title">四、实盘操作频率对比（近 8 年 2019–2026 年均实测）</div></div>
+            <div class="card-head"><div class="card-title">五、实盘操作频率对比（近 8 年 2019–2026 年均实测）</div></div>
             <div class="table-wrap" id="u8-ops-table"></div>
           </div>
           <div class="card" style="margin-bottom:12px;">
-            <div class="card-head"><div class="card-title">五、四大反过拟合魔鬼压测（检验全面占优）</div></div>
+            <div class="card-head"><div class="card-title">六、四大反过拟合魔鬼压测（检验全面占优）</div></div>
             <div class="table-wrap" id="u8-stress-table"></div>
           </div>
         </div>
         <div class="card" style="margin-bottom:0;">
-          <div class="card-head"><div class="card-title">六、19 年逐年收益与年内最大回撤对账（2008–2026 · 5 相位中位数）</div></div>
+          <div class="card-head"><div class="card-title">七、19 年逐年收益与年内最大回撤对账（2008–2026 · 5 相位中位数）</div></div>
           <div class="table-wrap" id="u8-years-table"></div>
         </div>
       </div>
@@ -1267,7 +1285,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       <div class="hero-cmp-card s7">
         <div class="picker-lbl">🧭 方案 A · 低频省心主力</div>
         <div class="picker-val" style="font-size:1.05rem;">🚀⑦ 双核 Pro 50/50</div>
-        <div class="picker-sub" style="line-height:1.6;margin-top:4px;">50% ②周频M4 + 50% ⑥HS300-Pro（纯现金无债）<br/>每周仅周五尾盘检查 1 次 · 19年 +19.10% / -12.66% / 夏普 1.40</div>
+        <div class="picker-sub" style="line-height:1.6;margin-top:4px;">50% ②周频M4 + 50% ⑥HS300-Pro（纯现金无债）<br/>每周仅周五尾盘检查 1 次 · 同口径19年 +18.47% / -12.00% / 夏普 1.38 / 最长水下 354天</div>
       </div>
       <div class="hero-cmp-card s8">
         <div class="picker-lbl">🧭 方案 B · 中频旗舰优选</div>
@@ -1431,7 +1449,7 @@ _HTML_TEMPLATE = """<!DOCTYPE html>
       </div>
 
       <div class="card">
-        <div class="card-head"><div class="card-title">中证红利 16 大发散+高胜率策略（S0–S16）及基准 12.5年与 OOS 绩效榜</div></div>
+        <div class="card-head"><div class="card-title">中证红利 17 组发散+高胜率策略（S0 基准 + S1–S16）12.5年与 OOS 绩效榜</div></div>
         <div class="table-wrap" id="div-metrics-table"></div>
       </div>
 
@@ -1501,7 +1519,7 @@ function fmtUw(uw) {
   return `未解套(最长${mx}天+)`;
 }
 let curArchiveSub = "ah";
-function setArchiveSub(sub) {
+function setArchiveSub(sub, syncHash = true) {
   const valid = ["ah", "allweather", "dividend", "all8"];
   const s = valid.includes(sub) ? sub : "ah";
   curArchiveSub = s;
@@ -1516,6 +1534,9 @@ function setArchiveSub(sub) {
   if (s === "dividend") { renderDividendChart(); renderD4Holdings(); }
   if (s === "allweather") renderAllWeatherSection();
   if (s === "all8") { renderGuideSection(); renderCoreCmpTable(); }
+  if (syncHash && window.history && window.history.replaceState) {
+    try { window.history.replaceState(null, "", "#" + s); } catch (_) {}
+  }
 }
 function normalizeTabRoute(raw) {
   const h = String(raw || "").replace(/^#/, "").trim().toLowerCase();
@@ -1537,17 +1558,37 @@ function switchTab(tab, btn) {
     const el = document.getElementById("tab-" + t);
     if (el) el.classList.toggle("hidden", topTab !== t);
   });
-  if (topTab === "paper") { renderMpChart(); if (liveEiChartOpen) renderLiveEiChart(); }
+  if (topTab === "paper") {
+    renderMpChart();
+    if (liveEiChartOpen) renderLiveEiChart();
+    if (window.history && window.history.replaceState) {
+      try { window.history.replaceState(null, "", "#paper"); } catch (_) {}
+    }
+  }
   if (topTab === "ultra8") {
     renderUltra8Section();
     renderStructCharts();
-    renderEntryIdxSection();
-    if (guideViz === "entry") setGuideViz("entry");
+    if (guideViz === "entry") renderEntryIdxSection();
     else if (guideViz === "c7contrib") renderCombo7Contrib();
+    else renderEntryIdxSection();
+    if (window.history && window.history.replaceState) {
+      try { window.history.replaceState(null, "", "#ultra8"); } catch (_) {}
+    }
   }
-  if (topTab === "hs300") { renderUltra8LegsTables(); renderHs300Section(); }
-  if (topTab === "guide") renderGuideSection();
-  if (topTab === "archive") setArchiveSub(route.sub || curArchiveSub || "ah");
+  if (topTab === "hs300") {
+    renderUltra8LegsTables();
+    renderHs300Section();
+    if (window.history && window.history.replaceState) {
+      try { window.history.replaceState(null, "", "#hs300"); } catch (_) {}
+    }
+  }
+  if (topTab === "guide") {
+    renderGuideSection();
+    if (window.history && window.history.replaceState) {
+      try { window.history.replaceState(null, "", "#guide"); } catch (_) {}
+    }
+  }
+  if (topTab === "archive") setArchiveSub(route.sub || curArchiveSub || "ah", true);
 }
 
 function setDivScale(isLog) {
@@ -2158,146 +2199,11 @@ function renderPaperSection() {
   }
 }
 
-const ASSET_COLORS = {
-  CASH: "#94a3b8",
-  sh518880: "#eab308",
-  sh513100: "#6366f1",
-  sh513500: "#3b82f6",
-  sh513050: "#a855f7",
-  sh510880: "#f97316",
-  sh515180: "#10b981",
-  sh512880: "#ef4444",
-  sz159915: "#22c55e",
-  sh512100: "#06b6d4",
-  sh510500: "#14b8a6",
-  sh510300: "#1d4ed8",
-  sh511220: "#64748b",
-  sh511880: "#0ea5e9",
-  sh511360: "#0284c7",
-};
-
 function assetName(code) {
   if (code === "CASH") return "现金 Cash";
   if (code === "sh515180") return "中证红利ETF(515180)";
   const meta = (DATA.universe_meta || {})[code];
   return meta ? `${meta.name}(${code.slice(2)})` : code;
-}
-
-function drawStackedHoldingsCanvas(canvasEl, tipEl, legendEl, cfg) {
-  const { dates, weightsDict, splits, hoverIdx = -1 } = cfg;
-  if (!dates || !weightsDict || dates.length === 0) return;
-
-  const codes = Object.keys(weightsDict).filter(c => c !== "CASH");
-  codes.sort((a, b) => {
-    const ma = weightsDict[a].reduce((s, v) => s + v, 0) / dates.length;
-    const mb = weightsDict[b].reduce((s, v) => s + v, 0) / dates.length;
-    return mb - ma;
-  });
-  if (weightsDict.CASH) codes.push("CASH");
-
-  legendEl.innerHTML = codes.map(c => {
-    const avg = (weightsDict[c].reduce((s, v) => s + v, 0) / dates.length) * 100;
-    const col = ASSET_COLORS[c] || "#64748b";
-    return `<span><i class="legend-dot" style="background:${col}"></i>${assetName(c)} ${avg.toFixed(1)}%</span>`;
-  }).join("");
-
-  const cssW = canvasEl.parentElement.clientWidth || 880;
-  const cssH = parseInt(canvasEl.style.height, 10) || 250;
-  const dpr = window.devicePixelRatio || 1;
-  canvasEl.width = Math.floor(cssW * dpr);
-  canvasEl.height = Math.floor(cssH * dpr);
-
-  const ctx = canvasEl.getContext("2d");
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, cssW, cssH);
-
-  const pad = { l: 46, r: 16, t: 12, b: 26 };
-  const plotW = cssW - pad.l - pad.r;
-  const plotH = cssH - pad.t - pad.b;
-  const n = dates.length;
-
-  for (let i = 0; i < n; i++) {
-    const x0 = pad.l + (i / n) * plotW;
-    const x1 = pad.l + ((i + 1) / n) * plotW;
-    const bw = Math.max(1.0, x1 - x0 + 0.35);
-    let cum = 0;
-    for (const c of codes) {
-      const w = weightsDict[c][i] || 0;
-      if (w <= 0.0001) continue;
-      const yTop = pad.t + (1 - Math.min(1, cum + w)) * plotH;
-      const yBot = pad.t + (1 - cum) * plotH;
-      ctx.fillStyle = ASSET_COLORS[c] || "#64748b";
-      ctx.globalAlpha = c === "CASH" ? 0.55 : 0.92;
-      ctx.fillRect(x0, yTop, bw, Math.max(0.5, yBot - yTop));
-      cum += w;
-    }
-  }
-  ctx.globalAlpha = 1.0;
-
-  // Grid & axes
-  ctx.strokeStyle = "rgba(255,255,255,0.16)";
-  ctx.fillStyle = "#8ea0bf";
-  ctx.font = "11px sans-serif";
-  ctx.textAlign = "right";
-  [0, 0.5, 1.0].forEach(p => {
-    const y = pad.t + (1 - p) * plotH;
-    ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(cssW - pad.r, y); ctx.stroke();
-    ctx.fillText((p * 100).toFixed(0) + "%", pad.l - 6, y + 4);
-  });
-
-  ctx.textAlign = "center";
-  [0, Math.floor((n - 1) * 0.33), Math.floor((n - 1) * 0.66), n - 1].forEach(idx => {
-    const x = pad.l + ((idx + 0.5) / n) * plotW;
-    ctx.fillText(dates[idx], x, cssH - 7);
-  });
-
-  // Split markers
-  if (splits) {
-    [["val", "Val"], ["oos", "OOS"]].forEach(([k, lbl]) => {
-      const startD = splits[k]?.[0];
-      if (!startD) return;
-      const idx = dates.findIndex(d => d >= startD);
-      if (idx > 0) {
-        const sx = pad.l + (idx / n) * plotW;
-        ctx.save();
-        ctx.setLineDash([4, 3]);
-        ctx.strokeStyle = "#ffffff";
-        ctx.beginPath(); ctx.moveTo(sx, pad.t); ctx.lineTo(sx, pad.t + plotH); ctx.stroke();
-        ctx.fillStyle = "#ffffff";
-        ctx.textAlign = "left";
-        ctx.fillText(" " + lbl, sx + 2, pad.t + 12);
-        ctx.restore();
-      }
-    });
-  }
-
-  if (hoverIdx >= 0 && hoverIdx < n) {
-    const hx = pad.l + ((hoverIdx + 0.5) / n) * plotW;
-    ctx.strokeStyle = "#ffffff";
-    ctx.lineWidth = 1.2;
-    ctx.beginPath(); ctx.moveTo(hx, pad.t); ctx.lineTo(hx, pad.t + plotH); ctx.stroke();
-  }
-
-  const onMove = (clientX) => {
-    const rect = canvasEl.getBoundingClientRect();
-    const relX = clientX - rect.left;
-    let idx = Math.floor(((relX - pad.l) / plotW) * n);
-    idx = Math.max(0, Math.min(n - 1, idx));
-    let html = `<div><b>${dates[idx]}</b></div>`;
-    codes.forEach(c => {
-      const v = (weightsDict[c][idx] || 0) * 100;
-      if (v >= 0.5 || c === "CASH") {
-        html += `<div style="color:${ASSET_COLORS[c] || '#e6edf7'}">${assetName(c)}: ${v.toFixed(1)}%</div>`;
-      }
-    });
-    tipEl.innerHTML = html;
-    tipEl.style.display = "block";
-    tipEl.style.left = (relX > rect.width * 0.65 ? Math.max(8, relX - 185) : relX + 12) + "px";
-    tipEl.style.top = "10px";
-  };
-  canvasEl.onmousemove = (e) => onMove(e.clientX);
-  canvasEl.ontouchmove = (e) => { if (e.touches[0]) onMove(e.touches[0].clientX); };
-  canvasEl.onmouseleave = () => { tipEl.style.display = "none"; };
 }
 
 function aggregateMonthlyWeights(dates, weightsDict) {
@@ -2681,7 +2587,7 @@ let coreCmpWin = "12y";
 const CORE_CMP_DATA = {
   "8y": {
     label: "近 8 年统一同窗：2019-01-02 ~ 2026-12-21（100% 真实场内 ETF + 真实个股 · 严格FIFO红利税 + 15bps · ②已启用周频锁仓2%防碎单）",
-    note: "<b>指标口径说明：</b><b>回撤修复</b> = 最大回撤<b>谷底→收复前高</b>交易日数；<b>被套天数</b> = 最大回撤<b>前高→收复前高完整被套</b>交易日数（下跌+修复=总被套，括号内为全周期最长水下天数，均取 5 偏移单一代表中位序列）。<b>⑥/⑦/💎⑧ 均为纯现金/短融风控（无长债 511010）</b>。<b>💎⑧</b> 采用 2007-07 预热 5 偏移中位数 + <b>核周五+卫三五 · 6% ETF防碎单</b>；同口径 ⑧ vs ⑦ 差值对账见顶部「💎 策略⑧ 中频错峰(Ultra)」专页。夏普比率 = 年化平均收益÷波动率；卡玛比率 = CAGR÷|最大回撤|。",
+    note: "<b>指标口径说明：</b><b>回撤修复</b> = 最大回撤<b>谷底→收复前高</b>交易日数；<b>被套天数</b> = 最大回撤<b>前高→收复前高完整被套</b>交易日数（下跌+修复=总被套，括号内为全周期最长水下天数，均取 5 偏移单一代表中位序列）。<b>⑥/⑦/💎⑧ 均为纯现金/短融风控（无长债 511010）</b>。<b>💎⑧</b> 采用 2007-07 预热 5 偏移中位数 + <b>核周五+卫三五 · 6% ETF防碎单</b>；同口径 ⑧ vs ⑦ 差值对账见顶部「⚖️ 双方案对比 (⑦低频 vs ⑧中频)」。夏普比率 = 年化平均收益÷波动率；卡玛比率 = CAGR÷|最大回撤|。",
     rows: [
       { cls: "", name: "② 周频冠军 M4 (周频锁仓·2%防碎单)", cagr: "+24.70%", mdd: "-13.98%", rec: "193天", uw: "236天 (最长342天)", vol: "17.00%", sh: "1.38", cal: "1.77", freq: "6.6天 (~10自然日)", ord: "2.82 笔", hold: "2.35 只" },
       { cls: "", name: "④ 原生高股息 Top4 (双护盾·税后)", cagr: "+23.84%", mdd: "-18.66%", rec: "82天", uw: "258天 (最长302天)", vol: "18.62%", sh: "1.24", cal: "1.34", freq: "11.3天 (~17自然日)", ord: "3.47 笔", hold: "3.40 只" },
@@ -2696,7 +2602,7 @@ const CORE_CMP_DATA = {
   },
   "12y": {
     label: "12.5 年真实场内统一同窗：2014-07-01 ~ 2026-12-21（覆盖 2015股灾 / 2016熔断 / 2018熊市 / 2020疫情 / 2022加息）",
-    note: "<b>升级亮点（均扣严格 FIFO 红利税 + 15bps · ②已启用周频锁仓2%防碎单）：</b>⑥ 单独把最大回撤从 ④ 的 -23.12% 压到 <b>-18.30%</b>、被套天数从 651 天砍到 <b>235 天</b>（最长水下 441 天）；<b>🚀⑦ 双核Pro 50/50</b> 达 <b>+25.22% / -12.74% / 被套 261 天（最长 363 天）/ 卡玛 1.93</b>；<b>💎⑧ 双核 Ultra 中频错峰（核周五+卫三五·6%防碎单·无长债）</b>进一步达 <b>+25.65% / -11.74% / 修复 115 天 / 最长水下 276 天 / 夏普 1.73 / 卡玛 2.14</b>（注：💎⑧ 采用 2007-07 预热 5 偏移中位数口径；同口径 ⑧ vs ⑦ 差值见「💎 策略⑧」专页）。",
+    note: "<b>升级亮点（均扣严格 FIFO 红利税 + 15bps · ②已启用周频锁仓2%防碎单）：</b>⑥ 单独把最大回撤从 ④ 的 -23.12% 压到 <b>-18.30%</b>、被套天数从 651 天砍到 <b>235 天</b>（最长水下 441 天）；<b>🚀⑦ 双核Pro 50/50</b> 达 <b>+25.22% / -12.74% / 被套 261 天（最长 363 天）/ 卡玛 1.93</b>；<b>💎⑧ 双核 Ultra 中频错峰（核周五+卫三五·6%防碎单·无长债）</b>进一步达 <b>+25.65% / -11.74% / 修复 115 天 / 最长水下 276 天 / 夏普 1.73 / 卡玛 2.14</b>（注：💎⑧ 采用 2007-07 预热 5 偏移中位数口径；同口径 ⑧ vs ⑦ 差值见顶部「⚖️ 双方案对比」）。",
     rows: [
       { cls: "", name: "② 周频冠军 M4 (周频锁仓·2%防碎单)", cagr: "+22.32%", mdd: "-20.25%", rec: "229天", uw: "373天", vol: "16.44%", sh: "1.31", cal: "1.10", freq: "6.8天 (~10自然日)", ord: "2.77 笔", hold: "2.30 只" },
       { cls: "", name: "④ 原生高股息 Top4 (双护盾·税后)", cagr: "+24.10%", mdd: "-23.12%", rec: "137天", uw: "651天", vol: "17.92%", sh: "1.29", cal: "1.06", freq: "11.1天 (~17自然日)", ord: "3.40 笔", hold: "3.22 只" },
@@ -2711,7 +2617,7 @@ const CORE_CMP_DATA = {
   },
   "19y": {
     label: "19 年超长全周期：2008-01-02 ~ 2026-12-21（额外覆盖 2008 全球金融危机与 2011–2014 四年慢熊）",
-    note: "<b>口径透明披露（②已启用周频锁仓2%防碎单）：</b>2014-07 ~ 2026-12 为 100% 真实场内 ETF + 个股；2008-01 ~ 2014-06 段 ② 用人民币折算 QQQ/SPY/GLD 与宽基代理，⑥ 动态母池按历史沪深300名单半年度滚动，④ 为静态 20 龙头池。<b>🚀⑦ 双核Pro</b> 19 年最大回撤 <b>-12.66%</b>（最长水下 <b>363 天</b>），年化 <b>+19.10%</b>、夏普 <b>1.40</b>；<b>💎⑧ 双核 Ultra 中频错峰（核周五+卫三五·6%防碎单·无长债）</b>达 <b>+19.15% / -11.50% / 最长水下 282 天 / 夏普 1.44 / 卡玛 1.58</b>（注：💎⑧ 采用 2007-07 预热 5 偏移中位数口径；同口径 ⑧ vs ⑦ 差值见「💎 策略⑧」专页，同口径下 ⑧ 19y 年化领先 ⑦ +0.68%、回撤浅 0.50% 且水下少等 72 天）。",
+    note: "<b>口径透明披露（②已启用周频锁仓2%防碎单）：</b>2014-07 ~ 2026-12 为 100% 真实场内 ETF + 个股；2008-01 ~ 2014-06 段 ② 用人民币折算 QQQ/SPY/GLD 与宽基代理，⑥ 动态母池按历史沪深300名单半年度滚动，④ 为静态 20 龙头池。<b>🚀⑦ 双核Pro</b> 19 年最大回撤 <b>-12.66%</b>（最长水下 <b>363 天</b>），年化 <b>+19.10%</b>、夏普 <b>1.40</b>；<b>💎⑧ 双核 Ultra 中频错峰（核周五+卫三五·6%防碎单·无长债）</b>达 <b>+19.15% / -11.50% / 最长水下 282 天 / 夏普 1.44 / 卡玛 1.58</b>（注：💎⑧ 采用 2007-07 预热 5 偏移中位数口径；同口径 ⑧ vs ⑦ 差值见顶部「⚖️ 双方案对比」，同口径下 ⑧ 19y 年化领先 ⑦ +0.68%、回撤浅 0.50% 且水下少等 72 天）。",
     rows: [
       { cls: "", name: "② 周频冠军 M4 (周频锁仓·2%防碎单)", cagr: "+16.83%", mdd: "-22.68%", rec: "129天", uw: "334天 (最长373天)", vol: "16.34%", sh: "1.03", cal: "0.74", freq: "6.9天 (~10自然日)", ord: "2.63 笔", hold: "2.16 只" },
       { cls: "", name: "④ 原生高股息 Top4 (双护盾·税后)", cagr: "+17.37%", mdd: "-23.83%", rec: "136天", uw: "650天", vol: "16.26%", sh: "1.04", cal: "0.72", freq: "10.5天 (~16自然日)", ord: "3.25 笔", hold: "3.00 只" },
@@ -2853,6 +2759,7 @@ function drawStackedAreaSvg(svgEl, tipEl, wrapEl, dates, layers, avgMap) {
       ).join("");
       tipEl.innerHTML = `<div style="font-weight:700;margin-bottom:3px;color:#e2e8f0;">${dates[idx]}</div>${rows}`;
       tipEl.classList.remove("hidden");
+      tipEl.style.display = "block";
       const wr = wrapEl.getBoundingClientRect();
       let left = ev.clientX - wr.left + 12;
       if (left + 185 > wr.width) left = Math.max(4, ev.clientX - wr.left - 190);
@@ -2862,7 +2769,7 @@ function drawStackedAreaSvg(svgEl, tipEl, wrapEl, dates, layers, avgMap) {
   };
   svgEl.onmouseleave = () => {
     if (hx) hx.setAttribute("visibility", "hidden");
-    if (tipEl) tipEl.classList.add("hidden");
+    if (tipEl) { tipEl.classList.add("hidden"); tipEl.style.display = "none"; }
   };
 }
 
@@ -3017,7 +2924,7 @@ function drawCombo7ContribChart(svgEl, tipEl, wrapEl, hData, items) {
     el.onmouseenter = () => { el.setAttribute("fill", "rgba(148,163,184,0.12)"); };
     el.onmouseleave = () => {
       el.setAttribute("fill", "transparent");
-      if (tipEl) tipEl.classList.add("hidden");
+      if (tipEl) { tipEl.classList.add("hidden"); tipEl.style.display = "none"; }
     };
     el.onmousemove = (ev) => {
       if (!tipEl || !wrapEl) return;
@@ -3037,6 +2944,7 @@ function drawCombo7ContribChart(svgEl, tipEl, wrapEl, hData, items) {
         `<div style="display:flex;justify-content:space-between;gap:14px;font-size:11px;"><span style="color:#94a3b8;">复利贡献倍数</span><b>×${mf.toFixed(2)}</b></div>` +
         `<div style="display:flex;justify-content:space-between;gap:14px;font-size:11px;"><span style="color:#94a3b8;">资金使用效率</span><b>${eff}</b></div>`;
       tipEl.classList.remove("hidden");
+      tipEl.style.display = "block";
       const wr = wrapEl.getBoundingClientRect();
       let left = ev.clientX - wr.left + 14;
       if (left + 230 > wr.width) left = Math.max(6, ev.clientX - wr.left - 235);
@@ -3312,7 +3220,7 @@ function renderGuideSection() {
       "ETF腿核心仅周五调、卫星周三五错峰(6%防碎单·换手34.3x)；股票腿随⑥月频纯现金防守",
       "<span style='white-space:nowrap;'>8年 +26.2%/-10.8% (Sh 1.75)</span><br/><span style='white-space:nowrap;'>12.5年 +25.7%/-11.7% (Sh 1.73)</span><br/><span style='white-space:nowrap;'>19年 +19.2%/-11.5% (Sh 1.44)</span>",
       "无独立持仓（ETF腿1万起 · 无长债门槛）",
-      `<a href="javascript:void(0)" onclick="switchTab('ultra8')" style="color:#5eead4;font-weight:700;text-decoration:none;">💎 查看大白话对比与19年专页 ↗</a>`,
+      `<a href="javascript:void(0)" onclick="switchTab('ultra8')" style="color:#5eead4;font-weight:700;text-decoration:none;">⚖️ 查看双方案对比与19年透视 ↗</a>`,
     ],
   ];
 
@@ -3427,7 +3335,7 @@ function renderGuideSection() {
       cls: "g-ultra8",
       title: "💎⑧ 双核 Ultra 中频错峰 50/50（最新主力旗舰 · 核周五+卫三五 · 6%防碎单）",
       tag: "纯加权合成曲线 · 无511010长债",
-      plain: `在 <b>🚀⑦ 双核 Pro</b> 基础上，<b>不换股票池、不新增国债标的、不调魔法参数</b>，只保留经 5 项双向消融与两轮反过拟合检验真正有效的结构升级：<b>核周五+卫三五中频错峰（6%防碎单） + 满额 35% 美股+黄金反波动核心 + 股票腿 Score/vol60</b>。ETF 腿防守用短融 <code>511360</code>/现金，股票腿防守用纯现金（零 <code>511010</code> 久期风险与 1.41 万单手门槛）。<a href="javascript:void(0)" onclick="switchTab('ultra8')" style="color:#5eead4;font-weight:700;text-decoration:none;">打开 💎 策略⑧ 专页查看大白话对比与 19 年曲线 ↗</a>`,
+      plain: `在 <b>🚀⑦ 双核 Pro</b> 基础上，<b>不换股票池、不新增国债标的、不调魔法参数</b>，只保留经 5 项双向消融与两轮反过拟合检验真正有效的结构升级：<b>核周五+卫三五中频错峰（6%防碎单） + 满额 35% 美股+黄金反波动核心 + 股票腿 Score/vol60</b>。ETF 腿防守用短融 <code>511360</code>/现金，股票腿防守用纯现金（零 <code>511010</code> 久期风险与 1.41 万单手门槛）。<a href="javascript:void(0)" onclick="switchTab('ultra8')" style="color:#5eead4;font-weight:700;text-decoration:none;">打开 ⚖️ 双方案对比 查看 19 年曲线与差值 ↗</a>`,
       rules: [
         "<b>① ETF腿核周五+卫三五中频错峰 + 6%防碎单</b>：35% 美金核心锁周五减少无谓来回倒腾，65% 卫星周三/五错峰；19年最长不创新高从 <b>354天 → 282天（少等72天）</b>，ETF 下单再省 <code>29.2</code> 笔/年（<code>222.5 → 193.3</code>），总换手 <code>34.3x</code>（低于⑦ <code>35.1x</code>），<code>ΔCalmar WRC p=0.078</code>。",
         "<b>② 满额 35% 美股+黄金反波动核心</b>：谁波动小谁多拿，两者一起打满 35% 底仓（单强也能拿满 35%），19年 <b>≥8% 深套率由 6.46% 压至 3.37%</b>，19年与 OOS ≥10% 极深套双双压至 <b>0.42%</b>。",
@@ -3609,7 +3517,7 @@ function renderHs300Section() {
         <td class="num">${a.stock_only_price_pct.toFixed(1)}% / ${a.stock_only_div_pct.toFixed(1)}%</td>
       </tr>`;
     }).join("");
-    haEl.innerHTML = `<div class="kpi-grid" style="grid-template-columns:repeat(3,1fr);margin-bottom:12px;">${kpiStrip}</div>
+    haEl.innerHTML = `<div class="kpi-grid-3">${kpiStrip}</div>
       <div class="table-wrap"><table style="font-size:0.78rem;">
         <thead><tr><th>周期</th><th class="num">平均持股时间</th><th class="num">中位 / 最长</th><th class="num">≥1年免税段</th><th style="text-align:center;">收益来源构成</th><th class="num">股价波动(净)</th><th class="num">税后红利</th><th class="num">纯现金息</th><th class="num">纯股票 波动/红利</th></tr></thead>
         <tbody>${rows}</tbody>
@@ -4097,6 +4005,7 @@ function drawEntryIdxChart(svgEl, tipEl, wrapEl, hm, latestScore, winKey = "19y"
         `<div>策略⑦累计：<b style="color:#c4b5fd;">${mVal.toFixed(2)}x (${gainPct >= 0 ? "+" : ""}${gainPct.toFixed(1)}%)</b></div>` +
         `<div>250日回撤：<b>${ddTxt}</b></div>`;
       tipEl.classList.remove("hidden");
+      tipEl.style.display = "block";
       const tw = tipEl.offsetWidth || 175;
       const wRect = wrapEl.getBoundingClientRect();
       let left = e.clientX - wRect.left + 14;
@@ -4109,7 +4018,7 @@ function drawEntryIdxChart(svgEl, tipEl, wrapEl, hm, latestScore, winKey = "19y"
     if (hx) hx.setAttribute("visibility", "hidden");
     if (dn) dn.setAttribute("visibility", "hidden");
     if (ds) ds.setAttribute("visibility", "hidden");
-    if (tipEl) tipEl.classList.add("hidden");
+    if (tipEl) { tipEl.classList.add("hidden"); tipEl.style.display = "none"; }
   };
 }
 

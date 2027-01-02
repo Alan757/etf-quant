@@ -20,15 +20,14 @@ import re
 import threading
 import time
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
-from pathlib import Path
+from datetime import date, datetime, timedelta
 from typing import Any, Iterable
 
 import numpy as np
 import pandas as pd
 import requests
 
-from etf_quant.config import DATA_CACHE_DIR, ensure_dirs
+from etf_quant.config import BJT, DATA_CACHE_DIR, ensure_dirs
 from etf_quant.data_fetcher import (
     _fetch_tencent_kline_chunk,
     _is_valid_kline_tail,
@@ -46,8 +45,6 @@ from etf_quant.data_health import (
     list_failed_item_keys,
     record_data_issue,
 )
-
-BJT = timezone(timedelta(hours=8))
 AH_CACHE_DIR = DATA_CACHE_DIR / "ah"
 FUND_META_PATH = AH_CACHE_DIR / "fund_meta.json"
 
@@ -507,126 +504,6 @@ def fetch_bond_yields(use_cache: bool = True, start_date: str = "2015-01-01") ->
     raise RuntimeError(f"All bond yield sources failed: {' | '.join(errors)}")
 
 
-def fetch_southbound_daily(use_cache: bool = True, start_date: str = "2016-01-01") -> pd.DataFrame:
-    """Fetch daily Southbound HK Connect total net inflow (MUTUAL_TYPE=006, million HKD)."""
-    ensure_ah_dirs()
-    cache_path = AH_CACHE_DIR / "southbound_daily.csv"
-    expected_dt = _expected_prev_biz_date()
-    cached_df: pd.DataFrame | None = None
-    if cache_path.exists():
-        tmp = safe_read_csv(cache_path)
-        if tmp is not None and "net_deal_amt" in tmp.columns:
-            cached_df = tmp
-            if use_cache and str(cached_df["date"].iloc[-1])[:10] >= expected_dt:
-                return cached_df[cached_df["date"] >= start_date].reset_index(drop=True)
-
-    try:
-        stop_dt = str(cached_df["date"].iloc[-1])[:10] if cached_df is not None else start_date
-        max_p = 2 if cached_df is not None else 10
-        raw = _em_paginate(
-            "RPT_MUTUAL_DEAL_HISTORY",
-            "TRADE_DATE,NET_DEAL_AMT,BUY_AMT,SELL_AMT",
-            filter_expr='(MUTUAL_TYPE="006")',
-            sort_col="TRADE_DATE",
-            sort_type="-1",
-            page_size=500,
-            max_pages=max_p,
-            stop_before_date=stop_dt,
-            date_field="TRADE_DATE",
-        )
-        parsed = []
-        for item in raw:
-            dt = str(item.get("TRADE_DATE") or "")[:10]
-            if not dt or dt < start_date:
-                continue
-            net_v = item.get("NET_DEAL_AMT")
-            buy_v = item.get("BUY_AMT")
-            sell_v = item.get("SELL_AMT")
-            if net_v is None:
-                continue
-            parsed.append(
-                {
-                    "date": dt,
-                    "net_deal_amt": float(net_v),
-                    "buy_amt": float(buy_v) if buy_v is not None else 0.0,
-                    "sell_amt": float(sell_v) if sell_v is not None else 0.0,
-                }
-            )
-        new_df = pd.DataFrame(parsed)
-        if cached_df is not None and not new_df.empty:
-            df = pd.concat([cached_df, new_df], ignore_index=True)
-        elif not new_df.empty:
-            df = new_df
-        elif cached_df is not None:
-            return cached_df[cached_df["date"] >= start_date].reset_index(drop=True)
-        else:
-            raise ValueError("Empty southbound daily response")
-
-        df = df.drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
-        atomic_to_csv(df, cache_path)
-        return df[df["date"] >= start_date].reset_index(drop=True)
-    except Exception as exc:
-        if cached_df is not None:
-            print(f"Warning: southbound daily refresh failed, using cache: {exc}")
-            return cached_df[cached_df["date"] >= start_date].reset_index(drop=True)
-        raise
-
-
-def fetch_hk_stock_southbound_hold(symbol: str, use_cache: bool = True) -> pd.DataFrame:
-    """Fetch recent stock-level Southbound holding ratio (sum of SH+SZ Connect) for a HK stock."""
-    ensure_ah_dirs()
-    cache_path = AH_CACHE_DIR / f"sb_hold_{symbol}.csv"
-    expected_dt = _expected_prev_biz_date()
-    cached_df: pd.DataFrame | None = None
-    if cache_path.exists():
-        tmp = safe_read_csv(cache_path)
-        if tmp is not None and "hold_ratio_pct" in tmp.columns:
-            cached_df = tmp
-            if use_cache and str(cached_df["date"].iloc[-1])[:10] >= expected_dt:
-                return cached_df
-
-    try:
-        raw = _em_paginate(
-            "RPT_MUTUAL_HOLD_DET",
-            "HOLD_DATE,SECURITY_CODE,HOLD_NUM,HOLD_SHARES_RATIO",
-            filter_expr=f'(SECURITY_CODE="{symbol}")',
-            sort_col="HOLD_DATE",
-            sort_type="-1",
-            page_size=200,
-            max_pages=2,
-        )
-        if not raw:
-            return cached_df if cached_df is not None else pd.DataFrame(columns=["date", "hold_shares", "hold_ratio_pct"])
-        rows = []
-        for item in raw:
-            dt = str(item.get("HOLD_DATE") or "")[:10]
-            if not dt:
-                continue
-            rows.append(
-                {
-                    "date": dt,
-                    "hold_shares": float(item.get("HOLD_NUM") or 0.0),
-                    "hold_ratio_pct": float(item.get("HOLD_SHARES_RATIO") or 0.0),
-                }
-            )
-        rdf = pd.DataFrame(rows)
-        # Sum SH-HK and SZ-HK Connect holdings on each HOLD_DATE
-        agg = rdf.groupby("date", as_index=False).agg(
-            hold_shares=("hold_shares", "sum"),
-            hold_ratio_pct=("hold_ratio_pct", "sum"),
-        )
-        if cached_df is not None:
-            agg = pd.concat([cached_df, agg], ignore_index=True)
-        agg = agg.drop_duplicates(subset=["date"], keep="last").sort_values("date").reset_index(drop=True)
-        atomic_to_csv(agg, cache_path)
-        return agg
-    except Exception as exc:
-        if cached_df is not None:
-            print(f"Warning: southbound hold refresh failed for {symbol}, using cache: {exc}")
-            return cached_df
-        return pd.DataFrame(columns=["date", "hold_shares", "hold_ratio_pct"])
-
-
 def _kline_cb_open(host: str, threshold: int | None = None) -> bool:
     return _circuit_open(host, threshold=(KLINE_CB_THRESHOLD if threshold is None else threshold))
 
@@ -963,6 +840,14 @@ def fetch_a_dividends(symbol: str, use_cache: bool = True, *, is_held: bool = Fa
             item_key=symbol,
         )
         return cached_df
+    record_data_issue(
+        "ERROR" if is_held else "WARN",
+        "ah_div",
+        "🚨策略④ 持仓分红获取失败" if is_held else "策略④ 个股分红记录获取失败",
+        f"{symbol} 三大源均失败且无本地缓存({' | '.join(errors)[:100]})",
+        urgent=bool(is_held),
+        item_key=symbol,
+    )
     return pd.DataFrame(columns=["report_date", "notice_date", "ex_date", "dps_rmb"])
 
 
@@ -1184,63 +1069,6 @@ def fetch_a_financials(symbol: str, use_cache: bool = True, *, is_held: bool = F
         )
         return cached_df
     return pd.DataFrame(columns=cols)
-
-
-def fetch_hk_financials(symbol: str, use_cache: bool = True) -> pd.DataFrame:
-    """Fetch quarterly HK financials (EPS_TTM, BPS, ROE, dividend rate) with conservative 60d lag."""
-    ensure_ah_dirs()
-    cache_path = AH_CACHE_DIR / f"fin_hk_{symbol}.csv"
-    meta_key = f"fin_hk_{symbol}"
-    cached_df = safe_read_csv(cache_path) if cache_path.exists() else None
-    if cached_df is not None and "report_date" not in cached_df.columns:
-        cached_df = None
-    if use_cache and cached_df is not None and _is_fund_cache_fresh(meta_key, max_age_days=7):
-        return cached_df
-
-    try:
-        raw = _em_paginate(
-            "RPT_HKF10_FN_MAININDICATOR",
-            "REPORT_DATE,EPS_TTM,BPS,ROE_YEARLY,PER_NETCASH_OPERATE,DIVIDEND_RATE,PE_TTM,PB_TTM,CURRENCY",
-            filter_expr=f'(SECURITY_CODE="{symbol}")',
-            sort_col="REPORT_DATE",
-            sort_type="-1",
-            page_size=60,
-            max_pages=2,
-        )
-        rows = []
-        for item in raw:
-            rep = str(item.get("REPORT_DATE") or "")[:10]
-            if len(rep) != 10:
-                continue
-            # Strictly causal public availability lag (+60 calendar days after period end)
-            eff = (pd.to_datetime(rep) + timedelta(days=60)).strftime("%Y-%m-%d")
-            rows.append(
-                {
-                    "report_date": rep,
-                    "effective_date": eff,
-                    "eps_ttm": float(item["EPS_TTM"]) if item.get("EPS_TTM") is not None else np.nan,
-                    "bps": float(item["BPS"]) if item.get("BPS") is not None else np.nan,
-                    "roe_yearly": float(item["ROE_YEARLY"]) if item.get("ROE_YEARLY") is not None else np.nan,
-                    "ocf_ps": float(item["PER_NETCASH_OPERATE"]) if item.get("PER_NETCASH_OPERATE") is not None else np.nan,
-                    "div_rate_pct": float(item["DIVIDEND_RATE"]) if item.get("DIVIDEND_RATE") is not None else 0.0,
-                    "rep_pe_ttm": float(item["PE_TTM"]) if item.get("PE_TTM") is not None else np.nan,
-                    "rep_pb_ttm": float(item["PB_TTM"]) if item.get("PB_TTM") is not None else np.nan,
-                    "currency": str(item.get("CURRENCY") or "HKD"),
-                }
-            )
-        df = pd.DataFrame(rows)
-        if not df.empty:
-            df = df.drop_duplicates(subset=["report_date"]).sort_values("effective_date").reset_index(drop=True)
-        atomic_to_csv(df, cache_path)
-        _save_fund_meta(meta_key)
-        return df
-    except Exception as exc:
-        if cached_df is not None:
-            print(f"Warning: HK financials refresh failed for {symbol}, using cache: {exc}")
-            return cached_df
-        return pd.DataFrame(
-            columns=["report_date", "effective_date", "eps_ttm", "bps", "roe_yearly", "ocf_ps", "div_rate_pct", "rep_pe_ttm", "rep_pb_ttm", "currency"]
-        )
 
 
 def _fetch_ah_live_quotes_sina(codes: list[str]) -> dict[str, dict[str, Any]]:

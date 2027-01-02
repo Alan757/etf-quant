@@ -22,6 +22,7 @@ import numpy as np
 import pandas as pd
 
 from etf_quant.config import PAPER_DIR, REPORTS_DIR
+from etf_quant.io_utils import atomic_write_json
 
 ENTRY_BASELINE_PATH = REPORTS_DIR / "combo7_entry_index.json"
 ENTRY_LIVE_HISTORY_PATH = PAPER_DIR / "combo7_entry_history.json"
@@ -185,8 +186,7 @@ def _save_live_tail(tail_map: dict[str, float], last_date: str) -> None:
         "updated_date": last_date,
         "pool_ds_med_by_date": trimmed,
     }
-    ENTRY_LIVE_HISTORY_PATH.parent.mkdir(parents=True, exist_ok=True)
-    ENTRY_LIVE_HISTORY_PATH.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_json(ENTRY_LIVE_HISTORY_PATH, payload, indent=2, ensure_ascii=False)
 
 
 def _pillar_plain_note(kind: str, score: float) -> str:
@@ -338,6 +338,7 @@ def update_and_evaluate_entry_index(
         prev_d_n6 = seed_last_d if seed_last_d in eq_n6_map else None
         last_known_ds = last_ds_val
 
+        min_tail_d = min(tail_ds_map.keys()) if (len(tail_ds_map) >= MAX_LIVE_TAIL_DAYS) else ""
         for d in live_dates:
             n7_out.append(n7_out[-1] * (eq_c7_map[d] / eq_c7_map[prev_d_c7]) if (prev_d_c7 and eq_c7_map.get(prev_d_c7, 0.0) > 0) else n7_out[-1])
             prev_d_c7 = d
@@ -350,18 +351,23 @@ def update_and_evaluate_entry_index(
             if d == target_ds_date and hs_live is not None:
                 cur_ds = live_ds_val
                 tail_ds_map[d] = round(cur_ds, 3)
+                new_dates_added.append(d)
             elif d in tail_ds_map:
                 cur_ds = float(tail_ds_map[d])
             elif d == hs_sig_date and hs_live is not None:
                 cur_ds = live_ds_val
                 tail_ds_map[d] = round(cur_ds, 3)
+                new_dates_added.append(d)
+            elif min_tail_d and d < min_tail_d:
+                # Date was already rotated past MAX_LIVE_TAIL_DAYS; do not re-append constant s_ds[-1]
+                cur_ds = last_known_ds
             else:
                 cur_ds = last_known_ds
                 tail_ds_map[d] = round(cur_ds, 3)
+                new_dates_added.append(d)
             last_known_ds = cur_ds
             ds_out.append(cur_ds)
             dates_out.append(d)
-            new_dates_added.append(d)
 
     if persist and new_dates_added:
         _save_live_tail(tail_ds_map, dates_out[-1])

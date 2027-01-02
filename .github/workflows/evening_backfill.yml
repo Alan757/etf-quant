@@ -21,13 +21,13 @@ permissions:
   contents: write
 
 concurrency:
-  group: daily-paper-trade
+  group: ${{ github.event.inputs.dry_run == 'true' && format('evening-backfill-readonly-{0}', github.run_id) || 'daily-paper-trade' }}
   cancel-in-progress: false
 
 jobs:
   evening-backfill:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
       - name: Checkout repository
@@ -72,6 +72,16 @@ jobs:
             echo "No cache or health changes to commit."
           else
             git commit -m "chore: evening selective data backfill ($(TZ=Asia/Shanghai date +%Y-%m-%d))"
-            git pull --rebase --autostash origin main
-            git push
+            PUSH_OK=0
+            for attempt in 1 2 3; do
+              if git pull --rebase --autostash origin main && git push; then
+                PUSH_OK=1
+                break
+              fi
+              sleep $((attempt * 4))
+            done
+            if [ "$PUSH_OK" -ne 1 ]; then
+              echo "::error::git push failed after 3 attempts"
+              exit 1
+            fi
           fi

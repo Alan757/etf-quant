@@ -163,6 +163,8 @@ class TestHS300DivAndCombo7(unittest.TestCase):
 
     def test_06_backfill_ledgers_and_zero_mutation_vs_baseline(self) -> None:
         snap_dir = Path(r"C:\Users\nrlin2\.gemini\antigravity\brain\9976e66c-e7e1-4d72-aebf-c83590d91d02\scratch\pre_7strat_snapshot")
+        if not (snap_dir / "multi_equity_curve.csv").exists():
+            self.skipTest("Local pre_7strat_snapshot directory not present in this environment.")
         base_eq = pd.read_csv(snap_dir / "multi_equity_curve.csv")
         cur_eq = pd.read_csv(MULTI_EQUITY_PATH)
         self.assertGreaterEqual(len(cur_eq), len(base_eq))

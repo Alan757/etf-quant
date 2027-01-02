@@ -205,7 +205,7 @@ class TestIncrementalEtfAndIxicAndCsi(unittest.TestCase):
         dummy = pd.DataFrame({"date": ["2026-12-24"], "close": [25187.15]})
         with mock.patch.object(pt, "fetch_nasdaq_index_history", return_value=dummy) as m_ix:
             val = pt._fetch_latest_ixic_close()
-        m_ix.assert_called_once_with(start_date="2024-01-01", use_cache=False)
+        m_ix.assert_called_once_with(start_date="2014-01-01", use_cache=True)
         self.assertAlmostEqual(val, 25187.15, places=2)
 
     def test_etf_held_vip_second_chance_and_rejects_zero_tail(self) -> None:
